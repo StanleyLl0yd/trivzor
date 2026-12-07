@@ -3,12 +3,9 @@ use std::time::{Duration, Instant};
 use std::{io, ptr};
 use trivzor_core::{Observation, parse_event};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    CloseHandle, ERROR_NO_MORE_ITEMS, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::System::EventLog::{
-    EvtNext, EvtSubscribe, EvtSubscribeStrict, EvtSubscribeToFutureEvents,
-};
+use windows_sys::Win32::System::EventLog::{EvtNext, EvtSubscribe, EvtSubscribeToFutureEvents};
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
 struct Signal(HANDLE);
@@ -53,7 +50,7 @@ impl Subscription {
                 0,
                 ptr::null(),
                 None,
-                EvtSubscribeToFutureEvents | EvtSubscribeStrict,
+                EvtSubscribeToFutureEvents,
             )
         };
         if events == 0 {
@@ -65,7 +62,7 @@ impl Subscription {
         })
     }
 
-    // Only borrow this signal for a wait on the owning thread; do not close it.
+    // Borrow only for a same-thread wait; the subscription retains ownership.
     pub(crate) fn signal_handle(&self) -> HANDLE {
         self.signal.0
     }
@@ -73,13 +70,14 @@ impl Subscription {
     fn read_once(&self) -> io::Result<Read> {
         let (mut raw, mut returned) = (0, 0);
         // SAFETY: live subscription on its owning thread; one writable event slot and counter.
-        // Zero timeout keeps the drain responsive.
-        let ok = unsafe { EvtNext(self.events.0, 1, &mut raw, 0, 0, &mut returned) };
+        // Read only after the service signals availability; a finite event wait is not
+        // a hard wall-clock guarantee for the underlying RPC operation.
+        let ok = unsafe { EvtNext(self.events.0, 1, &mut raw, 100, 0, &mut returned) };
         if ok == 0 {
             let error = io::Error::last_os_error();
             return match error.raw_os_error().map(|value| value as u32) {
-                Some(ERROR_NO_MORE_ITEMS | ERROR_TIMEOUT) => Ok(Read::Empty),
-                _ => Err(error),
+                Some(ERROR_NO_MORE_ITEMS) => Ok(Read::Empty),
+                _ => Err(io::Error::other(format!("EvtNext: {error}"))),
             };
         }
         if raw == 0 {
@@ -97,14 +95,22 @@ impl Subscription {
     }
 
     pub(crate) fn poll(&self) -> io::Result<Read> {
+        // SAFETY: live manual-reset event; zero-time wait checks readiness without blocking.
+        match unsafe { WaitForSingleObject(self.signal.0, 0) } {
+            WAIT_TIMEOUT => return Ok(Read::Empty),
+            WAIT_OBJECT_0 => {}
+            WAIT_FAILED => return Err(io::Error::last_os_error()),
+            _ => return Err(io::Error::other("unexpected readiness wait result")),
+        }
         match self.read_once()? {
             Read::Empty => {
-                // SAFETY: owned live manual-reset event. Recheck after reset to close the
-                // race with an arrival between the empty read and the reset.
+                // SAFETY: owned live manual-reset event. Follow the documented pull sequence:
+                // reset only after EvtNext reports ERROR_NO_MORE_ITEMS. Loss around this
+                // boundary is unverified; do not claim uninterrupted coverage.
                 if unsafe { ResetEvent(self.signal.0) } == 0 {
                     return Err(io::Error::last_os_error());
                 }
-                self.read_once()
+                Ok(Read::Empty)
             }
             item => Ok(item),
         }
