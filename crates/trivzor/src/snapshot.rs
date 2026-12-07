@@ -281,7 +281,9 @@ mod tests {
                 {
                     assert_eq!(item, expected);
                     crate::ui::assert_live_observation(item);
-                    println!("controlled local 4625 delivered through live subscription and native activity control");
+                    println!(
+                        "controlled local 4625 delivered through live subscription and native activity control"
+                    );
                     break;
                 }
                 crate::subscription::Read::Empty => {

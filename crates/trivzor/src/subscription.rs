@@ -13,7 +13,9 @@ use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EVT_SUBSCRIBE_NOTIFY_ACTION, EvtSubscribe, EvtSubscribeActionDeliver,
     EvtSubscribeActionError, EvtSubscribeStrict, EvtSubscribeToFutureEvents,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, ResetEvent, SetEvent, WaitForSingleObject,
+};
 
 const QUEUE_LIMIT: usize = 256;
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
@@ -204,7 +206,9 @@ impl Subscription {
             .filter(|state| state.id == self.registration.0)
             .ok_or_else(|| io::Error::other("subscription state unavailable"))?;
         if let Some(failure) = state.failure {
-            return Err(io::Error::other(format!("subscription incomplete: {failure:?}")));
+            return Err(io::Error::other(format!(
+                "subscription incomplete: {failure:?}"
+            )));
         }
         if let Some(item) = state.queue.pop_front() {
             return Ok(item);
