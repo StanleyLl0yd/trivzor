@@ -23,12 +23,21 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
 }
 
 pub(crate) fn render(event: &Handle) -> io::Result<String> {
+    // SAFETY: the owned event stays live throughout the call.
+    unsafe { render_raw(event.0) }
+}
+
+/// Render a borrowed native event without closing it.
+///
+/// # Safety
+/// `event` must be a live event handle for the entire call.
+pub(crate) unsafe fn render_raw(event: EVT_HANDLE) -> io::Result<String> {
     let (mut bytes, mut count) = (0, 0);
     // SAFETY: live event handle, valid writable counters; null zero-sized output buffer.
     let first = unsafe {
         EvtRender(
             0,
-            event.0,
+            event,
             EvtRenderEventXml,
             0,
             ptr::null_mut(),
@@ -52,7 +61,7 @@ pub(crate) fn render(event: &Handle) -> io::Result<String> {
     let ok = unsafe {
         EvtRender(
             0,
-            event.0,
+            event,
             EvtRenderEventXml,
             capacity,
             buffer.as_mut_ptr().cast(),
@@ -260,14 +269,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
         };
         let deadline = Instant::now() + Duration::from_secs(10);
+        let mut received = 0u64;
         loop {
-            assert!(Instant::now() < deadline, "matching live event unavailable");
+            assert!(
+                Instant::now() < deadline,
+                "matching live event unavailable; received={received}"
+            );
             match subscription.poll().expect("live read") {
                 crate::subscription::Read::Observed(item)
                     if item.record_id == expected.record_id =>
                 {
                     assert_eq!(item, expected);
-                    println!("controlled local 4625 delivered through live subscription");
+                    crate::ui::assert_live_observation(item);
+                    println!("controlled local 4625 delivered through live subscription and native activity control");
                     break;
                 }
                 crate::subscription::Read::Empty => {
@@ -275,7 +289,7 @@ mod tests {
                         .wait(deadline.saturating_duration_since(Instant::now()))
                         .expect("live wait");
                 }
-                _ => {}
+                _ => received = received.saturating_add(1),
             }
         }
     }

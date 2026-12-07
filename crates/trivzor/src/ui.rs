@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::{io, ptr};
 use trivzor_core::Observation;
 use windows_sys::Win32::Foundation::{
-    HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+    HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -300,17 +300,35 @@ pub(crate) fn run() -> io::Result<()> {
             None => (0, ptr::null()),
         };
         // SAFETY: zero or one live borrowed signal, current thread message queue.
-        // No timeout polling; input and the subscription signal wake the UI.
+        // A low-frequency health check catches signaling failures; messages and
+        // the subscription signal normally wake the UI immediately.
+        let timeout = if count == 0 { INFINITE } else { 2000 };
         let result = unsafe {
-            MsgWaitForMultipleObjectsEx(count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
         if result == WAIT_FAILED {
             return Err(io::Error::last_os_error());
         }
-        if result != WAIT_OBJECT_0 && result != WAIT_OBJECT_0 + count {
+        if result != WAIT_OBJECT_0 && result != WAIT_OBJECT_0 + count && result != WAIT_TIMEOUT {
             return Err(io::Error::other("unexpected UI wait result"));
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn assert_live_observation(item: Observation) {
+    let window = Window::new().expect("native window for live fixture");
+    let id = item.record_id;
+    let mut view = ActivityView::new("Live fixture: coverage unknown".into());
+    view.observe(item);
+    let text = view.text();
+    assert!(text.contains(&format!("#{id}  Event 4625")));
+    window.set_text(&text).expect("native live observation");
+    // SAFETY: live same-thread child, read text length only.
+    assert_eq!(
+        unsafe { GetWindowTextLengthW(window.content) } as usize,
+        text.encode_utf16().count()
+    );
 }
 
 #[cfg(test)]
