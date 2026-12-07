@@ -32,6 +32,22 @@ jobs:
         run: |
           & .\target\debug\trivzor.exe snapshot --counts-only
           if ($LASTEXITCODE -ne 0) { throw 'Native snapshot incomplete or unavailable' }
+      - name: Controlled local authentication evidence
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $marker = 'tz' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
+          if (Get-LocalUser -ErrorAction Stop | Where-Object Name -eq $marker) {
+            throw 'Unexpected fixture account collision'
+          }
+          $env:TRIVZOR_CI_FIXTURE = $marker
+          try {
+            cargo test --locked -p trivzor controlled_local_network_logon_failure -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'Controlled local authentication evidence unavailable' }
+          } finally {
+            Remove-Item Env:TRIVZOR_CI_FIXTURE -ErrorAction SilentlyContinue
+          }
       - name: Read-only telemetry discovery
         if: always()
         shell: pwsh

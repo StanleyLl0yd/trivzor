@@ -75,9 +75,9 @@ fn leaf_text<'a, 'input>(node: roxmltree::Node<'a, 'input>) -> Option<&'a str> {
 
 fn data_value<'a, 'input>(root: roxmltree::Node<'a, 'input>, name: &str) -> Option<&'a str> {
     let data = child(root, "EventData")?;
-    let mut matches = data.children().filter(|n| {
-        n.has_tag_name((NS, "Data")) && n.attribute("Name") == Some(name)
-    });
+    let mut matches = data
+        .children()
+        .filter(|n| n.has_tag_name((NS, "Data")) && n.attribute("Name") == Some(name));
     let first = matches.next()?;
     if matches.next().is_some() {
         return None;
@@ -321,11 +321,10 @@ mod tests {
 
     #[test]
     fn ambiguous_metadata_does_not_promote_evidence() {
-        let xml = share_fixture(r"\\*\IPC$", "winreg", "0x8030000000000000", "::")
-            .replace(
-                "</EventData>",
-                "<Data Name=\"RelativeTargetName\">eventlog</Data></EventData>",
-            );
+        let xml = share_fixture(r"\\*\IPC$", "winreg", "0x8030000000000000", "::").replace(
+            "</EventData>",
+            "<Data Name=\"RelativeTargetName\">eventlog</Data></EventData>",
+        );
         let result = parse_event(&xml).unwrap().unwrap();
         assert_eq!(result.endpoint_hint, EndpointHint::None);
         assert_eq!(result.audit_outcome, AuditOutcome::Unknown);
