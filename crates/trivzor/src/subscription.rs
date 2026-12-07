@@ -5,9 +5,7 @@ use trivzor_core::{Observation, parse_event};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NO_MORE_ITEMS, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::System::EventLog::{
-    EvtNext, EvtSubscribe, EvtSubscribeToFutureEvents,
-};
+use windows_sys::Win32::System::EventLog::{EvtNext, EvtSubscribe, EvtSubscribeToFutureEvents};
 use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
 
 struct Signal(HANDLE);
