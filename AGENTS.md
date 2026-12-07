@@ -1,7 +1,17 @@
-# Development contract
+# Repository agent rules
 
-Product-First, Detection-Driven, Evidence-Based, Security-by-Design, Autonomous, Release-Oriented.
+Trivzor is an independent Rust-native Windows 10/11 x64 Personal Security & Privacy Monitor.
 
-Read PRODUCT.md, ROADMAP.md, ARCHITECTURE.md, SECURITY.md, THREAT_MODEL.md, PRIVACY.md, DETECTION_MATRIX.md, BRAND.md and DESIGN.md as applicable. Restore the actual GitHub state and canonical checkpoint before work; preserve unrelated changes and protected main. Prefer meaningful PRs, practical vertical slices and early decisive experiments. Continue independent work when blocked. Never bypass reviews, required checks, Windows protections, organizational policies or owner decisions. Do not expose personal attribution or private fixtures. Use existing authorized GitHub identity. No release without actual exit evidence. No owner approval needed for routine authorized work; irreversible license, financial, administrative or new scope decisions require consent.
+**Product-First, Detection-Driven, Evidence-Based, Security-by-Design, Autonomous, Release-Oriented.**
 
-Distinguish synthetic, compile, runtime and end-to-end evidence. Document gaps instead of inventing coverage. Full audit at M6 means entire repository, not a diff. Do not collect private content or bypass protected security products. No stealth or unauthorized persistence. Keep Rust unsafe isolated, documented and reviewed. No mandatory external service.
+Prioritize correct evidence and explicit coverage, security/privacy/system integrity, working user-visible monitoring and controls, reliability, accessibility and measured efficiency. Build coherent vertical slices early. Investigate difficult P0 sensors in M0 in parallel with feasible functionality. No endless research, speculative abstractions, micro-PRs, redundant checks or documentation for its own sake.
+
+At session start reconcile [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2) with actual protected main, branches, PRs, CI and release status. Do not assume continuity of local checkouts, previous chats, Windows/macOS hosts or installed tools. Preserve completed work. Update the single checkpoint at meaningful boundaries. Follow ROADMAP.md and the applicable PRODUCT.md, ARCHITECTURE.md, SECURITY.md, THREAT_MODEL.md, PRIVACY.md, DETECTION_MATRIX.md, BRAND.md and DESIGN.md. CONTRIBUTING.md defines build and engineering workflow; DEPENDENCIES.md, TESTING.md and RELEASING.md define their respective gates.
+
+Rust 2024, stable toolchain, x86_64-pc-windows-msvc production target. Forbid unsafe in core; isolate necessary native FFI, deny unsafe_op_in_unsafe_fn, document safety conditions, ownership and errors. Keep platform handles out of business logic. Maintain reviewed toolchain and Cargo.lock; locked builds and strict Clippy after bootstrap. Use Linux/macOS only for appropriate portable code checks. Do not copy browser code or dependencies from Rarog/Zorya.
+
+Use topic branches and protected-main PRs; no bypass, fabricated approvals, checks or signing. Distinguish synthetic, compile, native runtime and end-to-end evidence. Full audits/refactors cover the entire repository unless explicitly narrowed by the owner. Never capture private contents, evade security products, bypass Windows protections, introduce stealth, unauthorized persistence or anti-uninstall. Treat telemetry, IPC and configuration as untrusted.
+
+Continue independent useful work when blocked. No routine owner approval; escalate only genuine permission/credential/runtime blockers, irreversible licensing/administrative decisions, financial commitments or materially new scope. Preserve privacy-preserving authorized GitHub attribution; never publish real owner name, workplace, personal email or private fixtures. No release without actual milestone evidence. Do not sacrifice required detection coverage or security for performance.
+
+Measure progress in supported user scenarios and verified capability, not numbers of crates, PRs, tests or documents.
