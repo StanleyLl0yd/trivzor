@@ -1,6 +1,6 @@
 # Detection matrix — M0
 
-Status: documented candidate / implemented candidate / runtime verified / unsupported or unknown. No runtime verified detections yet. All require actual Windows 10/11 positive, negative, attribution, coverage, compatibility and failure tests where applicable.
+Status: documented candidate / implemented candidate / runtime verified / unsupported or unknown. Controlled local 4625 audit-path evidence exists; no verified remote-origin or privacy detections yet. All require actual Windows 10/11 positive, negative, attribution, coverage, compatibility and failure tests where applicable.
 
 | Capability | Candidate evidence | Prerequisite and limit | Status |
 |---|---|---|---|
@@ -32,4 +32,6 @@ Only exact case-insensitive documented share format and bare endpoint names are 
 
 Baseline runner CI 47908203735 read 128 matching Security records, 21 observations, zero rejected, all 11 provider metadata queries accessible. No controlled action ground truth, so this is native read-path evidence only. Endpoint classification is not runtime validated by that baseline.
 
-Controlled local 4625 fixture added to Windows CI (candidate): [LogonUserW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-logonuserw), [4625 schema](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625). Positive/negative preflight, actual authentication rejection and exact marker correlation through the native query/render/classification path. No remote-origin claim. Results pending.
+Controlled local 4625 fixture in Windows CI (verified on runner): [LogonUserW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-logonuserw), [4625 schema](https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/event-4625). Positive/negative preflight, actual authentication rejection and exact marker correlation through the native query/render/classification path. No remote-origin claim. CI 47909946079 PASS: matching real local 4625 was classified as failed network logon with failure audit outcome; snapshot 128 examined, 27 observations, zero rejected. This is native Windows Server runner evidence, not Windows 10/11 client or remote-origin validation.
+
+Live Security pull subscription candidate: future matching events only, bounded per-record rendering/parsing, no retained queue or history, explicit error on read/parse failure. Controlled fixture additionally compares live observation with the exact real snapshot record. Runtime results pending. Pull subscription is not verified loss detection or uninterrupted coverage; strict flag is not a guarantee of loss notification in pull mode. No restart recovery, audit setting verification or privacy/remote attribution claim.

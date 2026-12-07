@@ -32,6 +32,11 @@ jobs:
         run: |
           & .\target\debug\trivzor.exe snapshot --counts-only
           if ($LASTEXITCODE -ne 0) { throw 'Native snapshot incomplete or unavailable' }
+      - name: Live subscription smoke
+        shell: pwsh
+        run: |
+          & .\target\debug\trivzor.exe watch 1 --counts-only
+          if ($LASTEXITCODE -ne 0) { throw 'Live subscription unavailable' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh
@@ -62,3 +67,28 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo test --locked -p trivzor-core
+  dependency:
+    name: RustSec dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file Cargo.lock
+      - name: Verify resolved dependency inventory
+        shell: bash
+        run: |
+          cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/trivzor-metadata.json"
+          python3 - "$RUNNER_TEMP/trivzor-metadata.json" <<'PY'
+          import json, sys
+          expected = {("roxmltree", "0.20.0"), ("windows-sys", "0.61.2"), ("windows-link", "0.2.1")}
+          packages = [p for p in json.load(open(sys.argv[1]))["packages"] if p["source"] is not None]
+          assert {(p["name"], p["version"]) for p in packages} == expected
+          for p in packages:
+              assert p["source"] == "registry+https://github.com/rust-lang/crates.io-index"
+              assert p["license"] in {"MIT OR Apache-2.0", "Apache-2.0 OR MIT"}
+              print(p["name"], p["version"], p["license"])
+          PY

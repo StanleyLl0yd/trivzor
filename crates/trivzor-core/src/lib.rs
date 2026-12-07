@@ -2,6 +2,7 @@
 
 const NS: &str = "http://schemas.microsoft.com/win/2004/08/events/event";
 pub const MAX_XML_BYTES: usize = 256 * 1024;
+const MAX_XML_NODES: u32 = 4096;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -134,7 +135,12 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
     if xml.len() > MAX_XML_BYTES {
         return Err(ParseError::Oversize);
     }
-    let doc = roxmltree::Document::parse(xml).map_err(|_| ParseError::InvalidXml)?;
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_XML_NODES,
+    };
+    let doc =
+        roxmltree::Document::parse_with_options(xml, options).map_err(|_| ParseError::InvalidXml)?;
     let root = doc.root_element();
     if !root.has_tag_name((NS, "Event")) {
         return Err(ParseError::InvalidSource);
@@ -252,6 +258,15 @@ mod tests {
             parse_event(&"x".repeat(MAX_XML_BYTES + 1)),
             Err(ParseError::Oversize)
         );
+    }
+
+    #[test]
+    fn excessive_nodes_and_dtd_are_rejected() {
+        let xml = format!("<x>{}</x>", "<n/>".repeat(MAX_XML_NODES as usize));
+        assert!(xml.len() < MAX_XML_BYTES);
+        assert_eq!(parse_event(&xml), Err(ParseError::InvalidXml));
+        let xml = r#"<!DOCTYPE x [<!ENTITY e "test">]><x>&e;</x>"#;
+        assert_eq!(parse_event(xml), Err(ParseError::InvalidXml));
     }
 
     #[test]

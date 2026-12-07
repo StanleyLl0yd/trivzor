@@ -6,7 +6,10 @@ use windows_sys::Win32::System::EventLog::{
     EvtRender, EvtRenderEventXml,
 };
 
-struct Handle(EVT_HANDLE);
+pub(crate) struct Handle(pub(crate) EVT_HANDLE);
+
+pub(crate) const FILTER: &str =
+    "*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145)]]";
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -15,11 +18,11 @@ impl Drop for Handle {
     }
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-fn render(event: &Handle) -> io::Result<String> {
+pub(crate) fn render(event: &Handle) -> io::Result<String> {
     let (mut bytes, mut count) = (0, 0);
     // SAFETY: live event handle, valid writable counters; null zero-sized output buffer.
     let first = unsafe {
@@ -73,7 +76,7 @@ fn render(event: &Handle) -> io::Result<String> {
 pub fn run(quiet: bool) -> io::Result<()> {
     const LIMIT: usize = 128;
     let channel = wide("Security");
-    let filter = wide("*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145)]]");
+    let filter = wide(FILTER);
     // SAFETY: null session means local; UTF-16 strings remain alive across the call.
     let raw = unsafe {
         EvtQuery(
@@ -211,6 +214,7 @@ mod tests {
                 .is_none(),
             "fixture already exists in audit log"
         );
+        let subscription = crate::subscription::Subscription::open().expect("live subscription");
         let username = wide(&marker);
         let domain = wide(".");
         let password = wide("synthetic-fixture-only");
@@ -241,19 +245,36 @@ mod tests {
             "unexpected local authentication failure code"
         );
         let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        let expected = loop {
             if let Some(item) = find_fixture(&marker).expect("fixture read") {
                 assert_eq!(item.event_id, 4625);
                 assert_eq!(item.activity, Activity::NetworkLogonFailed);
                 assert_eq!(item.audit_outcome, AuditOutcome::Failure);
                 println!("controlled local network-logon failure observed and classified");
-                break;
+                break item;
             }
             assert!(
                 Instant::now() < deadline,
                 "no matching audit event; audit availability or event schema unresolved"
             );
             std::thread::sleep(Duration::from_millis(200));
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "matching live event unavailable");
+            match subscription.poll().expect("live read") {
+                crate::subscription::Read::Observed(item) if item.record_id == expected.record_id => {
+                    assert_eq!(item, expected);
+                    println!("controlled local 4625 delivered through live subscription");
+                    break;
+                }
+                crate::subscription::Read::Empty => {
+                    subscription
+                        .wait(deadline.saturating_duration_since(Instant::now()))
+                        .expect("live wait");
+                }
+                _ => {}
+            }
         }
     }
 }
