@@ -15,12 +15,17 @@ fn main() -> std::process::ExitCode {
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
-        args[1].parse::<u64>().ok().filter(|s| (1..=3600).contains(s))
+        args[1]
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=3600).contains(s))
     } else {
         None
     };
     if !snapshot && seconds.is_none() {
-        eprintln!("M0 diagnostic: trivzor snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]");
+        eprintln!(
+            "M0 diagnostic: trivzor snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
+        );
         return std::process::ExitCode::FAILURE;
     }
     #[cfg(windows)]

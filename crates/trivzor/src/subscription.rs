@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use std::{io, ptr};
 use trivzor_core::{Observation, parse_event};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_NO_MORE_ITEMS, ERROR_TIMEOUT, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
     EvtNext, EvtSubscribe, EvtSubscribeStrict, EvtSubscribeToFutureEvents,
@@ -52,7 +53,7 @@ impl Subscription {
                 0,
                 ptr::null(),
                 None,
-                (EvtSubscribeToFutureEvents | EvtSubscribeStrict) as u32,
+                EvtSubscribeToFutureEvents | EvtSubscribeStrict,
             )
         };
         if events == 0 {

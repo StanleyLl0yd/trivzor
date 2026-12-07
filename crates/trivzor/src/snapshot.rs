@@ -263,7 +263,9 @@ mod tests {
         loop {
             assert!(Instant::now() < deadline, "matching live event unavailable");
             match subscription.poll().expect("live read") {
-                crate::subscription::Read::Observed(item) if item.record_id == expected.record_id => {
+                crate::subscription::Read::Observed(item)
+                    if item.record_id == expected.record_id =>
+                {
                     assert_eq!(item, expected);
                     println!("controlled local 4625 delivered through live subscription");
                     break;

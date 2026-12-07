@@ -139,8 +139,8 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         allow_dtd: false,
         nodes_limit: MAX_XML_NODES,
     };
-    let doc =
-        roxmltree::Document::parse_with_options(xml, options).map_err(|_| ParseError::InvalidXml)?;
+    let doc = roxmltree::Document::parse_with_options(xml, options)
+        .map_err(|_| ParseError::InvalidXml)?;
     let root = doc.root_element();
     if !root.has_tag_name((NS, "Event")) {
         return Err(ParseError::InvalidSource);
