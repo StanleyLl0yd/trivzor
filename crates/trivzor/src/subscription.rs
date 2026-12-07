@@ -65,6 +65,11 @@ impl Subscription {
         })
     }
 
+    // Only borrow this signal for a wait on the owning thread; do not close it.
+    pub(crate) fn signal_handle(&self) -> HANDLE {
+        self.signal.0
+    }
+
     fn read_once(&self) -> io::Result<Read> {
         let (mut raw, mut returned) = (0, 0);
         // SAFETY: live subscription on its owning thread; one writable event slot and counter.
