@@ -154,9 +154,18 @@ impl Subscription {
             return Err(io::Error::last_os_error());
         }
         let signal = Signal(signal);
-        let id = NEXT_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map_err(|_| io::Error::other("subscription identity exhausted"))?;
+        let id = loop {
+            let current = NEXT_ID.load(Ordering::Relaxed);
+            let next = current
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("subscription identity exhausted"))?;
+            if NEXT_ID
+                .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                break current;
+            }
+        };
         {
             let mut slot = SLOT
                 .lock()
