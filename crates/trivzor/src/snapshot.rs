@@ -1,9 +1,9 @@
 use std::{io, ptr};
-use trivzor_core::{parse_event, MAX_XML_BYTES};
+use trivzor_core::{MAX_XML_BYTES, parse_event};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS};
 use windows_sys::Win32::System::EventLog::{
-    EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
-    EvtRender, EvtRenderEventXml, EVT_HANDLE,
+    EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
+    EvtRender, EvtRenderEventXml,
 };
 
 struct Handle(EVT_HANDLE);
@@ -23,7 +23,15 @@ fn render(event: &Handle) -> io::Result<String> {
     let (mut bytes, mut count) = (0, 0);
     // SAFETY: live event handle, valid writable counters; null zero-sized output buffer.
     let first = unsafe {
-        EvtRender(0, event.0, EvtRenderEventXml as u32, 0, ptr::null_mut(), &mut bytes, &mut count)
+        EvtRender(
+            0,
+            event.0,
+            EvtRenderEventXml,
+            0,
+            ptr::null_mut(),
+            &mut bytes,
+            &mut count,
+        )
     };
     if first != 0 {
         return Err(io::Error::other("unexpected empty render"));
@@ -39,7 +47,15 @@ fn render(event: &Handle) -> io::Result<String> {
     let capacity = bytes;
     // SAFETY: aligned UTF-16 allocation covers capacity bytes; counters and handle are valid.
     let ok = unsafe {
-        EvtRender(0, event.0, EvtRenderEventXml as u32, capacity, buffer.as_mut_ptr().cast(), &mut bytes, &mut count)
+        EvtRender(
+            0,
+            event.0,
+            EvtRenderEventXml,
+            capacity,
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+            &mut count,
+        )
     };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -54,13 +70,18 @@ fn render(event: &Handle) -> io::Result<String> {
     String::from_utf16(&buffer[..used - 1]).map_err(io::Error::other)
 }
 
-pub fn run() -> io::Result<()> {
+pub fn run(quiet: bool) -> io::Result<()> {
     const LIMIT: usize = 128;
     let channel = wide("Security");
     let filter = wide("*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145)]]");
     // SAFETY: null session means local; UTF-16 strings remain alive across the call.
     let raw = unsafe {
-        EvtQuery(0, channel.as_ptr(), filter.as_ptr(), (EvtQueryChannelPath | EvtQueryReverseDirection) as u32)
+        EvtQuery(
+            0,
+            channel.as_ptr(),
+            filter.as_ptr(),
+            EvtQueryChannelPath | EvtQueryReverseDirection,
+        )
     };
     if raw == 0 {
         return Err(io::Error::last_os_error());
@@ -69,6 +90,7 @@ pub fn run() -> io::Result<()> {
     println!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.");
     let mut examined = 0;
     let mut observed = 0;
+    let mut rejected = 0;
     while examined < LIMIT {
         let (mut raw_event, mut returned) = (0, 0);
         // SAFETY: query is live; array length one and writable count; bounded timeout.
@@ -88,19 +110,34 @@ pub fn run() -> io::Result<()> {
             return Err(io::Error::other("unexpected event count"));
         }
         examined += 1;
-        let xml = render(&event)?;
-        match parse_event(&xml).map_err(|_| io::Error::other("invalid or unsupported audit record"))? {
-            Some(item) => {
-                observed += 1;
-                println!("record={} event={} activity={:?}", item.record_id, item.event_id, item.activity);
+        let xml = match render(&event) {
+            Ok(xml) => xml,
+            Err(_) => {
+                rejected += 1;
+                continue;
             }
-            None => {}
+        };
+        match parse_event(&xml) {
+            Ok(Some(item)) => {
+                observed += 1;
+                if !quiet {
+                    println!(
+                        "record={} event={} activity={:?}",
+                        item.record_id, item.event_id, item.activity
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(_) => rejected += 1,
         }
     }
-    println!("examined={examined} observations={observed} limit={LIMIT}");
+    println!("examined={examined} observations={observed} rejected={rejected} limit={LIMIT}");
     if examined == LIMIT {
         println!("Snapshot limit reached; older matching events not examined.");
     }
     println!("Absence of observations is not proof of absence of activity.");
+    if rejected != 0 {
+        return Err(io::Error::other("one or more records could not be decoded"));
+    }
     Ok(())
 }

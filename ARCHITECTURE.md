@@ -9,3 +9,5 @@ M0 workspace: portable pure Rust evidence model; Windows-only read-only Security
 Keep pure business logic free of unsafe. Isolate reviewed native FFI and resource ownership; deny unsafe_op_in_unsafe_fn. Add crates only for real ownership, isolation or reuse needs. Treat all input as untrusted; bounded queues, backpressure, fallible operations and visible failures. Use least privilege; no unrestricted access to history or privileged IPC.
 
 Performance targets, not claims: idle CPU <0.1% where feasible, typical average <1%, service/UI each ~30 MiB or less, notification processing ~1 s after telemetry availability, minimal startup/battery/foreground impact, bounded bursts. Define workload, hardware, memory metric and percentiles before measurement. Prefer event-driven work over polling and measure before optimizing.
+
+Snapshot diagnostic reports rejected records and fails explicitly when partial; counts-only mode avoids individual event records in CI. A native query smoke is not positive remote-action or privacy-sensor evidence.

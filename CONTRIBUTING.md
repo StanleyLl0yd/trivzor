@@ -26,7 +26,7 @@ Portable core: cargo test --locked -p trivzor-core.
 
 M0 diagnostic: cargo run --locked -p trivzor -- snapshot (after lockfile baseline; authorized Windows machine only). Security log may require elevated rights; do not automatically elevate or change auditing. Snapshot is not continuous monitoring and empty output does not imply safety.
 
-At bootstrap the lockfile, toolchain baseline and strict gates remain outstanding. Fix failures, do not disable gates. Use relevant Windows-native tests, dependency/security checks and TESTING.md for evidence. Keep workflow permissions minimal, actions immutably pinned and checkout credentials nonpersistent. Required checks are configured only after stable successful names exist. Verify exact main after merge where appropriate.
+The initial lockfile and stable toolchain configuration must pass actual locked CI; the compiler version is recorded by CI. Fix failures, do not disable gates. Use relevant Windows-native tests, dependency/security checks and TESTING.md for evidence. Keep workflow permissions minimal, actions immutably pinned and checkout credentials nonpersistent. Required checks are configured only after stable successful names exist. Verify exact main after merge where appropriate.
 
 ## Full audit or refactor
 

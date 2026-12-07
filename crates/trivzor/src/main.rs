@@ -4,13 +4,18 @@
 mod snapshot;
 
 fn main() -> std::process::ExitCode {
-    if std::env::args().skip(1).collect::<Vec<_>>() != ["snapshot"] {
-        eprintln!("M0 diagnostic only: trivzor snapshot");
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("Trivzor {}", env!("CARGO_PKG_VERSION"));
+        return std::process::ExitCode::SUCCESS;
+    }
+    if args != ["snapshot"] && args != ["snapshot", "--counts-only"] {
+        eprintln!("M0 diagnostic only: trivzor snapshot [--counts-only]");
         return std::process::ExitCode::FAILURE;
     }
     #[cfg(windows)]
     {
-        match snapshot::run() {
+        match snapshot::run(args.len() == 2) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Coverage unavailable/incomplete: {error}");

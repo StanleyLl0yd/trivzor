@@ -28,8 +28,16 @@ pub enum ParseError {
     MissingField,
 }
 
-fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children().find(|n| n.has_tag_name((NS, name)))
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let mut matches = node.children().filter(|n| n.has_tag_name((NS, name)));
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
@@ -63,7 +71,10 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
             let mut types = data.children().filter(|n| {
                 n.has_tag_name((NS, "Data")) && n.attribute("Name") == Some("LogonType")
             });
-            let kind = types.next().and_then(|n| n.text()).ok_or(ParseError::MissingField)?;
+            let kind = types
+                .next()
+                .and_then(|n| n.text())
+                .ok_or(ParseError::MissingField)?;
             if types.next().is_some() {
                 return Err(ParseError::InvalidXml);
             }
@@ -80,7 +91,11 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         5145 => Activity::ShareAccessCheck,
         _ => return Ok(None),
     };
-    Ok(Some(Observation { record_id, event_id, activity }))
+    Ok(Some(Observation {
+        record_id,
+        event_id,
+        activity,
+    }))
 }
 
 #[cfg(test)]
@@ -88,7 +103,9 @@ mod tests {
     use super::*;
 
     fn fixture(id: u32, kind: &str) -> String {
-        format!(r#"<Event xmlns="{NS}"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>{id}</EventID><EventRecordID>42</EventRecordID><Channel>Security</Channel></System><EventData><Data Name="LogonType">{kind}</Data></EventData></Event>"#)
+        format!(
+            r#"<Event xmlns="{NS}"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>{id}</EventID><EventRecordID>42</EventRecordID><Channel>Security</Channel></System><EventData><Data Name="LogonType">{kind}</Data></EventData></Event>"#
+        )
     }
 
     #[test]
@@ -99,7 +116,10 @@ mod tests {
             (4624, "10", Activity::RemoteInteractiveLogonSucceeded),
             (4625, "10", Activity::RemoteInteractiveLogonFailed),
         ] {
-            assert_eq!(parse_event(&fixture(id, kind)).unwrap().unwrap().activity, expected);
+            assert_eq!(
+                parse_event(&fixture(id, kind)).unwrap().unwrap().activity,
+                expected
+            );
         }
     }
 
@@ -110,25 +130,49 @@ mod tests {
 
     #[test]
     fn share_check_is_not_copy() {
-        assert_eq!(parse_event(&fixture(5145, "")).unwrap().unwrap().activity, Activity::ShareAccessCheck);
+        assert_eq!(
+            parse_event(&fixture(5145, "")).unwrap().unwrap().activity,
+            Activity::ShareAccessCheck
+        );
     }
 
     #[test]
     fn share_event_outcome_not_inferred() {
-        assert_eq!(parse_event(&fixture(5140, "")).unwrap().unwrap().activity, Activity::ShareAuditEvent);
+        assert_eq!(
+            parse_event(&fixture(5140, "")).unwrap().unwrap().activity,
+            Activity::ShareAuditEvent
+        );
     }
 
     #[test]
     fn invalid_source_and_missing_data_rejected() {
-        assert_eq!(parse_event(&fixture(4624, "3").replace("Security</Channel>", "System</Channel>")), Err(ParseError::InvalidSource));
-        assert_eq!(parse_event(&fixture(4624, "")), Err(ParseError::MissingField));
+        assert_eq!(
+            parse_event(&fixture(4624, "3").replace("Security</Channel>", "System</Channel>")),
+            Err(ParseError::InvalidSource)
+        );
+        assert_eq!(
+            parse_event(&fixture(4624, "")),
+            Err(ParseError::MissingField)
+        );
         assert_eq!(parse_event("<broken"), Err(ParseError::InvalidXml));
-        assert_eq!(parse_event(&"x".repeat(MAX_XML_BYTES + 1)), Err(ParseError::Oversize));
+        assert_eq!(
+            parse_event(&"x".repeat(MAX_XML_BYTES + 1)),
+            Err(ParseError::Oversize)
+        );
     }
 
     #[test]
     fn duplicate_type_rejected() {
-        let xml = fixture(4624, "3").replace("</EventData>", "<Data Name=\"LogonType\">10</Data></EventData>");
+        let xml = fixture(4624, "3").replace(
+            "</EventData>",
+            "<Data Name=\"LogonType\">10</Data></EventData>",
+        );
         assert_eq!(parse_event(&xml), Err(ParseError::InvalidXml));
+    }
+
+    #[test]
+    fn duplicate_event_identity_rejected() {
+        let xml = fixture(4624, "3").replace("</EventID>", "</EventID><EventID>4625</EventID>");
+        assert_eq!(parse_event(&xml), Err(ParseError::MissingField));
     }
 }
