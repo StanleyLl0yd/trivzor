@@ -1,2 +1,21 @@
-# trivzor
-Trivzor — native Windows security and privacy monitor. Remote access detection, surveillance awareness and user-controlled protection. Rust-native, local-first.
+# Trivzor
+
+**Тривзор · Видеть. Знать. Контролировать.**
+
+Нативный монитор безопасности и приватности для Windows 10/11 x64. Удалённый доступ, наблюдение за пользователем и контролируемые действия. Rust-native, Local First.
+
+## Состояние
+
+M0 — техническое исследование. В основной ветке опубликована документационная основа проекта. [PR #1](https://github.com/StanleyLl0yd/trivzor/pull/1) содержит кандидат первого диагностического прототипа, исходный код и CI. Работоспособный релиз пока отсутствует. Описания реализуемых компонентов, команды сборки и статусы кандидатов в документации относятся к рабочей ветке до интеграции кода. Реальные детекции Windows ещё не подтверждены.
+
+## Документация
+
+- [Продукт](PRODUCT.md), [дорожная карта](ROADMAP.md), [архитектура](ARCHITECTURE.md).
+- [Матрица обнаружения](DETECTION_MATRIX.md), [проверки](TESTING.md).
+- [Безопасность](SECURITY.md), [модель угроз](THREAT_MODEL.md), [приватность](PRIVACY.md).
+- [Фирменный стиль](BRAND.md), [интерфейс](DESIGN.md).
+- [Разработка и сборка](CONTRIBUTING.md), [зависимости](DEPENDENCIES.md), [правила агента](AGENTS.md), [релизы и установка](RELEASING.md), [изменения](CHANGELOG.md).
+
+[Текущее состояние разработки](https://github.com/StanleyLl0yd/trivzor/issues/2).
+
+Лицензия проекта ещё не утверждена. Публичный доступ к репозиторию не является разрешением на распространение.

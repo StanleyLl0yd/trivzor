@@ -1,0 +1,5 @@
+# Privacy
+
+Local First, no accounts or mandatory network. Never collect actual keystrokes, passwords, tokens, cookies, screenshots/screen recordings, microphone audio, camera imagery, clipboard or sensitive file contents. Minimize metadata; no production fixtures. No developer telemetry. M0 reads selected Windows audit records into bounded memory and outputs only numeric record ID, event ID/category. No storage or outbound communication.
+
+Planned SQLite storage: 90 days, 1 GiB configurable budget, pinned incidents subject to visible constraints, eligible cleanup, JSON/CSV/HTML export. ACLs and appropriate integrity protections, not absolute protection against admin. Export and opt-in integrations explicit, credentials protected via OS facilities, minimal authorized metadata. No automatic uploads.
