@@ -7,11 +7,10 @@ use trivzor_core::Observation;
 use windows_sys::Win32::Foundation::{
     HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
 };
-use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject, GetSysColorBrush,
-};
+use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::INFINITE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const HISTORY_LIMIT: usize = 24;
@@ -83,8 +82,8 @@ unsafe extern "system" fn window_proc(
 impl Window {
     fn new() -> io::Result<Self> {
         let class = wide("TrivzorM0Window");
-        // SAFETY: null requests the current executable module; system cursor/brush
-        // handles are shared resources and are not destroyed by this application.
+        // SAFETY: null requests the current executable module. The cursor is shared;
+        // the encoded COLOR_WINDOW class background is managed by the system.
         let instance = unsafe { GetModuleHandleW(ptr::null()) };
         if instance.is_null() {
             return Err(io::Error::last_os_error());
@@ -94,7 +93,7 @@ impl Window {
             hInstance: instance,
             lpszClassName: class.as_ptr(),
             hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
-            hbrBackground: unsafe { GetSysColorBrush(COLOR_WINDOW) },
+            hbrBackground: (COLOR_WINDOW as usize + 1) as _,
             ..Default::default()
         };
         // SAFETY: initialized class with a static callback and live NUL-terminated name.
