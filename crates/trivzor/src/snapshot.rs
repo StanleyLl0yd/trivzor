@@ -122,8 +122,13 @@ pub fn run(quiet: bool) -> io::Result<()> {
                 observed += 1;
                 if !quiet {
                     println!(
-                        "record={} event={} activity={:?}",
-                        item.record_id, item.event_id, item.activity
+                        "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
+                        item.record_id,
+                        item.event_id,
+                        item.activity,
+                        item.audit_outcome,
+                        item.endpoint_hint,
+                        item.source_hint
                     );
                 }
             }
