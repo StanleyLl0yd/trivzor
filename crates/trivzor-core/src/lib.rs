@@ -1,0 +1,348 @@
+#![forbid(unsafe_code)]
+
+const NS: &str = "http://schemas.microsoft.com/win/2004/08/events/event";
+pub const MAX_XML_BYTES: usize = 256 * 1024;
+const MAX_XML_NODES: u32 = 4096;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Activity {
+    NetworkLogonSucceeded,
+    NetworkLogonFailed,
+    RemoteInteractiveLogonSucceeded,
+    RemoteInteractiveLogonFailed,
+    ShareAuditEvent,
+    ShareAccessCheck,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditOutcome {
+    Success,
+    Failure,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointHint {
+    RemoteRegistryPipe,
+    LegacyEventLogPipe,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceHint {
+    Loopback,
+    NonLoopbackAddress,
+    Unknown,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Observation {
+    pub record_id: u64,
+    pub event_id: u32,
+    pub activity: Activity,
+    pub audit_outcome: AuditOutcome,
+    pub endpoint_hint: EndpointHint,
+    pub source_hint: SourceHint,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParseError {
+    Oversize,
+    InvalidXml,
+    InvalidSource,
+    MissingField,
+}
+
+fn child<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    name: &str,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let mut matches = node.children().filter(|n| n.has_tag_name((NS, name)));
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
+fn leaf_text<'a, 'input>(node: roxmltree::Node<'a, 'input>) -> Option<&'a str> {
+    let mut children = node.children();
+    let value = children.next()?;
+    if !value.is_text() || children.next().is_some() {
+        return None;
+    }
+    value.text()
+}
+
+fn data_value<'a, 'input>(root: roxmltree::Node<'a, 'input>, name: &str) -> Option<&'a str> {
+    let data = child(root, "EventData")?;
+    let mut matches = data
+        .children()
+        .filter(|n| n.has_tag_name((NS, "Data")) && n.attribute("Name") == Some(name));
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    leaf_text(first)
+}
+
+fn audit_outcome(system: roxmltree::Node<'_, '_>) -> AuditOutcome {
+    let bits = child(system, "Keywords")
+        .and_then(leaf_text)
+        .and_then(|s| s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")))
+        .and_then(|s| u64::from_str_radix(s, 16).ok());
+    // Standard security-audit keywords, not the result of a later RPC operation.
+    match bits.map(|b| b & 0x0030_0000_0000_0000) {
+        Some(0x0020_0000_0000_0000) => AuditOutcome::Success,
+        Some(0x0010_0000_0000_0000) => AuditOutcome::Failure,
+        _ => AuditOutcome::Unknown,
+    }
+}
+
+fn endpoint_hint(root: roxmltree::Node<'_, '_>, event_id: u32) -> EndpointHint {
+    if event_id != 5145 {
+        return EndpointHint::None;
+    }
+    let Some(share) = data_value(root, "ShareName") else {
+        return EndpointHint::None;
+    };
+    if !share.eq_ignore_ascii_case(r"\\*\IPC$") {
+        return EndpointHint::None;
+    }
+    match data_value(root, "RelativeTargetName") {
+        Some(name) if name.eq_ignore_ascii_case("winreg") => EndpointHint::RemoteRegistryPipe,
+        Some(name) if name.eq_ignore_ascii_case("eventlog") => EndpointHint::LegacyEventLogPipe,
+        _ => EndpointHint::None,
+    }
+}
+
+fn source_hint(root: roxmltree::Node<'_, '_>) -> SourceHint {
+    let Some(ip) = data_value(root, "IpAddress").and_then(|s| s.parse::<std::net::IpAddr>().ok())
+    else {
+        return SourceHint::Unknown;
+    };
+    let ip = ip.to_canonical();
+    if ip.is_loopback() {
+        SourceHint::Loopback
+    } else if ip.is_unspecified() || ip.is_multicast() {
+        SourceHint::Unknown
+    } else {
+        SourceHint::NonLoopbackAddress
+    }
+}
+
+pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
+    if xml.len() > MAX_XML_BYTES {
+        return Err(ParseError::Oversize);
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_XML_NODES,
+    };
+    let doc = roxmltree::Document::parse_with_options(xml, options)
+        .map_err(|_| ParseError::InvalidXml)?;
+    let root = doc.root_element();
+    if !root.has_tag_name((NS, "Event")) {
+        return Err(ParseError::InvalidSource);
+    }
+    let system = child(root, "System").ok_or(ParseError::MissingField)?;
+    let provider = child(system, "Provider").ok_or(ParseError::MissingField)?;
+    if provider.attribute("Name") != Some("Microsoft-Windows-Security-Auditing")
+        || child(system, "Channel").and_then(leaf_text) != Some("Security")
+    {
+        return Err(ParseError::InvalidSource);
+    }
+    let event_id = child(system, "EventID")
+        .and_then(leaf_text)
+        .and_then(|s| s.parse::<u32>().ok())
+        .ok_or(ParseError::MissingField)?;
+    let record_id = child(system, "EventRecordID")
+        .and_then(leaf_text)
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|id| *id != 0)
+        .ok_or(ParseError::MissingField)?;
+    let activity = match event_id {
+        4624 | 4625 => {
+            let data = child(root, "EventData").ok_or(ParseError::MissingField)?;
+            let mut types = data.children().filter(|n| {
+                n.has_tag_name((NS, "Data")) && n.attribute("Name") == Some("LogonType")
+            });
+            let kind = types
+                .next()
+                .and_then(leaf_text)
+                .ok_or(ParseError::MissingField)?;
+            if types.next().is_some() {
+                return Err(ParseError::InvalidXml);
+            }
+            match (event_id, kind) {
+                (4624, "3") => Activity::NetworkLogonSucceeded,
+                (4625, "3") => Activity::NetworkLogonFailed,
+                (4624, "10") => Activity::RemoteInteractiveLogonSucceeded,
+                (4625, "10") => Activity::RemoteInteractiveLogonFailed,
+                (_, value) if value.parse::<u32>().is_ok() => return Ok(None),
+                _ => return Err(ParseError::MissingField),
+            }
+        }
+        5140 => Activity::ShareAuditEvent,
+        5145 => Activity::ShareAccessCheck,
+        _ => return Ok(None),
+    };
+    Ok(Some(Observation {
+        record_id,
+        event_id,
+        activity,
+        audit_outcome: audit_outcome(system),
+        endpoint_hint: endpoint_hint(root, event_id),
+        source_hint: source_hint(root),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(id: u32, kind: &str) -> String {
+        format!(
+            r#"<Event xmlns="{NS}"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>{id}</EventID><EventRecordID>42</EventRecordID><Channel>Security</Channel></System><EventData><Data Name="LogonType">{kind}</Data></EventData></Event>"#
+        )
+    }
+
+    #[test]
+    fn supported_logons() {
+        for (id, kind, expected) in [
+            (4624, "3", Activity::NetworkLogonSucceeded),
+            (4625, "3", Activity::NetworkLogonFailed),
+            (4624, "10", Activity::RemoteInteractiveLogonSucceeded),
+            (4625, "10", Activity::RemoteInteractiveLogonFailed),
+        ] {
+            assert_eq!(
+                parse_event(&fixture(id, kind)).unwrap().unwrap().activity,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn local_logon_ignored() {
+        assert_eq!(parse_event(&fixture(4624, "2")), Ok(None));
+    }
+
+    #[test]
+    fn share_check_is_not_copy() {
+        assert_eq!(
+            parse_event(&fixture(5145, "")).unwrap().unwrap().activity,
+            Activity::ShareAccessCheck
+        );
+    }
+
+    #[test]
+    fn share_event_outcome_not_inferred() {
+        assert_eq!(
+            parse_event(&fixture(5140, "")).unwrap().unwrap().activity,
+            Activity::ShareAuditEvent
+        );
+    }
+
+    #[test]
+    fn invalid_source_and_missing_data_rejected() {
+        assert_eq!(
+            parse_event(&fixture(4624, "3").replace("Security</Channel>", "System</Channel>")),
+            Err(ParseError::InvalidSource)
+        );
+        assert_eq!(
+            parse_event(&fixture(4624, "")),
+            Err(ParseError::MissingField)
+        );
+        assert_eq!(parse_event("<broken"), Err(ParseError::InvalidXml));
+        assert_eq!(
+            parse_event(&"x".repeat(MAX_XML_BYTES + 1)),
+            Err(ParseError::Oversize)
+        );
+    }
+
+    #[test]
+    fn excessive_nodes_and_dtd_are_rejected() {
+        let xml = format!("<x>{}</x>", "<n/>".repeat(MAX_XML_NODES as usize));
+        assert!(xml.len() < MAX_XML_BYTES);
+        assert_eq!(parse_event(&xml), Err(ParseError::InvalidXml));
+        let xml = r#"<!DOCTYPE x [<!ENTITY e "test">]><x>&e;</x>"#;
+        assert_eq!(parse_event(xml), Err(ParseError::InvalidXml));
+    }
+
+    #[test]
+    fn duplicate_type_rejected() {
+        let xml = fixture(4624, "3").replace(
+            "</EventData>",
+            "<Data Name=\"LogonType\">10</Data></EventData>",
+        );
+        assert_eq!(parse_event(&xml), Err(ParseError::InvalidXml));
+    }
+
+    #[test]
+    fn duplicate_event_identity_rejected() {
+        let xml = fixture(4624, "3").replace("</EventID>", "</EventID><EventID>4625</EventID>");
+        assert_eq!(parse_event(&xml), Err(ParseError::MissingField));
+    }
+
+    fn share_fixture(share: &str, target: &str, keywords: &str, ip: &str) -> String {
+        fixture(5145, "")
+            .replace(
+                "</System>",
+                &format!("<Keywords>{keywords}</Keywords></System>"),
+            )
+            .replace(
+                "</EventData>",
+                &format!(
+                    r#"<Data Name="ShareName">{share}</Data><Data Name="RelativeTargetName">{target}</Data><Data Name="IpAddress">{ip}</Data></EventData>"#
+                ),
+            )
+    }
+
+    #[test]
+    fn exact_ipc_endpoint_and_audit_outcome_are_independent() {
+        let xml = share_fixture(
+            r"\\*\IPC$",
+            "WINREG",
+            "0x8020000000000000",
+            "::ffff:127.0.0.1",
+        );
+        let result = parse_event(&xml).unwrap().unwrap();
+        assert_eq!(result.activity, Activity::ShareAccessCheck);
+        assert_eq!(result.endpoint_hint, EndpointHint::RemoteRegistryPipe);
+        assert_eq!(result.audit_outcome, AuditOutcome::Success);
+        assert_eq!(result.source_hint, SourceHint::Loopback);
+        let xml = share_fixture(r"\\*\IPC$", "eventlog", "0x8010000000000000", "192.0.2.1");
+        let result = parse_event(&xml).unwrap().unwrap();
+        assert_eq!(result.endpoint_hint, EndpointHint::LegacyEventLogPipe);
+        assert_eq!(result.audit_outcome, AuditOutcome::Failure);
+        assert_eq!(result.source_hint, SourceHint::NonLoopbackAddress);
+    }
+
+    #[test]
+    fn unrelated_paths_are_not_rpc_hints() {
+        for (share, target) in [
+            (r"\\*\C$", "winreg"),
+            (r"\\*\IPC$", "winreg-extra"),
+            (r"\\*\IPC$", r"folder\eventlog"),
+            (r"\\*\IPC$", "eventlog "),
+        ] {
+            let xml = share_fixture(share, target, "0x0", "-");
+            let result = parse_event(&xml).unwrap().unwrap();
+            assert_eq!(result.endpoint_hint, EndpointHint::None);
+            assert_eq!(result.audit_outcome, AuditOutcome::Unknown);
+            assert_eq!(result.source_hint, SourceHint::Unknown);
+        }
+    }
+
+    #[test]
+    fn ambiguous_metadata_does_not_promote_evidence() {
+        let xml = share_fixture(r"\\*\IPC$", "winreg", "0x8030000000000000", "::").replace(
+            "</EventData>",
+            "<Data Name=\"RelativeTargetName\">eventlog</Data></EventData>",
+        );
+        let result = parse_event(&xml).unwrap().unwrap();
+        assert_eq!(result.endpoint_hint, EndpointHint::None);
+        assert_eq!(result.audit_outcome, AuditOutcome::Unknown);
+        assert_eq!(result.source_hint, SourceHint::Unknown);
+    }
+}

@@ -1,0 +1,6 @@
+/target/
+*.pdb
+*.evtx
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
