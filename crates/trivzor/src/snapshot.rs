@@ -153,7 +153,9 @@ mod tests {
     use std::time::{Duration, Instant};
     use trivzor_core::{Activity, AuditOutcome, Observation};
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_LOGON_FAILURE, ERROR_NO_SUCH_USER};
-    use windows_sys::Win32::Security::{LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, LogonUserW};
+    use windows_sys::Win32::Security::{
+        LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, LogonUserW,
+    };
 
     fn find_fixture(marker: &str) -> io::Result<Option<Observation>> {
         let channel = wide("Security");
