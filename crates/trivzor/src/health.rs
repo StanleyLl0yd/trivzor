@@ -90,7 +90,9 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
 }
 
 pub(crate) fn run() -> io::Result<()> {
-    println!("M0 system audit policy snapshot; effective per-user policy and event delivery unknown.");
+    println!(
+        "M0 system audit policy snapshot; effective per-user policy and event delivery unknown."
+    );
     let mut incomplete = false;
     for (name, subcategory) in &SUBCATEGORIES {
         match query(subcategory) {
@@ -110,7 +112,9 @@ pub(crate) fn run() -> io::Result<()> {
     }
     println!("Policy availability is not detection coverage. No settings changed.");
     if incomplete {
-        return Err(io::Error::other("system audit policy incomplete or unknown"));
+        return Err(io::Error::other(
+            "system audit policy incomplete or unknown",
+        ));
     }
     Ok(())
 }
