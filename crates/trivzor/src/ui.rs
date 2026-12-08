@@ -230,6 +230,7 @@ impl Recovery {
 struct ActivityView {
     status: String,
     audit_status: String,
+    session_status: String,
     health_events: [u64; 4],
     audit_stale: bool,
     recovery: Recovery,
@@ -243,6 +244,7 @@ impl ActivityView {
         Self {
             status,
             audit_status: "System audit policy: checking startup snapshot...".into(),
+            session_status: "RDP sessions: checking startup snapshot...".into(),
             health_events: [0; 4],
             audit_stale: false,
             recovery: Recovery::default(),
@@ -318,7 +320,7 @@ impl ActivityView {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
@@ -336,6 +338,7 @@ impl ActivityView {
                 self.health_events[2],
                 self.health_events[3]
             ),
+            self.session_status,
             self.examined,
             self.observed,
             self.recent.len(),
@@ -357,24 +360,26 @@ impl ActivityView {
     }
 }
 
-fn start_audit_check() -> io::Result<Receiver<String>> {
+fn start_check(read: fn() -> String) -> io::Result<Receiver<String>> {
     let (sender, receiver) = mpsc::sync_channel(1);
     // Detached one-shot read; no window handles or privileged operations cross
     // threads. Dropping the receiver on close/timeout never waits for the API.
     std::thread::Builder::new().spawn(move || {
-        let _ = sender.send(crate::health::snapshot().display());
+        let _ = sender.send(read());
     })?;
     Ok(receiver)
 }
 
-fn poll_audit_check(receiver: &Receiver<String>, deadline: Instant) -> Option<String> {
+fn audit_display() -> String {
+    crate::health::snapshot().display()
+}
+
+fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Option<String> {
     match receiver.try_recv() {
         Ok(status) => Some(status),
-        Err(TryRecvError::Disconnected) => {
-            Some("System audit policy: unavailable (worker ended).".into())
-        }
+        Err(TryRecvError::Disconnected) => Some(format!("{label}: unavailable (worker ended).")),
         Err(TryRecvError::Empty) if Instant::now() >= deadline => {
-            Some("System audit policy: unavailable (startup query timed out).".into())
+            Some(format!("{label}: unavailable (startup query timed out)."))
         }
         Err(TryRecvError::Empty) => None,
     }
@@ -387,10 +392,17 @@ pub(crate) fn run() -> io::Result<()> {
         Err(error) => (None, format!("Security subscription unavailable: {error}")),
     };
     let mut view = ActivityView::new(status);
-    let mut audit = match start_audit_check() {
+    let mut audit = match start_check(audit_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
             view.audit_status = "System audit policy: unavailable (worker start failed).".into();
+            None
+        }
+    };
+    let mut sessions = match start_check(crate::sessions::startup_display) {
+        Ok(receiver) => Some(receiver),
+        Err(_) => {
+            view.session_status = "RDP sessions: unavailable (worker start failed).".into();
             None
         }
     };
@@ -420,10 +432,18 @@ pub(crate) fn run() -> io::Result<()> {
         let mut dirty = false;
         if let Some(status) = audit
             .as_ref()
-            .and_then(|receiver| poll_audit_check(receiver, audit_deadline))
+            .and_then(|receiver| poll_check(receiver, audit_deadline, "System audit policy"))
         {
             view.audit_status = status;
             audit = None;
+            dirty = true;
+        }
+        if let Some(status) = sessions
+            .as_ref()
+            .and_then(|receiver| poll_check(receiver, audit_deadline, "RDP sessions"))
+        {
+            view.session_status = status;
+            sessions = None;
             dirty = true;
         }
         let mut failure = None;
@@ -466,7 +486,7 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let base_timeout = if count == 0 && audit.is_none() {
+        let base_timeout = if count == 0 && audit.is_none() && sessions.is_none() {
             INFINITE
         } else {
             2000
@@ -485,11 +505,39 @@ pub(crate) fn run() -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn assert_session_snapshot() {
+    let window = Window::new().expect("native session snapshot window");
+    let mut view = ActivityView::new("WTS fixture: coverage unknown".into());
+    let receiver = start_check(crate::sessions::startup_display).expect("native WTS worker");
+    view.session_status = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("WTS startup snapshot");
+    assert!(
+        view.session_status
+            .contains("RDP sessions (startup snapshot):")
+    );
+    assert!(
+        view.session_status
+            .contains("Visible sessions only; startup sample")
+    );
+    let text = view.text();
+    assert!(text.contains("Coverage: unknown"));
+    window
+        .set_text(&text)
+        .expect("native session snapshot display");
+    // SAFETY: live same-thread child, read text length only.
+    assert_eq!(
+        unsafe { GetWindowTextLengthW(window.content) } as usize,
+        text.encode_utf16().count()
+    );
+}
+
+#[cfg(test)]
 pub(crate) fn assert_live_observation(item: Observation) {
     let window = Window::new().expect("native window for live fixture");
     let id = item.record_id;
     let mut view = ActivityView::new("Live fixture: coverage unknown".into());
-    let receiver = start_audit_check().expect("native audit worker");
+    let receiver = start_check(audit_display).expect("native audit worker");
     view.audit_status = receiver
         .recv_timeout(Duration::from_secs(10))
         .expect("audit startup snapshot");
@@ -563,20 +611,20 @@ mod tests {
     fn audit_worker_result_and_failure_states() {
         let (sender, receiver) = mpsc::sync_channel(1);
         let deadline = Instant::now() + Duration::from_secs(10);
-        assert!(poll_audit_check(&receiver, deadline).is_none());
+        assert!(poll_check(&receiver, deadline, "System audit policy").is_none());
         sender.send("policy snapshot".into()).unwrap();
         assert_eq!(
-            poll_audit_check(&receiver, deadline).as_deref(),
+            poll_check(&receiver, deadline, "System audit policy").as_deref(),
             Some("policy snapshot")
         );
         assert!(
-            poll_audit_check(&receiver, Instant::now())
+            poll_check(&receiver, Instant::now(), "System audit policy")
                 .unwrap()
                 .contains("timed out")
         );
         drop(sender);
         assert!(
-            poll_audit_check(&receiver, deadline)
+            poll_check(&receiver, deadline, "System audit policy")
                 .unwrap()
                 .contains("worker ended")
         );
