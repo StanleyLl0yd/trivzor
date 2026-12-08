@@ -1,0 +1,294 @@
+use crate::snapshot::{FILTER, Handle, render_raw, wide};
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use std::{io, ptr};
+use trivzor_core::{Observation, parse_event};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::System::EventLog::{
+    EVT_HANDLE, EVT_SUBSCRIBE_NOTIFY_ACTION, EvtSubscribe, EvtSubscribeActionDeliver,
+    EvtSubscribeActionError, EvtSubscribeStrict, EvtSubscribeToFutureEvents,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, ResetEvent, SetEvent, WaitForSingleObject,
+};
+
+const QUEUE_LIMIT: usize = 256;
+static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+// One M0 subscription per process. Context is an opaque nonreused integer,
+// not a pointer to Rust memory. Late callbacks never dereference freed state.
+static SLOT: Mutex<Option<State>> = Mutex::new(None);
+
+struct Signal(HANDLE);
+
+impl Drop for Signal {
+    fn drop(&mut self) {
+        // SAFETY: owns a valid unnamed Win32 event handle.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub(crate) enum Read {
+    Empty,
+    Ignored,
+    Observed(Observation),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    Native(u32),
+    Decode,
+    Overflow,
+    Signal,
+    CallbackPanic,
+    UnexpectedAction,
+}
+
+struct State {
+    id: usize,
+    signal: usize,
+    queue: VecDeque<Read>,
+    failure: Option<Failure>,
+}
+
+impl State {
+    fn new(id: usize, signal: usize) -> Self {
+        Self {
+            id,
+            signal,
+            queue: VecDeque::with_capacity(QUEUE_LIMIT),
+            failure: None,
+        }
+    }
+
+    fn fail(&mut self, failure: Failure) {
+        if self.failure.is_none() {
+            self.failure = Some(failure);
+        }
+    }
+
+    fn enqueue(&mut self, item: Read) {
+        if self.failure.is_some() {
+            return;
+        }
+        if self.queue.len() == QUEUE_LIMIT {
+            self.fail(Failure::Overflow);
+        } else {
+            self.queue.push_back(item);
+        }
+    }
+}
+
+fn publish(id: usize, result: Result<Read, Failure>) {
+    let mut slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(state) = slot.as_mut().filter(|state| state.id == id) else {
+        return;
+    };
+    match result {
+        Ok(item) => state.enqueue(item),
+        Err(error) => state.fail(error),
+    }
+    // SAFETY: the registration owns access to this still-live signal. Its
+    // removal and consumer reset use this same lock, preventing use after close
+    // and lost wakeups at the queue-empty boundary.
+    if unsafe { SetEvent(state.signal as HANDLE) } == 0 {
+        state.fail(Failure::Signal);
+    }
+}
+
+unsafe extern "system" fn callback(
+    action: EVT_SUBSCRIBE_NOTIFY_ACTION,
+    context: *const c_void,
+    event: EVT_HANDLE,
+) -> u32 {
+    let id = context as usize;
+    let result = std::panic::catch_unwind(|| {
+        if action == EvtSubscribeActionError {
+            return Err(Failure::Native(event as u32));
+        }
+        if action != EvtSubscribeActionDeliver || event == 0 {
+            return Err(Failure::UnexpectedAction);
+        }
+        // SAFETY: the service lends the event handle for this callback only.
+        // Never close it, store it, or let its raw XML escape the callback.
+        let xml = unsafe { render_raw(event) }.map_err(|_| Failure::Decode)?;
+        match parse_event(&xml).map_err(|_| Failure::Decode)? {
+            Some(item) => Ok(Read::Observed(item)),
+            None => Ok(Read::Ignored),
+        }
+    });
+    publish(id, result.unwrap_or(Err(Failure::CallbackPanic)));
+    // Windows ignores the return code; health is delivered through the queue state.
+    0
+}
+
+struct Registration(usize);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let mut slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
+        if slot.as_ref().is_some_and(|state| state.id == self.0) {
+            *slot = None;
+        }
+    }
+}
+
+// Drop registration before closing native subscription, then close signal.
+// No lock is held across EvtSubscribe/EvtClose. A late callback's integer
+// context cannot refer to a subsequently registered subscription.
+pub(crate) struct Subscription {
+    registration: Registration,
+    _events: Handle,
+    signal: Signal,
+}
+
+impl Subscription {
+    pub(crate) fn open() -> io::Result<Self> {
+        // SAFETY: unnamed, non-inheritable manual-reset event; default security attributes.
+        let signal = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+        if signal.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let signal = Signal(signal);
+        let id = loop {
+            let current = NEXT_ID.load(Ordering::Relaxed);
+            let next = current
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("subscription identity exhausted"))?;
+            if NEXT_ID
+                .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                break current;
+            }
+        };
+        {
+            let mut slot = SLOT
+                .lock()
+                .map_err(|_| io::Error::other("subscription state poisoned"))?;
+            if slot.is_some() {
+                return Err(io::Error::other("subscription already open"));
+            }
+            *slot = Some(State::new(id, signal.0 as usize));
+        }
+        let registration = Registration(id);
+        let channel = wide("Security");
+        let filter = wide(FILTER);
+        // SAFETY: local push subscription; static callback, opaque integer context,
+        // valid NUL-terminated buffers. Callback events are borrowed only.
+        let events = unsafe {
+            EvtSubscribe(
+                0,
+                ptr::null_mut(),
+                channel.as_ptr(),
+                filter.as_ptr(),
+                0,
+                id as *const c_void,
+                Some(callback),
+                EvtSubscribeToFutureEvents | EvtSubscribeStrict,
+            )
+        };
+        if events == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            registration,
+            _events: Handle(events),
+            signal,
+        })
+    }
+
+    pub(crate) fn signal_handle(&self) -> HANDLE {
+        self.signal.0
+    }
+
+    pub(crate) fn poll(&self) -> io::Result<Read> {
+        let mut slot = SLOT
+            .lock()
+            .map_err(|_| io::Error::other("subscription state poisoned"))?;
+        let state = slot
+            .as_mut()
+            .filter(|state| state.id == self.registration.0)
+            .ok_or_else(|| io::Error::other("subscription state unavailable"))?;
+        if let Some(failure) = state.failure {
+            return Err(io::Error::other(format!(
+                "subscription incomplete: {failure:?}"
+            )));
+        }
+        if let Some(item) = state.queue.pop_front() {
+            return Ok(item);
+        }
+        // SAFETY: live owned signal; all callback enqueue/signaling uses the same
+        // lock. A new producer cannot race this empty-queue reset.
+        if unsafe { ResetEvent(self.signal.0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Read::Empty)
+    }
+
+    pub(crate) fn wait(&self, duration: Duration) -> io::Result<()> {
+        // Low-frequency health check even if signaling itself fails.
+        let millis = duration.as_millis().clamp(1, 2000) as u32;
+        // SAFETY: owned live signal; finite timeout.
+        match unsafe { WaitForSingleObject(self.signal.0, millis) } {
+            WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
+            WAIT_FAILED => Err(io::Error::last_os_error()),
+            _ => Err(io::Error::other("unexpected subscription wait result")),
+        }
+    }
+}
+
+pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
+    let subscription = Subscription::open()?;
+    println!("M0 live subscription; future matching events only; audit and loss coverage unknown.");
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut examined = 0u64;
+    let mut observed = 0u64;
+    while Instant::now() < deadline {
+        match subscription.poll()? {
+            Read::Empty => subscription.wait(deadline.saturating_duration_since(Instant::now()))?,
+            Read::Ignored => examined = examined.saturating_add(1),
+            Read::Observed(item) => {
+                examined = examined.saturating_add(1);
+                observed = observed.saturating_add(1);
+                if !quiet {
+                    println!(
+                        "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
+                        item.record_id,
+                        item.event_id,
+                        item.activity,
+                        item.audit_outcome,
+                        item.endpoint_hint,
+                        item.source_hint
+                    );
+                }
+            }
+        }
+    }
+    println!("live interval ended; examined={examined} observations={observed}; coverage unknown");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_overflow_is_terminal_and_bounded() {
+        let mut state = State::new(1, 0);
+        for _ in 0..QUEUE_LIMIT {
+            state.enqueue(Read::Ignored);
+        }
+        assert_eq!(state.queue.len(), QUEUE_LIMIT);
+        assert_eq!(state.failure, None);
+        state.enqueue(Read::Ignored);
+        assert_eq!(state.failure, Some(Failure::Overflow));
+        state.queue.pop_front();
+        state.enqueue(Read::Ignored);
+        assert_eq!(state.queue.len(), QUEUE_LIMIT - 1);
+    }
+}

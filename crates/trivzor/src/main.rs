@@ -2,6 +2,10 @@
 
 #[cfg(windows)]
 mod snapshot;
+#[cfg(windows)]
+mod subscription;
+#[cfg(windows)]
+mod ui;
 
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -9,13 +13,35 @@ fn main() -> std::process::ExitCode {
         println!("Trivzor {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
     }
-    if args != ["snapshot"] && args != ["snapshot", "--counts-only"] {
-        eprintln!("M0 diagnostic only: trivzor snapshot [--counts-only]");
+    let desktop = args.is_empty() || args == ["ui"];
+    let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
+    let seconds = if args.first().is_some_and(|arg| arg == "watch")
+        && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
+    {
+        args[1]
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=3600).contains(s))
+    } else {
+        None
+    };
+    if !desktop && !snapshot && seconds.is_none() {
+        eprintln!(
+            "M0: trivzor [ui] | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
+        );
         return std::process::ExitCode::FAILURE;
     }
     #[cfg(windows)]
     {
-        match snapshot::run(args.len() == 2) {
+        let quiet = args.last().is_some_and(|arg| arg == "--counts-only");
+        let result = if desktop {
+            ui::run()
+        } else if let Some(seconds) = seconds {
+            subscription::run(seconds, quiet)
+        } else {
+            snapshot::run(quiet)
+        };
+        match result {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Coverage unavailable/incomplete: {error}");
