@@ -88,6 +88,28 @@ jobs:
           } finally {
             Remove-Item Env:TRIVZOR_CI_FIXTURE -ErrorAction SilentlyContinue
           }
+      - name: Controlled RPC ETW metadata experiment
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $service = Get-CimInstance Win32_Service -Filter "Name='EventLog'"
+          if ($service.State -ne 'Running' -or $service.ProcessId -eq 0) { throw 'Fixture service unavailable' }
+          $provider = Get-WinEvent -ListProvider 'Microsoft-Windows-RPC'
+          if ($provider.Id -ne [guid]'6ad52b32-d609-4be9-ae07-ce8dae937e39') { throw 'Unexpected RPC provider identity' }
+          foreach ($id in @(5, 6)) {
+            $schemas = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 1 })
+            if ($schemas.Count -ne 1 -or $schemas[0].Template -notmatch 'name="InterfaceUuid"\s+inType="win:GUID"') {
+              throw 'RPC fixture schema unavailable'
+            }
+          }
+          $env:TRIVZOR_CI_RPC_PROBE = [string] $service.ProcessId
+          try {
+            cargo test --locked -p trivzor controlled_eventlog_rpc_metadata -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'RPC metadata experiment incomplete' }
+          } finally {
+            Remove-Item Env:TRIVZOR_CI_RPC_PROBE -ErrorAction SilentlyContinue
+          }
       - name: Read-only telemetry discovery
         if: always()
         shell: pwsh

@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 mod health;
+#[cfg(all(windows, test))]
+mod rpc_probe;
 #[cfg(windows)]
 mod snapshot;
 #[cfg(windows)]
