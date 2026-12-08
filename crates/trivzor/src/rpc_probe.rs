@@ -151,7 +151,9 @@ impl Counts {
     }
 
     fn print_methods(&self) {
-        for (index, row) in self.methods.chunks_exact(PROTOCOL_BUCKETS).enumerate() {
+        let (rows, remainder) = self.methods.as_chunks::<PROTOCOL_BUCKETS>();
+        debug_assert!(remainder.is_empty());
+        for (index, row) in rows.iter().enumerate() {
             let side = if index < PROCEDURE_BUCKETS {
                 "client"
             } else {
