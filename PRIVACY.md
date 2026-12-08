@@ -5,3 +5,5 @@ Local First, no accounts or mandatory network. Never collect actual keystrokes, 
 Planned SQLite storage: 90 days, 1 GiB configurable budget, pinned incidents subject to visible constraints, eligible cleanup, JSON/CSV/HTML export. ACLs and appropriate integrity protections, not absolute protection against admin. Export and opt-in integrations explicit, credentials protected via OS facilities, minimal authorized metadata. No automatic uploads.
 
 The M0 live/UI candidate retains only up to 24 normalized observations in volatile UI memory; no persistent history, transmission or captured content. Closing the portable UI ends monitoring. Coverage and loss remain unknown.
+
+M0 local WTS session snapshot candidate reads only session ID, connection state and protocol scalars; aggregates counts without retaining IDs or dereferencing session names, and never requests user/client names, addresses or session content. No remote session is opened. Unknown or changing responses remain explicit.

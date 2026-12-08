@@ -9,6 +9,8 @@ mod health;
 #[cfg(all(windows, test))]
 mod rpc_probe;
 #[cfg(windows)]
+mod sessions;
+#[cfg(windows)]
 mod snapshot;
 #[cfg(windows)]
 mod subscription;
@@ -23,6 +25,7 @@ fn main() -> std::process::ExitCode {
     }
     let desktop = args.is_empty() || args == ["ui"];
     let health = args == ["health"];
+    let sessions = args == ["sessions"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
@@ -34,9 +37,9 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && !health && seconds.is_none() {
+    if !desktop && !snapshot && !health && !sessions && seconds.is_none() {
         eprintln!(
-            "M0: trivzor [ui] | health | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
+            "M0: trivzor [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
         );
         return std::process::ExitCode::FAILURE;
     }
@@ -47,6 +50,8 @@ fn main() -> std::process::ExitCode {
             ui::run()
         } else if health {
             health::run()
+        } else if sessions {
+            sessions::run()
         } else if let Some(seconds) = seconds {
             subscription::run(seconds, quiet)
         } else {
