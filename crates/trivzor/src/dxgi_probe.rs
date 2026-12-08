@@ -141,9 +141,8 @@ fn create_and_release() -> io::Result<()> {
     let mut raw = ptr::null_mut();
     // SAFETY: live IDXGIOutput1 and device on its adapter. Only create/release
     // the duplication interface. No AcquireNextFrame, Map or pixel access.
-    let status = unsafe {
-        (output.table::<Output1>().duplicate_output)(output.0, device.0, &mut raw)
-    };
+    let status =
+        unsafe { (output.table::<Output1>().duplicate_output)(output.0, device.0, &mut raw) };
     drop(Com::from_result(status, raw)?);
     Ok(())
 }
@@ -209,14 +208,8 @@ fn sample(
         value.store(0, Ordering::Relaxed);
     }
     REJECTED.store(0, Ordering::Relaxed);
-    let (loss, result) = crate::etw_probe::interval(
-        &DXGKRNL,
-        [1073, 1078],
-        None,
-        keyword,
-        Some(record),
-        action,
-    )?;
+    let (loss, result) =
+        crate::etw_probe::interval(&DXGKRNL, [1073, 1078], None, keyword, Some(record), action)?;
     let counts = std::array::from_fn(|index| COUNTS[index].load(Ordering::Relaxed));
     let rejected = REJECTED.load(Ordering::Relaxed);
     println!(
@@ -241,7 +234,10 @@ fn controlled_dxgi_lifecycle() {
     assert_eq!(keyword & 0xffff_0000_0000_0000, 0);
     // Establish a real output before enabling any kernel graphics telemetry.
     if let Err(error) = open_output() {
-        assert!(unavailable(&error), "unexpected graphics preflight: {error}");
+        assert!(
+            unavailable(&error),
+            "unexpected graphics preflight: {error}"
+        );
         println!("DXGI lifecycle experiment INCONCLUSIVE: graphics preflight {error}");
         return;
     }
@@ -253,7 +249,10 @@ fn controlled_dxgi_lifecycle() {
 
     let (positive, result) = sample(keyword, create_and_release).expect("duplication interval");
     if let Err(error) = result {
-        assert!(unavailable(&error), "unexpected DuplicateOutput result: {error}");
+        assert!(
+            unavailable(&error),
+            "unexpected DuplicateOutput result: {error}"
+        );
         println!("DXGI lifecycle experiment INCONCLUSIVE: DuplicateOutput {error}");
         return;
     }
