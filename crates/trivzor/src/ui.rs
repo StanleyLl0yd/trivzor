@@ -252,7 +252,9 @@ fn start_audit_check() -> io::Result<Receiver<String>> {
 fn poll_audit_check(receiver: &Receiver<String>, deadline: Instant) -> Option<String> {
     match receiver.try_recv() {
         Ok(status) => Some(status),
-        Err(TryRecvError::Disconnected) => Some("System audit policy: unavailable (worker ended).".into()),
+        Err(TryRecvError::Disconnected) => {
+            Some("System audit policy: unavailable (worker ended).".into())
+        }
         Err(TryRecvError::Empty) if Instant::now() >= deadline => {
             Some("System audit policy: unavailable (startup query timed out).".into())
         }
