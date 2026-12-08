@@ -1,6 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 #[cfg(windows)]
+mod health;
+#[cfg(windows)]
 mod snapshot;
 #[cfg(windows)]
 mod subscription;
@@ -14,6 +16,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     let desktop = args.is_empty() || args == ["ui"];
+    let health = args == ["health"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
@@ -25,9 +28,9 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && seconds.is_none() {
+    if !desktop && !snapshot && !health && seconds.is_none() {
         eprintln!(
-            "M0: trivzor [ui] | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
+            "M0: trivzor [ui] | health | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
         );
         return std::process::ExitCode::FAILURE;
     }
@@ -36,6 +39,8 @@ fn main() -> std::process::ExitCode {
         let quiet = args.last().is_some_and(|arg| arg == "--counts-only");
         let result = if desktop {
             ui::run()
+        } else if health {
+            health::run()
         } else if let Some(seconds) = seconds {
             subscription::run(seconds, quiet)
         } else {
