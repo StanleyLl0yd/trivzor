@@ -14,10 +14,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup show
       - run: rustc -Vv
       - run: cargo -V
+      - run: cargo fmt --version
       - run: cargo fmt --all -- --check
+        id: fmt
+      - name: Generate rustfmt patch on format failure
+        if: failure() && steps.fmt.outcome == 'failure'
+        shell: bash
+        run: bash scripts/rustfmt-patch.sh "$RUNNER_TEMP/rustfmt.patch"
+      - name: Publish rustfmt patch
+        if: failure() && steps.fmt.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rustfmt-patch
+          path: ${{ runner.temp }}/rustfmt.patch
+          if-no-files-found: error
+          retention-days: 7
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -153,7 +167,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup show
       - run: cargo test --locked -p trivzor-core
   dependency:
     name: RustSec dependency audit
@@ -163,7 +177,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup show
       - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit --file Cargo.lock
       - name: Verify resolved dependency inventory
