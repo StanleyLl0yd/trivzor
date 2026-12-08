@@ -2,7 +2,9 @@
 
 #[cfg(all(windows, test))]
 mod dxgi_probe;
-#[cfg(all(windows, test))]
+#[cfg(windows)]
+mod dxgi_sensor;
+#[cfg(windows)]
 mod etw_probe;
 #[cfg(windows)]
 mod health;
@@ -27,6 +29,11 @@ fn main() -> std::process::ExitCode {
     let health = args == ["health"];
     let sessions = args == ["sessions"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
+    let privacy_seconds = if args.len() == 3 && args[0] == "privacy" && args[1] == "--experimental" {
+        args[2].parse::<u64>().ok().filter(|s| (1..=15).contains(s))
+    } else {
+        None
+    };
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
@@ -37,9 +44,9 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && !health && !sessions && seconds.is_none() {
+    if !desktop && !snapshot && !health && !sessions && seconds.is_none() && privacy_seconds.is_none() {
         eprintln!(
-            "M0: trivzor [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]"
+            "M0: trivzor [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only] | privacy --experimental <1-15 seconds>"
         );
         return std::process::ExitCode::FAILURE;
     }
@@ -52,6 +59,8 @@ fn main() -> std::process::ExitCode {
             health::run()
         } else if sessions {
             sessions::run()
+        } else if let Some(seconds) = privacy_seconds {
+            dxgi_sensor::run(seconds)
         } else if let Some(seconds) = seconds {
             subscription::run(seconds, quiet)
         } else {

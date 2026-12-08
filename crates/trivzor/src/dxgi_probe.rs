@@ -1,12 +1,9 @@
 //! Test-only DXGI object lifecycle, without any frame acquisition or pixel access.
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::{io, ptr};
-use windows_sys::Win32::System::Diagnostics::Etw::EVENT_RECORD;
 use windows_sys::core::GUID;
 
-const DXGKRNL: GUID = GUID::from_u128(0x802ec45a_1e99_4b83_9920_87c98277ba9d);
 const DXGI_DEVICE: GUID = GUID::from_u128(0x54ec77fa_1377_44e6_8c32_88fd5f44c84c);
 const DXGI_OUTPUT1: GUID = GUID::from_u128(0x00cddea8_939b_4b83_a340_a685226666cc);
 
@@ -154,73 +151,6 @@ fn unavailable(error: &io::Error) -> bool {
     )
 }
 
-// Event ID x emitter class: fixture / System / other. Never retain identifiers
-// or inspect UserData. Single callback thread, saturating count.
-static COUNTS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
-static REJECTED: AtomicU32 = AtomicU32::new(0);
-
-fn increment(value: &AtomicU32) {
-    value.store(
-        value.load(Ordering::Relaxed).saturating_add(1),
-        Ordering::Relaxed,
-    );
-}
-
-unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
-    if event.is_null() {
-        increment(&REJECTED);
-        return;
-    }
-    // SAFETY: ETW lends this header only for the callback.
-    let header = unsafe { &(*event).EventHeader };
-    let provider = &header.ProviderId;
-    if provider.data1 != DXGKRNL.data1
-        || provider.data2 != DXGKRNL.data2
-        || provider.data3 != DXGKRNL.data3
-        || provider.data4 != DXGKRNL.data4
-    {
-        return;
-    }
-    let base = match header.EventDescriptor.Id {
-        1073 => 0,
-        1078 => 3,
-        _ => return,
-    };
-    if header.EventDescriptor.Version != 0 || header.EventDescriptor.Opcode != 0 {
-        increment(&REJECTED);
-        return;
-    }
-    let class = if header.ProcessId == std::process::id() {
-        0
-    } else if header.ProcessId == 4 {
-        1
-    } else {
-        2
-    };
-    increment(&COUNTS[base + class]);
-}
-
-fn sample(
-    keyword: u64,
-    action: impl FnOnce() -> io::Result<()>,
-) -> io::Result<([u32; 6], io::Result<()>)> {
-    for value in &COUNTS {
-        value.store(0, Ordering::Relaxed);
-    }
-    REJECTED.store(0, Ordering::Relaxed);
-    let (loss, result) =
-        crate::etw_probe::interval(&DXGKRNL, [1073, 1078], None, keyword, Some(record), action)?;
-    let counts = std::array::from_fn(|index| COUNTS[index].load(Ordering::Relaxed));
-    let rejected = REJECTED.load(Ordering::Relaxed);
-    println!(
-        "DXGI lifecycle headers (create fixture/System/other, destroy fixture/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
-    );
-    if loss != (0, 0, 0) || rejected != 0 {
-        return Err(io::Error::other("DXGI ETW interval incomplete"));
-    }
-    Ok((counts, result))
-}
-
 #[test]
 #[ignore = "explicitly authorized disposable Windows CI fixture only"]
 fn controlled_dxgi_lifecycle() {
@@ -232,6 +162,8 @@ fn controlled_dxgi_lifecycle() {
     .expect("numeric keyword");
     assert_ne!(keyword, 0);
     assert_eq!(keyword & 0xffff_0000_0000_0000, 0);
+    let scope = crate::dxgi_sensor::scope().expect("native manifest scope");
+    assert_eq!(scope.keyword(), keyword, "native and independent manifest keywords differ");
     // Establish a real output before enabling any kernel graphics telemetry.
     if let Err(error) = open_output() {
         assert!(
@@ -242,12 +174,12 @@ fn controlled_dxgi_lifecycle() {
         return;
     }
     let (control, result) =
-        sample(keyword, || open_output().map(drop)).expect("device-only control interval");
+        crate::dxgi_sensor::sample(&scope, || open_output().map(drop)).expect("device-only control interval");
     result.expect("device-only control");
     assert_eq!(control[0], 0, "device-only control emitted fixture create");
     assert_eq!(control[3], 0, "device-only control emitted fixture destroy");
 
-    let (positive, result) = sample(keyword, create_and_release).expect("duplication interval");
+    let (positive, result) = crate::dxgi_sensor::sample(&scope, create_and_release).expect("duplication interval");
     if let Err(error) = result {
         assert!(
             unavailable(&error),

@@ -1,4 +1,4 @@
-//! Shared, test-only real-time ETW interval for controlled disposable fixtures.
+//! Owned real-time ETW interval for explicit samples and fixtures.
 use crate::snapshot::wide;
 use std::mem::{offset_of, size_of};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -157,7 +157,10 @@ pub(crate) fn interval(
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    let mut name = wide(&format!("TrivzorM0Etw-{}-{nonce}", std::process::id()));
+    let session_name = format!("TrivzorM0Etw-{}-{nonce}", std::process::id());
+    #[cfg(not(test))]
+    println!("Requested transient ETW session: {session_name}");
+    let mut name = wide(&session_name);
     let mut session = Session::open(&name)?;
     let mut logfile = EVENT_TRACE_LOGFILEW {
         LoggerName: name.as_mut_ptr(),
