@@ -92,33 +92,54 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
     Ok(Policy::from_flags(policy.AuditingInformation))
 }
 
+pub(crate) struct Snapshot {
+    lines: [String; 3],
+    incomplete: bool,
+}
+
+impl Snapshot {
+    pub(crate) fn display(&self) -> String {
+        format!(
+            "System audit policy (startup snapshot):\r\n{}\r\n{}",
+            self.lines.join("\r\n"),
+            if self.incomplete {
+                "Some policy responses unavailable or unknown."
+            } else {
+                "Policy response read; effective policy and delivery unknown."
+            }
+        )
+    }
+}
+
+pub(crate) fn snapshot() -> Snapshot {
+    let mut incomplete = false;
+    let lines = SUBCATEGORIES.map(|(name, subcategory)| match query(&subcategory) {
+        Ok(Policy::Unknown(flags)) => {
+            incomplete = true;
+            format!("{name}: unknown flags ({flags:#010x})")
+        }
+        Ok(policy) => format!("{name}: {}", policy.label()),
+        Err(error) => {
+            incomplete = true;
+            match error.raw_os_error() {
+                Some(code) => format!("{name}: unavailable (Win32 {code})"),
+                None => format!("{name}: unknown (invalid policy response)"),
+            }
+        }
+    });
+    Snapshot { lines, incomplete }
+}
+
 pub(crate) fn run() -> io::Result<()> {
     println!(
         "M0 system audit policy snapshot; effective per-user policy and event delivery unknown."
     );
-    let mut incomplete = false;
-    for (name, subcategory) in &SUBCATEGORIES {
-        match query(subcategory) {
-            Ok(policy) => {
-                if let Policy::Unknown(flags) = policy {
-                    println!("{name}: unknown flags ({flags:#010x})");
-                    incomplete = true;
-                } else {
-                    println!("{name}: {}", policy.label());
-                }
-            }
-            Err(error) => {
-                if let Some(code) = error.raw_os_error() {
-                    println!("{name}: unavailable (Win32 {code})");
-                } else {
-                    println!("{name}: unknown (invalid policy response)");
-                }
-                incomplete = true;
-            }
-        }
+    let snapshot = snapshot();
+    for line in &snapshot.lines {
+        println!("{line}");
     }
     println!("Policy availability is not detection coverage. No settings changed.");
-    if incomplete {
+    if snapshot.incomplete {
         return Err(io::Error::other(
             "system audit policy incomplete or unknown",
         ));
