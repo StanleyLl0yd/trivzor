@@ -1,8 +1,51 @@
 # Design
 
-Modern Native Minimalism + Quiet Security. Light/Dark/System, Standard/Expert (same detection depth), Compact/Comfortable. Native Win32 controls; Direct2D/DirectWrite only when justified. DPI/multi-monitor, keyboard, UI Automation, RU/EN.
+Modern Native Minimalism + Quiet Security. The owner-approved visual references supplied on 2026-12-08 define the product design. Use [BRAND.md](BRAND.md) and its canonical vectors. Do not replace the approved concept with a different visual identity without explicit owner approval. Implementation and usability testing remain necessary.
 
-Navigation: Overview, Activity, Applications, Rules, History, Settings; Coverage & Health immediately accessible. Efficient tables, search, filters, timeline and evidence detail. Closing main window must not stop installed monitoring. Avoid decorative effects, oversized cards and clutter. Segoe UI/Variable; Consolas for technical data. At 96 DPI: body 13–14 px, headings 22–24, secondary 11–12, technical 12–13, metrics 28–32, grid 4, panel radius 8/button 6. Native accessibility takes precedence. Severity never color alone; use text/icon and accessible labels. Accessible palette variants and UI prototype remain open.
+## Main window
+
+Native Win32 controls; Direct2D/DirectWrite only when justified. Light / Dark / System, Standard / Expert (same detection depth), Compact / Comfortable. The approved Overview concept is a compact desktop window with a branded title strip (symbol, lowercase wordmark, standard minimize/maximize/close), a separator, narrow persistent left navigation and a main content area.
+
+- Left navigation: Overview, Activity, Applications, Rules, History, Settings; separate divider and Sensors / Coverage & Health entry immediately accessible. Use monochrome line icons and a restrained Teal selection surface.
+- Overview: heading, explicit monitor status (icon plus localized text), current profile (Balanced + Adaptive by default), two compact metrics for attention-required items and remote sessions, 24-hour activity histogram with severity accents, then recent events with category icon, event title, secondary time and relevant application/source context and detail chevron.
+- Bottom status strip: service state with icon and text on the left, mode and version on the right. No false normal state. Numbers and example events in the approved design reference are fictional design data, not verified product capabilities.
+- Efficient tables, search, filters, timeline and evidence detail. Closing main window must not stop installed monitoring. Portable mode is explicitly temporary.
+- Dark theme: Night canvas, Slate panels, light foreground, secondary #9BAEBE, Mint accents. Light theme: Frost canvas, dark foreground, Teal accents, accessible semantic variants. Severity never color alone.
+
+## Typography at 96 DPI
+
+| Element | Font | Size |
+|---|---|---|
+| Wordmark | Custom geometric sans-serif concept | vector lockup |
+| Main UI | Segoe UI | 13–14 px |
+| Section headings | Segoe UI Semibold | 22–24 px |
+| Secondary text | Segoe UI | 11–12 px |
+| Technical data | Consolas | 12–13 px |
+| Metrics | Segoe UI Semibold | 28–32 px |
+
+Windows 11 may use Segoe UI Variable, Windows 10 uses Segoe UI. No additional bundled fonts.
+
+## Design system
+
+| Element | Requirement |
+|---|---|
+| Themes | Light / Dark / System |
+| Panels | 8 px radius |
+| Buttons | 6 px radius |
+| Spacing grid | 4 px |
+| Icons | Monochrome line icons, 1.5–2 px stroke at reference size |
+| Shadows | Minimal |
+| Gradients | None |
+| Blur / transparency | Optional only |
+| Animation | Functionally justified only |
+| Density | Compact / Comfortable |
+| Scaling | High DPI, multi-monitor |
+| Accessibility | Keyboard, UI Automation, contrast themes |
+| Localization | RU / EN |
+
+Expert mode is denser and more informative, not a separate design or reduced detection in Standard. Native accessibility takes precedence. Actual client visual, scaling, contrast and accessibility acceptance remain open.
+
+## Current prototype
 
 M0 native UI prototype (candidate): resizable standard Win32 top-level window and read-only native text control. It displays future Security observations, audit/endpoint/source hints, total counts, bounded recent observations (24) and explicit unavailable/incomplete/unknown coverage. No privilege elevation or background service. UI drains normalized observations from a bounded push queue using bounded batches and message/event waiting; closing ends this temporary portable monitor. English technical prototype; full RU/EN, Standard/Expert, theming, typography, DPI, navigation, iconography, keyboard/accessibility and client visual acceptance remain open. No production visual compliance claim.
 

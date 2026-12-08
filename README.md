@@ -2,8 +2,6 @@
 
 <img src="assets/brand/readme-banner.svg" alt="trivzor — Personal Security &amp; Privacy Monitor — See. Know. Control." width="960">
 
-**Видеть. Знать. Контролировать.**
-
 Монитор безопасности и приватности для Windows 10/11 x64.
 
 `Rust-native` · `Local First` · `В разработке — M0`
