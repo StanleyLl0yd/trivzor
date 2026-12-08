@@ -427,7 +427,10 @@ mod tests {
                 xml.replace("Guid=\"", "Other=\""),
                 xml.replace("Microsoft-Windows-", "Unexpected-"),
                 xml.replace("Security</Channel>", "System</Channel>"),
-                xml.replace("<Version>0</Version>", "<Version>0</Version><Version>0</Version>"),
+                xml.replace(
+                    "<Version>0</Version>",
+                    "<Version>0</Version><Version>0</Version>",
+                ),
             ] {
                 assert_eq!(parse_event(&changed), Err(ParseError::InvalidSource));
             }
@@ -438,5 +441,4 @@ mod tests {
         );
         assert_eq!(parse_event(&wrong_provider), Err(ParseError::InvalidSource));
     }
-
 }

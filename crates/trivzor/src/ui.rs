@@ -505,5 +505,4 @@ mod tests {
         assert!(text.contains("policy changes=1 log cleared=1 audit loss=1 service shutdown=1"));
         assert!(text.contains("Coverage: unknown"));
     }
-
 }

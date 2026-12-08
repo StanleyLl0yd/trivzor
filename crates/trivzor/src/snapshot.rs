@@ -8,8 +8,7 @@ use windows_sys::Win32::System::EventLog::{
 
 pub(crate) struct Handle(pub(crate) EVT_HANDLE);
 
-pub(crate) const FILTER: &str =
-    "*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145 or EventID=4719 or EventID=1100 or EventID=1101 or EventID=1102)]]";
+pub(crate) const FILTER: &str = "*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145 or EventID=4719 or EventID=1100 or EventID=1101 or EventID=1102)]]";
 
 impl Drop for Handle {
     fn drop(&mut self) {
