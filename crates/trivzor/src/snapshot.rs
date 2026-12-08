@@ -373,7 +373,9 @@ mod tests {
         let subscription = crate::subscription::Subscription::open().expect("live subscription");
         let item = assert_fixture_delivery(&subscription, &marker);
         crate::ui::assert_live_observation(item);
-        println!("controlled local 4625 delivered through live subscription and native activity control");
+        println!(
+            "controlled local 4625 delivered through live subscription and native activity control"
+        );
         crate::subscription::assert_fault_lifecycle(subscription, |reopened| {
             assert_fixture_delivery(reopened, &recovery_marker)
         });

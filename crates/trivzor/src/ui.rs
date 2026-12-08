@@ -549,7 +549,9 @@ pub(crate) fn assert_native_recovery(
         unsafe { GetWindowTextLengthW(window.content) } as usize,
         text.encode_utf16().count()
     );
-    println!("native subscription reopened after injected fault; new local 4625 delivered; previous gap remains visible");
+    println!(
+        "native subscription reopened after injected fault; new local 4625 delivered; previous gap remains visible"
+    );
 }
 
 #[cfg(test)]
