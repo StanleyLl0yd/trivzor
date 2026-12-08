@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/readme-banner.svg" alt="trivzor — Видеть. Знать. Контролировать." width="960">
+<img src="assets/brand/readme-banner-ru.svg" alt="trivzor — Персональный монитор безопасности и приватности — Видеть. Знать. Контролировать." width="960">
 
 Персональный монитор безопасности и приватности для Windows 10/11 x64.
 

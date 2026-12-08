@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/readme-banner.svg" alt="trivzor — Personal Security &amp; Privacy Monitor — See. Know. Control." width="960">
+<img src="assets/brand/readme-banner-en.svg" alt="trivzor — Personal Security &amp; Privacy Monitor — See. Know. Control." width="960">
 
 A personal security and privacy monitor for Windows 10/11 x64.
 
