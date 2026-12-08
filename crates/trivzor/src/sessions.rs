@@ -8,6 +8,17 @@ use windows_sys::Win32::System::RemoteDesktop::{
     WTSReset, WTSShadow,
 };
 
+const ACTIVE: i32 = WTSActive;
+const DISCONNECTED: i32 = WTSDisconnected;
+const CONNECTED: i32 = WTSConnected;
+const CONNECT_QUERY: i32 = WTSConnectQuery;
+const SHADOW: i32 = WTSShadow;
+const IDLE: i32 = WTSIdle;
+const LISTEN: i32 = WTSListen;
+const RESET: i32 = WTSReset;
+const DOWN: i32 = WTSDown;
+const INIT: i32 = WTSInit;
+
 const LIMIT: usize = 64;
 
 struct Buffer(*mut core::ffi::c_void);
@@ -53,10 +64,10 @@ enum Category {
 
 fn classify(state: i32, protocol: u16) -> Category {
     match (state, protocol) {
-        (WTSActive, 2) => Category::ActiveRdp,
-        (WTSActive, 0) => Category::ActiveConsole,
-        (WTSDisconnected, 2) => Category::DisconnectedRdp,
-        (WTSDisconnected, 0) => Category::Other,
+        (ACTIVE, 2) => Category::ActiveRdp,
+        (ACTIVE, 0) => Category::ActiveConsole,
+        (DISCONNECTED, 2) => Category::DisconnectedRdp,
+        (DISCONNECTED, 0) => Category::Other,
         _ => Category::Unknown,
     }
 }
@@ -68,9 +79,10 @@ fn category(id: u32, state: i32) -> Category {
         return Category::Other;
     }
     match state {
-        WTSActive | WTSDisconnected => {}
-        WTSConnected | WTSConnectQuery | WTSShadow | WTSIdle | WTSListen | WTSReset | WTSDown
-        | WTSInit => return Category::Other,
+        ACTIVE | DISCONNECTED => {}
+        CONNECTED | CONNECT_QUERY | SHADOW | IDLE | LISTEN | RESET | DOWN | INIT => {
+            return Category::Other;
+        }
         _ => return Category::Unknown,
     }
     let Ok(before) = query::<4>(id, WTSConnectState) else {
@@ -200,19 +212,19 @@ mod tests {
     use super::*;
     #[test]
     fn only_active_rdp_is_counted_as_active_remote_protocol() {
-        assert_eq!(classify(WTSActive, 2), Category::ActiveRdp);
-        assert_eq!(classify(WTSActive, 0), Category::ActiveConsole);
-        assert_eq!(classify(WTSDisconnected, 2), Category::DisconnectedRdp);
-        assert_eq!(classify(WTSDisconnected, 0), Category::Other);
-        for state in [WTSActive, WTSDisconnected] {
+        assert_eq!(classify(ACTIVE, 2), Category::ActiveRdp);
+        assert_eq!(classify(ACTIVE, 0), Category::ActiveConsole);
+        assert_eq!(classify(DISCONNECTED, 2), Category::DisconnectedRdp);
+        assert_eq!(classify(DISCONNECTED, 0), Category::Other);
+        for state in [ACTIVE, DISCONNECTED] {
             for protocol in [1, 3, u16::MAX] {
                 assert_eq!(classify(state, protocol), Category::Unknown);
             }
         }
-        assert_eq!(classify(WTSConnected, 2), Category::Unknown);
-        assert_eq!(classify(WTSListen, 2), Category::Unknown);
-        assert_eq!(category(0, WTSActive), Category::Other);
-        assert_eq!(category(1, WTSListen), Category::Other);
+        assert_eq!(classify(CONNECTED, 2), Category::Unknown);
+        assert_eq!(classify(LISTEN, 2), Category::Unknown);
+        assert_eq!(category(0, ACTIVE), Category::Other);
+        assert_eq!(category(1, LISTEN), Category::Other);
         assert_eq!(category(1, i32::MAX), Category::Unknown);
     }
 
