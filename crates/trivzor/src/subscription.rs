@@ -238,7 +238,10 @@ impl Subscription {
             let mut slot = SLOT
                 .lock()
                 .map_err(|_| io::Error::other("subscription state poisoned"))?;
-            if !slot.as_ref().is_some_and(|state| state.id == self.registration.0) {
+            if !slot
+                .as_ref()
+                .is_some_and(|state| state.id == self.registration.0)
+            {
                 return Err(io::Error::other("subscription state unavailable"));
             }
             slot.take().expect("checked registration")
@@ -314,6 +317,11 @@ pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
             ERROR_EVT_QUERY_RESULT_STALE as EVT_HANDLE,
         )
     };
+    // SAFETY: the subscription owns this still-live event; zero-time wait.
+    assert_eq!(
+        unsafe { WaitForSingleObject(subscription.signal_handle(), 0) },
+        WAIT_OBJECT_0
+    );
     let expected = format!("Native({ERROR_EVT_QUERY_RESULT_STALE})");
     // A terminal error must be visible even when the interval ends before poll.
     assert!(matches!(subscription.poll(), Err(error) if error.to_string().contains(&expected)));
@@ -325,7 +333,10 @@ pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
     publish(old_id, Err(Failure::Decode));
     // Old registration cannot poison a new one. Do not assume the real channel
     // is idle: unrelated valid events may arrive during this experiment.
-    assert!(reopened.poll().is_ok(), "stale context affected new subscription");
+    assert!(
+        reopened.poll().is_ok(),
+        "stale context affected new subscription"
+    );
     for _ in 0..=QUEUE_LIMIT {
         publish(new_id, Ok(Read::Ignored));
     }
@@ -337,6 +348,8 @@ pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
     let fresh = Subscription::open().expect("reopen after injected overflow");
     assert_ne!(fresh.registration.0, new_id);
     assert!(fresh.poll().is_ok());
+    publish(fresh.registration.0, Ok(Read::Ignored));
+    assert!(fresh.finish().expect("pending at cutoff") >= 1);
     println!("injected callback error, overflow, cutoff health and registration isolation passed");
 }
 
