@@ -542,6 +542,7 @@ pub(crate) fn assert_live_observation(item: Observation) {
         .recv_timeout(Duration::from_secs(10))
         .expect("audit startup snapshot");
     assert!(view.audit_status.contains("Logon:"));
+    assert!(view.audit_status.contains("Other Logon/Logoff Events:"));
     assert!(view.audit_status.contains("File Share:"));
     assert!(view.audit_status.contains("Detailed File Share:"));
     view.observe(item);
