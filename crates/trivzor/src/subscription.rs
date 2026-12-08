@@ -230,6 +230,30 @@ impl Subscription {
         Ok(Read::Empty)
     }
 
+    // Atomically stop accepting callbacks and inspect the last registered state.
+    // In-flight callbacks that have not published by this cutoff are outside the
+    // observed interval; this is not a completeness or delivery guarantee.
+    fn finish(self) -> io::Result<usize> {
+        let state = {
+            let mut slot = SLOT
+                .lock()
+                .map_err(|_| io::Error::other("subscription state poisoned"))?;
+            if !slot
+                .as_ref()
+                .is_some_and(|state| state.id == self.registration.0)
+            {
+                return Err(io::Error::other("subscription state unavailable"));
+            }
+            slot.take().expect("checked registration")
+        };
+        if let Some(failure) = state.failure {
+            return Err(io::Error::other(format!(
+                "subscription incomplete: {failure:?}"
+            )));
+        }
+        Ok(state.queue.len())
+    }
+
     pub(crate) fn wait(&self, duration: Duration) -> io::Result<()> {
         // Low-frequency health check even if signaling itself fails.
         let millis = duration.as_millis().clamp(1, 2000) as u32;
@@ -269,8 +293,66 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
             }
         }
     }
-    println!("live interval ended; examined={examined} observations={observed}; coverage unknown");
+    let pending = subscription.finish()?;
+    println!(
+        "live interval ended; examined={examined} observations={observed}; pending at cutoff={pending}; coverage unknown"
+    );
+    if pending != 0 {
+        return Err(io::Error::other(
+            "interval ended with unprocessed observations",
+        ));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
+    use windows_sys::Win32::Foundation::ERROR_EVT_QUERY_RESULT_STALE;
+
+    let old_id = subscription.registration.0;
+    // SAFETY: synthetic error action uses an integer error code, not an event
+    // handle. This exercises the callback's error branch without clearing logs.
+    unsafe {
+        callback(
+            EvtSubscribeActionError,
+            old_id as *const c_void,
+            ERROR_EVT_QUERY_RESULT_STALE as EVT_HANDLE,
+        )
+    };
+    // SAFETY: the subscription owns this still-live event; zero-time wait.
+    assert_eq!(
+        unsafe { WaitForSingleObject(subscription.signal_handle(), 0) },
+        WAIT_OBJECT_0
+    );
+    let expected = format!("Native({ERROR_EVT_QUERY_RESULT_STALE})");
+    // A terminal error must be visible even when the interval ends before poll.
+    assert!(matches!(subscription.poll(), Err(error) if error.to_string().contains(&expected)));
+    assert!(matches!(subscription.finish(), Err(error) if error.to_string().contains(&expected)));
+
+    let reopened = Subscription::open().expect("reopen after injected callback error");
+    let new_id = reopened.registration.0;
+    assert_ne!(old_id, new_id);
+    publish(old_id, Err(Failure::Decode));
+    // Old registration cannot poison a new one. Do not assume the real channel
+    // is idle: unrelated valid events may arrive during this experiment.
+    assert!(
+        reopened.poll().is_ok(),
+        "stale context affected new subscription"
+    );
+    for _ in 0..=QUEUE_LIMIT {
+        publish(new_id, Ok(Read::Ignored));
+    }
+    publish(new_id, Err(Failure::Decode));
+    // First terminal failure is retained, no delivery after overflow.
+    assert!(matches!(reopened.poll(), Err(error) if error.to_string().contains("Overflow")));
+    assert!(matches!(reopened.finish(), Err(error) if error.to_string().contains("Overflow")));
+
+    let fresh = Subscription::open().expect("reopen after injected overflow");
+    assert_ne!(fresh.registration.0, new_id);
+    assert!(fresh.poll().is_ok());
+    publish(fresh.registration.0, Ok(Read::Ignored));
+    assert!(fresh.finish().expect("pending at cutoff") >= 1);
+    println!("injected callback error, overflow, cutoff health and registration isolation passed");
 }
 
 #[cfg(test)]

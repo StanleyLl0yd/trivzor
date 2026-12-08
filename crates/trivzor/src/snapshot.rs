@@ -294,5 +294,6 @@ mod tests {
                 _ => received = received.saturating_add(1),
             }
         }
+        crate::subscription::assert_fault_lifecycle(subscription);
     }
 }

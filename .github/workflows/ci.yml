@@ -35,8 +35,38 @@ jobs:
       - name: Read-only system audit policy diagnostic
         shell: pwsh
         run: |
-          & .\target\debug\trivzor.exe health
-          if ($LASTEXITCODE -ne 0) { throw 'System audit policy inspection unavailable or unknown' }
+          $lines = @(& .\target\debug\trivzor.exe health)
+          if ($LASTEXITCODE -ne 0) { throw 'System audit policy inspection unavailable or invalid' }
+          $lines | Write-Output
+          $categories = [ordered]@{
+            'Logon' = '{0cce9215-69ae-11d9-bed3-505054503030}'
+            'File Share' = '{0cce9224-69ae-11d9-bed3-505054503030}'
+            'Detailed File Share' = '{0cce9244-69ae-11d9-bed3-505054503030}'
+          }
+          $labels = @{
+            'Success' = 'success enabled; failure not enabled'
+            'Failure' = 'failure enabled; success not enabled'
+            'Success and Failure' = 'success and failure enabled'
+            'No Auditing' = 'no auditing configured'
+            'Not Specified' = 'zero flags; effective policy unknown'
+          }
+          foreach ($name in $categories.Keys) {
+            $guid = $categories[$name]
+            $csv = @(& auditpol.exe /get "/subcategory:$guid" /r)
+            if ($LASTEXITCODE -ne 0) { throw 'Independent read-only auditpol query failed' }
+            $rows = @($csv | ConvertFrom-Csv | Where-Object { $_.'Subcategory GUID' -eq $guid })
+            if ($rows.Count -ne 1) { throw 'Unexpected auditpol schema or subcategory identity' }
+            $setting = $rows[0].'Inclusion Setting'
+            if (-not $labels.ContainsKey($setting)) { throw 'Unknown auditpol inclusion setting' }
+            $prefix = "${name}: "
+            $actual = @($lines | Where-Object { $_.StartsWith($prefix) })
+            if ($actual.Count -ne 1) { throw 'Missing native policy row' }
+            $expected = $prefix + $labels[$setting]
+            if ($actual[0] -ne $expected -and -not ($setting -eq 'No Auditing' -and $actual[0] -eq ($prefix + $labels['Not Specified']))) {
+              throw "Audit policy oracle mismatch for $name"
+            }
+            Write-Output "$name : independent read-only auditpol comparison passed"
+          }
       - name: Live subscription smoke
         shell: pwsh
         run: |

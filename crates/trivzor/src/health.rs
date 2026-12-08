@@ -26,7 +26,8 @@ enum Policy {
     Failure,
     SuccessAndFailure,
     Disabled,
-    Unknown,
+    ZeroFlags,
+    Unknown(u32),
 }
 
 impl Policy {
@@ -38,7 +39,8 @@ impl Policy {
             2 => Self::Failure,
             3 => Self::SuccessAndFailure,
             4 => Self::Disabled,
-            _ => Self::Unknown,
+            0 => Self::ZeroFlags,
+            _ => Self::Unknown(flags),
         }
     }
 
@@ -48,7 +50,8 @@ impl Policy {
             Self::Failure => "failure enabled; success not enabled",
             Self::SuccessAndFailure => "success and failure enabled",
             Self::Disabled => "no auditing configured",
-            Self::Unknown => "unknown flags",
+            Self::ZeroFlags => "zero flags; effective policy unknown",
+            Self::Unknown(_) => "unknown flags",
         }
     }
 }
@@ -97,8 +100,12 @@ pub(crate) fn run() -> io::Result<()> {
     for (name, subcategory) in &SUBCATEGORIES {
         match query(subcategory) {
             Ok(policy) => {
-                println!("{name}: {}", policy.label());
-                incomplete |= policy == Policy::Unknown;
+                if let Policy::Unknown(flags) = policy {
+                    println!("{name}: unknown flags ({flags:#010x})");
+                    incomplete = true;
+                } else {
+                    println!("{name}: {}", policy.label());
+                }
             }
             Err(error) => {
                 if let Some(code) = error.raw_os_error() {
@@ -129,8 +136,9 @@ mod tests {
         assert_eq!(Policy::from_flags(2), Policy::Failure);
         assert_eq!(Policy::from_flags(3), Policy::SuccessAndFailure);
         assert_eq!(Policy::from_flags(4), Policy::Disabled);
-        for flags in [0, 5, 6, 7, 8, u32::MAX] {
-            assert_eq!(Policy::from_flags(flags), Policy::Unknown);
+        assert_eq!(Policy::from_flags(0), Policy::ZeroFlags);
+        for flags in [5, 6, 7, 8, u32::MAX] {
+            assert_eq!(Policy::from_flags(flags), Policy::Unknown(flags));
         }
     }
 

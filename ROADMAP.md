@@ -12,6 +12,6 @@ All milestones require code, applicable tests, documented limitations and cohere
 | M5 v0.5.0 Beta | M4 verified | Dual Mode, managed config, optional notifications/export, coverage, native UI, RU/EN, accessibility, install/upgrade/uninstall tests. |
 | M6 v1.0.0 Production | M5 verified | Full repository-wide code/security/unsafe/dependency/supply-chain audit, actual Windows 10/11 testing, defined performance and soak/recovery tests, coverage evidence, verified release artifacts and docs. |
 
-M0 current: bounded native snapshot and controlled local 4625 audit path integrated and verified on CI. Candidate live subscription and native UI under runtime verification. Next: verify event delivery and lifecycle, prioritize method-specific privacy and remote administration experiments on Windows clients. Discovery must not indefinitely delay product slices.
+M0 current: bounded native snapshot and controlled local 4625 audit path integrated and verified on CI. Native push subscription and hidden activity control passed the controlled local 4625 fixture on Windows Server CI. Next: validate failure and lifecycle handling, prioritize method-specific privacy and remote administration experiments on Windows clients. Discovery must not indefinitely delay product slices.
 
 Release progression as above; patch versions as justified. Windows x64 portable ZIP plus appropriate native installer, checksums, release notes and accurate signing/preview status. No kernel driver required. Publish only after authorized criteria met.
