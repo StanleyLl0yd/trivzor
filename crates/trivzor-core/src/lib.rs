@@ -167,8 +167,8 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
     if provider.attribute("Name") != Some(expected_provider) {
         return Err(ParseError::InvalidSource);
     }
-    // New health records use the documented v0 schema and exact provider GUID.
-    // Preserve the existing older logon/share parser contract.
+    // Health records require an exact provider GUID and known version.
+    // 1102 v1 adds fields that are deliberately not consumed here.
     let health = eventlog_health || event_id == 4719;
     if health {
         let expected_guid = if eventlog_health {
@@ -182,7 +182,8 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         {
             return Err(ParseError::InvalidSource);
         }
-        if child(system, "Version").and_then(leaf_text) != Some("0") {
+        let version = child(system, "Version").and_then(leaf_text);
+        if !(version == Some("0") || (event_id == 1102 && version == Some("1"))) {
             return Err(ParseError::InvalidSource);
         }
     }
@@ -418,11 +419,33 @@ mod tests {
     }
 
     #[test]
+    fn log_clear_v1_keeps_payload_and_origin_out_of_observation() {
+        let v0 = health_fixture(1102);
+        let v1 = v0.replace("<Version>0", "<Version>1").replace(
+            "</Event>",
+            r#"<UserData><LogFileCleared xmlns="http://manifests.microsoft.com/win/2004/08/windows/eventlog"><ClientProcessId>1234</ClientProcessId><ClientProcessStartKey>5678</ClientProcessStartKey></LogFileCleared></UserData></Event>"#,
+        );
+        assert_eq!(parse_event(&v1), parse_event(&v0));
+        let item = parse_event(&v1).unwrap().unwrap();
+        assert_eq!(item.activity, Activity::AuditLogCleared);
+        assert_eq!(item.source_hint, SourceHint::Unknown);
+        assert_eq!(item.endpoint_hint, EndpointHint::None);
+        for rejected in [
+            v1.replace("Guid=\"", "Other=\""),
+            v1.replace("<Version>1</Version>", "<Version>1</Version><Version>0</Version>"),
+            v1.replace("<Version>1</Version>", ""),
+            v1.replace("Security</Channel>", "System</Channel>"),
+        ] {
+            assert_eq!(parse_event(&rejected), Err(ParseError::InvalidSource));
+        }
+    }
+
+    #[test]
     fn health_schema_mismatch_is_rejected() {
         for id in [1100, 1101, 1102, 4719] {
             let xml = health_fixture(id);
             for changed in [
-                xml.replace("<Version>0", "<Version>1"),
+                xml.replace("<Version>0", "<Version>2"),
                 xml.replace("<Version>0</Version>", ""),
                 xml.replace("Guid=\"", "Other=\""),
                 xml.replace("Microsoft-Windows-", "Unexpected-"),
@@ -434,6 +457,10 @@ mod tests {
             ] {
                 assert_eq!(parse_event(&changed), Err(ParseError::InvalidSource));
             }
+        }
+        for id in [1100, 1101, 4719] {
+            let xml = health_fixture(id).replace("<Version>0", "<Version>1");
+            assert_eq!(parse_event(&xml), Err(ParseError::InvalidSource));
         }
         let wrong_provider = health_fixture(1102).replace(
             "Microsoft-Windows-Eventlog",
