@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod health;
 #[cfg(all(windows, test))]
+mod dxgi_probe;
+#[cfg(all(windows, test))]
+mod etw_probe;
+#[cfg(all(windows, test))]
 mod rpc_probe;
 #[cfg(windows)]
 mod snapshot;

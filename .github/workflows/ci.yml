@@ -110,6 +110,37 @@ jobs:
           } finally {
             Remove-Item Env:TRIVZOR_CI_RPC_PROBE -ErrorAction SilentlyContinue
           }
+      - name: Controlled DXGI lifecycle metadata experiment
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $provider = Get-WinEvent -ListProvider 'Microsoft-Windows-DxgKrnl'
+          if ($provider.Id -ne [guid]'802ec45a-1e99-4b83-9920-87c98277ba9d') { throw 'Unexpected DxgKrnl provider identity' }
+          $mask = [uint64]0
+          foreach ($id in @(1073, 1078)) {
+            $schemas = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
+            if ($schemas.Count -ne 1) { throw 'DXGI lifecycle schema unavailable' }
+            $expectedTask = if ($id -eq 1073) { 'OutputDuplicationCreate' } else { 'OutputDuplicationDestroy' }
+            if ($schemas[0].Task.Name -ne $expectedTask) { throw 'DXGI lifecycle schema mismatch' }
+            $eventMask = [uint64]0
+            foreach ($keyword in $schemas[0].Keywords) {
+              $bits = [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$keyword.Value), 0)
+              $eventMask = $eventMask -bor ($bits -band [uint64]0x0000FFFFFFFFFFFF)
+            }
+            if ($eventMask -eq 0) {
+              Write-Output 'DXGI lifecycle experiment INCONCLUSIVE: no provider-specific keyword; no live trace started.'
+              return
+            }
+            $mask = $mask -bor $eventMask
+          }
+          $env:TRIVZOR_CI_DXGI_KEYWORD = $mask.ToString('X16')
+          try {
+            cargo test --locked -p trivzor controlled_dxgi_lifecycle -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'DXGI lifecycle experiment incomplete' }
+          } finally {
+            Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
+          }
       - name: Read-only telemetry discovery
         if: always()
         shell: pwsh
