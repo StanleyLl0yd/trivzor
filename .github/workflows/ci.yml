@@ -241,6 +241,20 @@ jobs:
           } finally {
             Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
           }
+      - name: Build and verify disposable portable test package
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/package-portable.ps1 -OutputDirectory "$env:RUNNER_TEMP/trivzor-portable"
+      - name: Retain CI test package
+        if: runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivzor-m0-windows-x64-test
+          path: ${{ runner.temp }}/trivzor-portable/
+          if-no-files-found: error
+          retention-days: 7
       - name: Read-only telemetry discovery
         if: always()
         shell: pwsh

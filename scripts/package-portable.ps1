@@ -1,0 +1,117 @@
+# Assemble a disposable CI test package; never publish a GitHub Release.
+param(
+    [Parameter(Mandatory = $true)]
+    [string] $OutputDirectory
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'This package gate is limited to disposable hosted CI'
+}
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Push-Location $root
+try {
+    $head = (& git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[a-f0-9]{40}$' -or $head -ne $env:GITHUB_SHA) {
+        throw 'Unexpected build checkout'
+    }
+    $tree = (& git rev-parse 'HEAD^{tree}').Trim()
+    if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40}$') { throw 'Missing source tree' }
+    $dirty = @(& git status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Tracked checkout is dirty' }
+
+    $target = 'x86_64-pc-windows-msvc'
+    cargo build --locked --release --target $target -p trivzor
+    if ($LASTEXITCODE -ne 0) { throw 'Release-mode build failed' }
+    $metadataJson = (& cargo metadata --locked --format-version 1) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Locked metadata failed' }
+    $metadata = $metadataJson | ConvertFrom-Json
+    $app = @($metadata.packages | Where-Object { $_.name -eq 'trivzor' -and $null -eq $_.source })
+    if ($app.Count -ne 1 -or $app[0].version -notmatch '^\d+\.\d+\.\d+$') {
+        throw 'Unexpected application identity'
+    }
+    $version = $app[0].version
+    $exe = Join-Path $metadata.target_directory "$target/release/trivzor.exe"
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing release executable' }
+
+    $output = New-Item -ItemType Directory -Path $OutputDirectory -Force
+    $work = Join-Path $env:RUNNER_TEMP ('trivzor-package-' + [guid]::NewGuid().ToString('N'))
+    $stage = New-Item -ItemType Directory -Path (Join-Path $work 'stage') -Force
+    $unpack = Join-Path $work 'unpacked'
+    $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage.FullName 'trivzor.exe')
+    Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
+
+    $expected = @('roxmltree@0.20.0', 'windows-link@0.2.1', 'windows-sys@0.61.2')
+    $packages = @($metadata.packages | Where-Object { $null -ne $_.source })
+    $actual = @($packages | ForEach-Object { "$($_.name)@$($_.version)" } | Sort-Object)
+    if (($actual -join ',') -ne ($expected -join ',')) { throw 'Unexpected resolved registry inventory' }
+    $notices = @()
+    foreach ($package in $packages) {
+        if ($package.source -ne 'registry+https://github.com/rust-lang/crates.io-index' -or
+            $package.license -notin @('MIT OR Apache-2.0', 'Apache-2.0 OR MIT')) {
+            throw 'Unexpected dependency source or license'
+        }
+        $source = Split-Path -Parent $package.manifest_path
+        $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object {
+            $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE)([._-]|$)'
+        })
+        if ($files.Count -eq 0) { throw "Missing upstream license files for $($package.name)" }
+        $dest = New-Item -ItemType Directory -Path (Join-Path $licenses.FullName "$($package.name)-$($package.version)")
+        foreach ($file in $files) {
+            Copy-Item -LiteralPath $file.FullName -Destination $dest.FullName
+        }
+        $notices += "$($package.name) $($package.version): $($package.license)"
+    }
+    $notices | Sort-Object | Set-Content -LiteralPath (Join-Path $licenses.FullName 'INVENTORY.txt') -Encoding utf8
+    $toolchain = @(& rustc -Vv)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot record toolchain' }
+    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $lockHash = (Get-FileHash -LiteralPath (Join-Path $root 'Cargo.lock') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $signature = (Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()
+    if ($signature -ne 'NotSigned') { throw 'Unexpected executable signing status' }
+    @(
+        'Trivzor M0 CI test package; NOT a published release'
+        "version=$version"
+        "checkout=$head"
+        "tree=$tree"
+        "target=$target"
+        "cargo_lock_sha256=$lockHash"
+        "executable_sha256=$exeHash"
+        "authenticode=$signature"
+        $toolchain
+    ) | Set-Content -LiteralPath (Join-Path $stage.FullName 'BUILD.txt') -Encoding utf8
+
+    $zipName = 'trivzor-m0-windows-x64.zip'
+    $zip = Join-Path $output.FullName $zipName
+    if (Test-Path -LiteralPath $zip) { throw 'Refusing to overwrite an existing package' }
+    Compress-Archive -Path (Join-Path $stage.FullName '*') -DestinationPath $zip -CompressionLevel Optimal
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpack
+    $unpackedExe = Join-Path $unpack 'trivzor.exe'
+    if ((Get-FileHash -LiteralPath $unpackedExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeHash) {
+        throw 'Archive executable hash mismatch'
+    }
+    # Re-extract and verify every packaged file, not just the executable.
+    $sourceFiles = @(Get-ChildItem -LiteralPath $stage.FullName -Recurse -File)
+    $unpackedFiles = @(Get-ChildItem -LiteralPath $unpack -Recurse -File)
+    if ($sourceFiles.Count -ne $unpackedFiles.Count) { throw 'Archive file count mismatch' }
+    foreach ($file in $sourceFiles) {
+        $relative = [IO.Path]::GetRelativePath($stage.FullName, $file.FullName)
+        $restored = Join-Path $unpack $relative
+        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne
+            (Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash) {
+            throw "Archive content mismatch: $relative"
+        }
+    }
+    $reported = & $unpackedExe --version
+    if ($LASTEXITCODE -ne 0 -or $reported -ne "Trivzor $version") { throw 'Packaged version smoke failed' }
+    & $unpackedExe health
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only health smoke failed' }
+    & $unpackedExe sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
+    Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
+} finally {
+    Pop-Location
+}
