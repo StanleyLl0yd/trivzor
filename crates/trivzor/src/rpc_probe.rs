@@ -125,11 +125,13 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         return;
     };
     increment(counter);
-    increment(&METHODS[method_index(
-        side,
-        u32::from_le_bytes(procedure),
-        u32::from_le_bytes(protocol),
-    )]);
+    increment(
+        &METHODS[method_index(
+            side,
+            u32::from_le_bytes(procedure),
+            u32::from_le_bytes(protocol),
+        )],
+    );
 }
 
 #[derive(Debug)]
