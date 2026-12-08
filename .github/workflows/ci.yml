@@ -114,6 +114,14 @@ jobs:
         run: |
           cargo test --locked -p trivzor native_existing_monitoring_health_records -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Existing health record sample failed' }
+      - name: Read-only local WTS session sample
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_WTS_SAMPLE: '1'
+        run: |
+          cargo test --locked -p trivzor native_session_snapshot -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native WTS session sample failed' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh
