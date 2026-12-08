@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use std::{io, ptr};
-use trivzor_core::Observation;
+use trivzor_core::{Activity, Observation};
 use windows_sys::Win32::Foundation::{
     HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
@@ -188,6 +188,8 @@ impl Window {
 struct ActivityView {
     status: String,
     audit_status: String,
+    health_events: [u64; 4],
+    audit_stale: bool,
     examined: u64,
     observed: u64,
     recent: VecDeque<Observation>,
@@ -198,6 +200,8 @@ impl ActivityView {
         Self {
             status,
             audit_status: "System audit policy: checking startup snapshot...".into(),
+            health_events: [0; 4],
+            audit_stale: false,
             examined: 0,
             observed: 0,
             recent: VecDeque::with_capacity(HISTORY_LIMIT),
@@ -207,6 +211,17 @@ impl ActivityView {
     fn observe(&mut self, item: Observation) {
         self.examined = self.examined.saturating_add(1);
         self.observed = self.observed.saturating_add(1);
+        let health_index = match item.activity {
+            Activity::AuditPolicyChanged => Some(0),
+            Activity::AuditLogCleared => Some(1),
+            Activity::AuditEventsDropped => Some(2),
+            Activity::EventLogShutdown => Some(3),
+            _ => None,
+        };
+        if let Some(index) = health_index {
+            self.health_events[index] = self.health_events[index].saturating_add(1);
+            self.audit_stale = true;
+        }
         if self.recent.len() == HISTORY_LIMIT {
             self.recent.pop_front();
         }
@@ -215,9 +230,21 @@ impl ActivityView {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
             self.audit_status,
+            if self.audit_stale {
+                "Attention: a monitoring-health record was observed; startup policy snapshot may be stale."
+            } else {
+                "Startup policy snapshot is not continuous verification."
+            },
+            format_args!(
+                "Health records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)",
+                self.health_events[0],
+                self.health_events[1],
+                self.health_events[2],
+                self.health_events[3]
+            ),
             self.examined,
             self.observed,
             self.recent.len(),
@@ -389,7 +416,7 @@ pub(crate) fn assert_live_observation(item: Observation) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trivzor_core::{Activity, AuditOutcome, EndpointHint, SourceHint};
+    use trivzor_core::{AuditOutcome, EndpointHint, SourceHint};
 
     #[test]
     fn audit_worker_result_and_failure_states() {
@@ -440,4 +467,43 @@ mod tests {
             text.encode_utf16().count()
         );
     }
+
+    #[test]
+    fn health_notice_survives_history_eviction_and_worker_completion() {
+        let mut view = ActivityView::new("Test: coverage unknown".into());
+        for (record_id, event_id, activity) in [
+            (1, 4719, Activity::AuditPolicyChanged),
+            (2, 1102, Activity::AuditLogCleared),
+            (3, 1101, Activity::AuditEventsDropped),
+            (4, 1100, Activity::EventLogShutdown),
+        ] {
+            view.observe(Observation {
+                record_id,
+                event_id,
+                activity,
+                audit_outcome: AuditOutcome::Unknown,
+                endpoint_hint: EndpointHint::None,
+                source_hint: SourceHint::Unknown,
+            });
+        }
+        for record_id in 5..=100 {
+            view.observe(Observation {
+                record_id,
+                event_id: 4625,
+                activity: Activity::NetworkLogonFailed,
+                audit_outcome: AuditOutcome::Failure,
+                endpoint_hint: EndpointHint::None,
+                source_hint: SourceHint::Unknown,
+            });
+        }
+        view.audit_status = "Startup worker completed".into();
+        assert_eq!(view.health_events, [1; 4]);
+        assert!(view.audit_stale);
+        assert!(view.recent.iter().all(|item| item.event_id == 4625));
+        let text = view.text();
+        assert!(text.contains("startup policy snapshot may be stale"));
+        assert!(text.contains("policy changes=1 log cleared=1 audit loss=1 service shutdown=1"));
+        assert!(text.contains("Coverage: unknown"));
+    }
+
 }

@@ -44,6 +44,23 @@ jobs:
         run: |
           $version = & .\target\debug\trivzor.exe --version
           if ($LASTEXITCODE -ne 0 -or $version -ne 'Trivzor 0.1.0') { throw 'Version smoke failed' }
+      - name: Read-only monitoring health schema preflight
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $providers = @(
+            @{ Name = 'Microsoft-Windows-Security-Auditing'; Guid = '54849625-5478-4994-a5ba-3e3b0328c30d'; Ids = @(4719) },
+            @{ Name = 'Microsoft-Windows-Eventlog'; Guid = 'fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148'; Ids = @(1100, 1101, 1102) }
+          )
+          foreach ($spec in $providers) {
+            $provider = Get-WinEvent -ListProvider $spec.Name
+            if ($provider.Id -ne [guid]$spec.Guid) { throw 'Unexpected health provider identity' }
+            foreach ($id in $spec.Ids) {
+              $matches = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
+              if ($matches.Count -ne 1) { throw "Health event schema unavailable: $id" }
+              Write-Output "Health event schema $id v0 available (metadata only)"
+            }
+          }
       - name: Native Security log diagnostic
         shell: pwsh
         run: |
