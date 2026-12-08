@@ -32,6 +32,11 @@ jobs:
         run: |
           & .\target\debug\trivzor.exe snapshot --counts-only
           if ($LASTEXITCODE -ne 0) { throw 'Native snapshot incomplete or unavailable' }
+      - name: Read-only system audit policy diagnostic
+        shell: pwsh
+        run: |
+          & .\target\debug\trivzor.exe health
+          if ($LASTEXITCODE -ne 0) { throw 'System audit policy inspection unavailable or unknown' }
       - name: Live subscription smoke
         shell: pwsh
         run: |
