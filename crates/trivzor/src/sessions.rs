@@ -3,7 +3,9 @@
 use std::{io, ptr, slice};
 use windows_sys::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive,
-    WTSClientProtocolType, WTSConnectState, WTSDisconnected, WTSEnumerateSessionsW, WTSFreeMemory,
+    WTSClientProtocolType, WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected,
+    WTSDown, WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSReset,
+    WTSShadow,
     WTSQuerySessionInformationW,
 };
 
@@ -69,8 +71,14 @@ fn classify(state: i32, protocol: u16) -> Category {
 fn category(id: u32, state: i32) -> Category {
     // Session 0 is non-interactive; other states (including listeners) do not
     // establish a currently connected interactive client.
-    if id == 0 || !matches!(state, WTSActive | WTSDisconnected) {
+    if id == 0 {
         return Category::Other;
+    }
+    match state {
+        WTSActive | WTSDisconnected => {}
+        WTSConnected | WTSConnectQuery | WTSShadow | WTSIdle | WTSListen | WTSReset
+        | WTSDown | WTSInit => return Category::Other,
+        _ => return Category::Unknown,
     }
     let Ok(before) = query::<4>(id, WTSConnectState) else {
         return Category::Unknown;
@@ -113,8 +121,8 @@ impl Snapshot {
         }
     }
 
-    fn print(&self) {
-        println!(
+    fn counts(&self) -> String {
+        format!(
             "examined={} active_rdp={} active_console={} disconnected_rdp={} other={} unknown={} limit={LIMIT}",
             self.examined,
             self.active_rdp,
@@ -122,7 +130,14 @@ impl Snapshot {
             self.disconnected_rdp,
             self.other,
             self.unknown
-        );
+        )
+    }
+
+    fn display(&self) -> String {
+        format!(
+            "RDP sessions (startup snapshot): active RDP={} | disconnected RDP protocol={} | active console={} | other={} | unknown={}\r\nVisible sessions only; startup sample, not live monitoring or complete coverage.",
+            self.active_rdp, self.disconnected_rdp, self.active_console, self.other, self.unknown
+        )
     }
 }
 
@@ -158,11 +173,22 @@ fn snapshot() -> io::Result<Snapshot> {
     Ok(result)
 }
 
+pub(crate) fn startup_display() -> String {
+    match snapshot() {
+        Ok(value) => value.display(),
+        Err(error) => format!(
+            "RDP sessions (startup snapshot): unavailable ({error}). Coverage unknown."
+        ),
+    }
+}
+
 pub(crate) fn run() -> io::Result<()> {
     println!("M0 local WTS session snapshot; not continuous monitoring or remote-host attribution.");
     let result = snapshot()?;
-    result.print();
-    println!("Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained.");
+    println!("{}", result.counts());
+    println!(
+        "Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained."
+    );
     if result.unknown != 0 {
         return Err(io::Error::other("one or more session classifications unknown"));
     }
@@ -172,8 +198,6 @@ pub(crate) fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::RemoteDesktop::{WTSConnected, WTSListen};
-
     #[test]
     fn only_active_rdp_is_counted_as_active_remote_protocol() {
         assert_eq!(classify(WTSActive, 2), Category::ActiveRdp);
@@ -188,6 +212,8 @@ mod tests {
         assert_eq!(classify(WTSConnected, 2), Category::Unknown);
         assert_eq!(classify(WTSListen, 2), Category::Unknown);
         assert_eq!(category(0, WTSActive), Category::Other);
+        assert_eq!(category(1, WTSListen), Category::Other);
+        assert_eq!(category(1, i32::MAX), Category::Unknown);
     }
 
     #[test]
@@ -202,7 +228,8 @@ mod tests {
             result.active_rdp + result.active_console + result.disconnected_rdp
                 + result.other + result.unknown
         );
-        result.print();
-        println!("Native WTS sample; positive RDP and complete visibility not established.");
+        println!("{}", result.counts());
+        crate::ui::assert_session_snapshot();
+        println!("Native WTS sample and startup UI; positive RDP and complete visibility not established.");
     }
 }
