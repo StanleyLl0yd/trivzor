@@ -2,6 +2,8 @@ use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 use std::{io, ptr};
 use trivzor_core::Observation;
 use windows_sys::Win32::Foundation::{
@@ -185,6 +187,7 @@ impl Window {
 
 struct ActivityView {
     status: String,
+    audit_status: String,
     examined: u64,
     observed: u64,
     recent: VecDeque<Observation>,
@@ -194,6 +197,7 @@ impl ActivityView {
     fn new(status: String) -> Self {
         Self {
             status,
+            audit_status: "System audit policy: checking startup snapshot...".into(),
             examined: 0,
             observed: 0,
             recent: VecDeque::with_capacity(HISTORY_LIMIT),
@@ -211,8 +215,9 @@ impl ActivityView {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Audit settings and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
+            self.audit_status,
             self.examined,
             self.observed,
             self.recent.len(),
@@ -234,6 +239,29 @@ impl ActivityView {
     }
 }
 
+fn start_audit_check() -> io::Result<Receiver<String>> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    // Detached one-shot read; no window handles or privileged operations cross
+    // threads. Dropping the receiver on close/timeout never waits for the API.
+    std::thread::Builder::new().spawn(move || {
+        let _ = sender.send(crate::health::snapshot().display());
+    })?;
+    Ok(receiver)
+}
+
+fn poll_audit_check(receiver: &Receiver<String>, deadline: Instant) -> Option<String> {
+    match receiver.try_recv() {
+        Ok(status) => Some(status),
+        Err(TryRecvError::Disconnected) => {
+            Some("System audit policy: unavailable (worker ended).".into())
+        }
+        Err(TryRecvError::Empty) if Instant::now() >= deadline => {
+            Some("System audit policy: unavailable (startup query timed out).".into())
+        }
+        Err(TryRecvError::Empty) => None,
+    }
+}
+
 pub(crate) fn run() -> io::Result<()> {
     let window = Window::new()?;
     let (mut subscription, status) = match Subscription::open() {
@@ -241,6 +269,14 @@ pub(crate) fn run() -> io::Result<()> {
         Err(error) => (None, format!("Security subscription unavailable: {error}")),
     };
     let mut view = ActivityView::new(status);
+    let mut audit = match start_audit_check() {
+        Ok(receiver) => Some(receiver),
+        Err(_) => {
+            view.audit_status = "System audit policy: unavailable (worker start failed).".into();
+            None
+        }
+    };
+    let audit_deadline = Instant::now() + Duration::from_secs(10);
     window.set_text(&view.text())?;
     window.show();
     loop {
@@ -264,6 +300,14 @@ pub(crate) fn run() -> io::Result<()> {
 
         let mut processed = 0;
         let mut dirty = false;
+        if let Some(status) = audit
+            .as_ref()
+            .and_then(|receiver| poll_audit_check(receiver, audit_deadline))
+        {
+            view.audit_status = status;
+            audit = None;
+            dirty = true;
+        }
         let mut failure = None;
         if let Some(sensor) = &subscription {
             for _ in 0..BATCH_LIMIT {
@@ -302,7 +346,11 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let timeout = if count == 0 { INFINITE } else { 2000 };
+        let timeout = if count == 0 && audit.is_none() {
+            INFINITE
+        } else {
+            2000
+        };
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
@@ -320,6 +368,13 @@ pub(crate) fn assert_live_observation(item: Observation) {
     let window = Window::new().expect("native window for live fixture");
     let id = item.record_id;
     let mut view = ActivityView::new("Live fixture: coverage unknown".into());
+    let receiver = start_audit_check().expect("native audit worker");
+    view.audit_status = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("audit startup snapshot");
+    assert!(view.audit_status.contains("Logon:"));
+    assert!(view.audit_status.contains("File Share:"));
+    assert!(view.audit_status.contains("Detailed File Share:"));
     view.observe(item);
     let text = view.text();
     assert!(text.contains(&format!("#{id}  Event 4625")));
@@ -335,6 +390,29 @@ pub(crate) fn assert_live_observation(item: Observation) {
 mod tests {
     use super::*;
     use trivzor_core::{Activity, AuditOutcome, EndpointHint, SourceHint};
+
+    #[test]
+    fn audit_worker_result_and_failure_states() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert!(poll_audit_check(&receiver, deadline).is_none());
+        sender.send("policy snapshot".into()).unwrap();
+        assert_eq!(
+            poll_audit_check(&receiver, deadline).as_deref(),
+            Some("policy snapshot")
+        );
+        assert!(
+            poll_audit_check(&receiver, Instant::now())
+                .unwrap()
+                .contains("timed out")
+        );
+        drop(sender);
+        assert!(
+            poll_audit_check(&receiver, deadline)
+                .unwrap()
+                .contains("worker ended")
+        );
+    }
 
     #[test]
     fn native_hidden_window_and_bounded_activity() {
