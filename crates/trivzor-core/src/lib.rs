@@ -432,7 +432,10 @@ mod tests {
         assert_eq!(item.endpoint_hint, EndpointHint::None);
         for rejected in [
             v1.replace("Guid=\"", "Other=\""),
-            v1.replace("<Version>1</Version>", "<Version>1</Version><Version>0</Version>"),
+            v1.replace(
+                "<Version>1</Version>",
+                "<Version>1</Version><Version>0</Version>",
+            ),
             v1.replace("<Version>1</Version>", ""),
             v1.replace("Security</Channel>", "System</Channel>"),
         ] {
