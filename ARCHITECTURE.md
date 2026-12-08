@@ -11,3 +11,5 @@ Keep pure business logic free of unsafe. Isolate reviewed native FFI and resourc
 Performance targets, not claims: idle CPU <0.1% where feasible, typical average <1%, service/UI each ~30 MiB or less, notification processing ~1 s after telemetry availability, minimal startup/battery/foreground impact, bounded bursts. Define workload, hardware, memory metric and percentiles before measurement. Prefer event-driven work over polling and measure before optimizing.
 
 Snapshot diagnostic reports rejected records and fails explicitly when partial; counts-only mode avoids individual event records in CI. A native query smoke is not positive remote-action or privacy-sensor evidence.
+
+Session lifecycle candidate reuses the bounded Security subscription and normalization path for 4778/4779 metadata-only records. These are generic reconnect/disconnect records, not proof of RDP. Startup system audit inspection includes Other Logon/Logoff Events as an additional read-only prerequisite; no new native dependencies or persistent state.
