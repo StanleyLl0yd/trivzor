@@ -11,3 +11,5 @@ M0 local WTS session snapshot candidate reads only session ID, connection state 
 Session lifecycle Security 4778/4779 candidate uses only record ID, event ID/category and audit keywords with strict provenance/version; no account, client, session name/address or logon ID retained or interpreted. Generic session state change is not proof of remote origin.
 
 WTS refresh uses only a coalesced change hint; session notification IDs are not retained, emitted or used for attribution. Re-read the same bounded local WTS scalar metadata; no new identifying fields or content.
+
+Experimental DXGI observer uses only validated provider/event header fields, counts by own/System/other emitter class, never retains external PID or event payload/extended data, no frame or pixel access, no trace file. The explicit local short diagnostic is not enabled at startup. Normal stop is required; forced termination may leave an owned trace active and is a pre-release lifecycle limitation.

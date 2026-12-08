@@ -16,3 +16,5 @@ No project license is approved yet; do not infer one from Rarog or Zorya. Depend
 M0 resolved registry inventory: roxmltree 0.20.0, windows-sys 0.61.2, windows-link 0.2.1 (transitive), all MIT OR Apache-2.0. RustSec cargo-audit 0.23.0 and inventory gate passed in CI 47911752219 and 47912016941 with the same Cargo.lock. CI installs the audit tool from its locked registry release and checks the exact resolved application inventory; the advisory database is current at execution. The audit tool's own locked dependencies produced a yanked pin-project-lite 0.2.17 warning; this is not an application dependency. Review and include upstream license texts/notices with distributed artifacts. No additional application dependency.
 
 Live subscription and native UI add only windows-sys API features for event signaling, windowing, focus and GDI; the resolved registry inventory and Cargo.lock are unchanged.
+
+Experimental DXGI diagnostic promotes previously test-only ETW/Time API features and adds the narrow Console API feature for Ctrl+C cleanup; no new registry package or lockfile change. Test-only D3D11 fixture stays excluded from application builds.

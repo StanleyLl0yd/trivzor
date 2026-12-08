@@ -238,6 +238,8 @@ jobs:
           try {
             cargo test --locked -p trivzor controlled_dxgi_lifecycle -- --ignored --nocapture
             if ($LASTEXITCODE -ne 0) { throw 'DXGI lifecycle experiment incomplete' }
+            & .\target\debug\trivzor.exe privacy --experimental 1
+            if ($LASTEXITCODE -ne 0) { throw 'Application DXGI diagnostic incomplete' }
           } finally {
             Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
           }
