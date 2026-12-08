@@ -32,6 +32,9 @@ jobs:
           path: ${{ runner.temp }}/rustfmt.patch
           if-no-files-found: error
           retention-days: 7
+      - name: Rustfmt patch round trip
+        shell: bash
+        run: bash scripts/test-rustfmt-patch.sh
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -168,6 +171,9 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
+      - name: Rustfmt patch round trip
+        shell: bash
+        run: bash scripts/test-rustfmt-patch.sh
       - run: cargo test --locked -p trivzor-core
   dependency:
     name: RustSec dependency audit
