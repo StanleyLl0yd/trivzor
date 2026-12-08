@@ -10,8 +10,7 @@ use windows_sys::core::GUID;
 
 const RPC_PROVIDER: GUID = GUID::from_u128(0x6ad52b32_d609_4be9_ae07_ce8dae937e39);
 const EVEN6: [u8; 16] = [
-    0xf7, 0xaf, 0xbe, 0xf6, 0x19, 0x1e, 0xbb, 0x4f, 0x9f, 0x8f, 0xb8, 0x9e, 0x20, 0x18,
-    0x33, 0x7c,
+    0xf7, 0xaf, 0xbe, 0xf6, 0x19, 0x1e, 0xbb, 0x4f, 0x9f, 0x8f, 0xb8, 0x9e, 0x20, 0x18, 0x33, 0x7c,
 ];
 static SERVER_PID: AtomicU32 = AtomicU32::new(0);
 static CLIENT: AtomicU32 = AtomicU32::new(0);
@@ -61,9 +60,7 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
     };
     let mut length = 0u32;
     // SAFETY: live borrowed event, one initialized descriptor and writable size.
-    let status = unsafe {
-        TdhGetPropertySize(event, 0, ptr::null(), 1, &property, &mut length)
-    };
+    let status = unsafe { TdhGetPropertySize(event, 0, ptr::null(), 1, &property, &mut length) };
     if status != 0 || length != 16 {
         increment(&REJECTED);
         return;
@@ -71,7 +68,15 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
     let mut interface = [0u8; 16];
     // SAFETY: exact checked property length, writable stack output, live event.
     let status = unsafe {
-        TdhGetProperty(event, 0, ptr::null(), 1, &property, length, interface.as_mut_ptr())
+        TdhGetProperty(
+            event,
+            0,
+            ptr::null(),
+            1,
+            &property,
+            length,
+            interface.as_mut_ptr(),
+        )
     };
     if status != 0 {
         increment(&REJECTED);
@@ -100,7 +105,8 @@ impl Properties {
         value.native.MinimumBuffers = 4;
         value.native.MaximumBuffers = 16;
         value.native.FlushTimer = 1;
-        value.native.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
+        value.native.LogFileMode =
+            EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING;
         value
     }
 }
@@ -237,7 +243,8 @@ fn sample(
         LoggerName: name.as_mut_ptr(),
         ..Default::default()
     };
-    logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+    logfile.Anonymous1.ProcessTraceMode =
+        PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     logfile.Anonymous2.EventRecordCallback = Some(record);
     // SAFETY: live name and initialized real-time logfile, static callback.
     let consumer = unsafe { OpenTraceW(&mut logfile) };
@@ -262,7 +269,9 @@ fn sample(
         // SAFETY: cancel our consumer if the controller stop failed.
         unsafe { CloseTrace(consumer) };
     }
-    let processed = worker.join().map_err(|_| io::Error::other("ETW worker panic"));
+    let processed = worker
+        .join()
+        .map_err(|_| io::Error::other("ETW worker panic"));
     if stopped.is_ok() {
         // SAFETY: processing ended; close the owned consumer exactly once.
         let status = unsafe { CloseTrace(consumer) };
@@ -358,12 +367,16 @@ fn controlled_eventlog_rpc_metadata() {
     })
     .expect("idle ETW interval");
     result.expect("idle control");
-    assert_eq!(idle.client, 0, "unexpected idle client interface observation");
+    assert_eq!(
+        idle.client, 0,
+        "unexpected idle client interface observation"
+    );
 
     let (local, result) = sample(pid, || read_log_metadata(false)).expect("local ETW interval");
     result.expect("local read-only log metadata API");
     println!("Local metadata API completed; starts are not outcomes.");
-    let (loopback, result) = sample(pid, || read_log_metadata(true)).expect("loopback ETW interval");
+    let (loopback, result) =
+        sample(pid, || read_log_metadata(true)).expect("loopback ETW interval");
     match result {
         Ok(()) => println!("Loopback metadata API completed; not remote origin."),
         Err(error) => println!("Loopback API unavailable: {error}"),
