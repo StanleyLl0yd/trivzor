@@ -289,7 +289,10 @@ fn sample(
         server: SERVER.load(Ordering::Relaxed),
         rejected: REJECTED.load(Ordering::Relaxed),
     };
-    println!("ETW loss counters: {loss:?}; normalized counts: {counts:?}");
+    println!(
+        "ETW loss counters: {loss:?}; client={}, server={}, rejected={}",
+        counts.client, counts.server, counts.rejected
+    );
     if loss != (0, 0, 0) || counts.rejected != 0 {
         return Err(io::Error::other("ETW interval incomplete"));
     }
@@ -304,7 +307,7 @@ fn read_log_metadata(loopback: bool) -> io::Result<()> {
             User: ptr::null_mut(),
             Domain: ptr::null_mut(),
             Password: ptr::null_mut(),
-            Flags: EvtRpcLoginAuthNegotiate as u32,
+            Flags: EvtRpcLoginAuthNegotiate,
         };
         // SAFETY: local loopback only; default current identity, no supplied
         // credentials, NUL-terminated server and valid login during the call.
