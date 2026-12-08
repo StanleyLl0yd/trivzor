@@ -534,7 +534,9 @@ pub(crate) fn run() -> io::Result<()> {
         }
     };
     view.session_notification_status = match window.register_session_notifications() {
-        Ok(()) => "WTS refresh notifications registered; delivery and visibility unverified.".into(),
+        Ok(()) => {
+            "WTS refresh notifications registered; delivery and visibility unverified.".into()
+        }
         Err(error) => format!(
             "WTS refresh notifications unavailable ({error}); refresh on relevant audit records only."
         ),
@@ -603,7 +605,8 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         if session_hint && sessions.hint() {
-            view.session_status = "RDP sessions: change hint received; refreshed sample pending.".into();
+            view.session_status =
+                "RDP sessions: change hint received; refreshed sample pending.".into();
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
@@ -780,7 +783,9 @@ mod tests {
         assert!(!refresh.poll(now + Duration::from_secs(60), &mut status));
         assert!(session_audit_hint(Activity::SessionReconnected));
         assert!(session_audit_hint(Activity::SessionDisconnected));
-        assert!(session_audit_hint(Activity::RemoteInteractiveLogonSucceeded));
+        assert!(session_audit_hint(
+            Activity::RemoteInteractiveLogonSucceeded
+        ));
         assert!(!session_audit_hint(Activity::NetworkLogonFailed));
     }
 
