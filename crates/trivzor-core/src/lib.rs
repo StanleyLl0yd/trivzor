@@ -456,7 +456,10 @@ mod tests {
         ] {
             let xml = health_fixture(4719)
                 .replace("<EventID>4719", &format!("<EventID>{id}"))
-                .replace("</System>", "<Keywords>0x8020000000000000</Keywords></System>");
+                .replace(
+                    "</System>",
+                    "<Keywords>0x8020000000000000</Keywords></System>",
+                );
             let base = parse_event(&xml).unwrap().unwrap();
             assert_eq!(base.activity, activity);
             assert_eq!(base.audit_outcome, AuditOutcome::Success);
@@ -474,8 +477,14 @@ mod tests {
                 xml.replace("<Version>0</Version>", ""),
                 xml.replace("Guid=\"", "Other=\""),
                 xml.replace("Security</Channel>", "System</Channel>"),
-                xml.replace("Microsoft-Windows-Security-Auditing", "Microsoft-Windows-Eventlog"),
-                xml.replace("<Version>0</Version>", "<Version>0</Version><Version>0</Version>"),
+                xml.replace(
+                    "Microsoft-Windows-Security-Auditing",
+                    "Microsoft-Windows-Eventlog",
+                ),
+                xml.replace(
+                    "<Version>0</Version>",
+                    "<Version>0</Version><Version>0</Version>",
+                ),
             ] {
                 assert_eq!(parse_event(&bad), Err(ParseError::InvalidSource));
             }

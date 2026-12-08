@@ -283,7 +283,10 @@ mod tests {
     #[ignore = "read-only sample on disposable hosted Windows CI only"]
     fn native_existing_session_lifecycle_records() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        assert_eq!(std::env::var("TRIVZOR_CI_SESSION_RECORDS").as_deref(), Ok("1"));
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_SESSION_RECORDS").as_deref(),
+            Ok("1")
+        );
         for (id, activity) in [
             (4778, Activity::SessionReconnected),
             (4779, Activity::SessionDisconnected),
@@ -292,7 +295,9 @@ mod tests {
             if count == 0 {
                 println!("Session event {id}: INCONCLUSIVE (no existing records)");
             } else {
-                println!("Session event {id}: {count} existing records classified (bounded sample)");
+                println!(
+                    "Session event {id}: {count} existing records classified (bounded sample)"
+                );
             }
         }
     }
