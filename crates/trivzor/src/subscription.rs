@@ -298,7 +298,9 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
         "live interval ended; examined={examined} observations={observed}; pending at cutoff={pending}; coverage unknown"
     );
     if pending != 0 {
-        return Err(io::Error::other("interval ended with unprocessed observations"));
+        return Err(io::Error::other(
+            "interval ended with unprocessed observations",
+        ));
     }
     Ok(())
 }
