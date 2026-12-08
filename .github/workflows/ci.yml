@@ -119,6 +119,11 @@ jobs:
             if ($schemas.Count -ne 1 -or $schemas[0].Template -notmatch 'name="InterfaceUuid"\s+inType="win:GUID"') {
               throw 'RPC fixture schema unavailable'
             }
+            foreach ($field in @('ProcNum', 'Protocol')) {
+              if ($schemas[0].Template -notmatch ('name="' + $field + '"\s+inType="win:UInt32"')) {
+                throw 'RPC numeric fixture schema unavailable'
+              }
+            }
           }
           $env:TRIVZOR_CI_RPC_PROBE = [string] $service.ProcessId
           try {
