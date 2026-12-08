@@ -12,6 +12,10 @@ pub enum Activity {
     RemoteInteractiveLogonFailed,
     ShareAuditEvent,
     ShareAccessCheck,
+    AuditPolicyChanged,
+    AuditLogCleared,
+    AuditEventsDropped,
+    EventLogShutdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,15 +151,41 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
     }
     let system = child(root, "System").ok_or(ParseError::MissingField)?;
     let provider = child(system, "Provider").ok_or(ParseError::MissingField)?;
-    if provider.attribute("Name") != Some("Microsoft-Windows-Security-Auditing")
-        || child(system, "Channel").and_then(leaf_text) != Some("Security")
-    {
+    if child(system, "Channel").and_then(leaf_text) != Some("Security") {
         return Err(ParseError::InvalidSource);
     }
     let event_id = child(system, "EventID")
         .and_then(leaf_text)
         .and_then(|s| s.parse::<u32>().ok())
         .ok_or(ParseError::MissingField)?;
+    let eventlog_health = matches!(event_id, 1100..=1102);
+    let expected_provider = if eventlog_health {
+        "Microsoft-Windows-Eventlog"
+    } else {
+        "Microsoft-Windows-Security-Auditing"
+    };
+    if provider.attribute("Name") != Some(expected_provider) {
+        return Err(ParseError::InvalidSource);
+    }
+    // New health records use the documented v0 schema and exact provider GUID.
+    // Preserve the existing older logon/share parser contract.
+    let health = eventlog_health || event_id == 4719;
+    if health {
+        let expected_guid = if eventlog_health {
+            "{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}"
+        } else {
+            "{54849625-5478-4994-a5ba-3e3b0328c30d}"
+        };
+        if !provider
+            .attribute("Guid")
+            .is_some_and(|guid| guid.eq_ignore_ascii_case(expected_guid))
+        {
+            return Err(ParseError::InvalidSource);
+        }
+        if child(system, "Version").and_then(leaf_text) != Some("0") {
+            return Err(ParseError::InvalidSource);
+        }
+    }
     let record_id = child(system, "EventRecordID")
         .and_then(leaf_text)
         .and_then(|s| s.parse::<u64>().ok())
@@ -185,6 +215,10 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         }
         5140 => Activity::ShareAuditEvent,
         5145 => Activity::ShareAccessCheck,
+        4719 => Activity::AuditPolicyChanged,
+        1100 => Activity::EventLogShutdown,
+        1101 => Activity::AuditEventsDropped,
+        1102 => Activity::AuditLogCleared,
         _ => return Ok(None),
     };
     Ok(Some(Observation {
@@ -193,7 +227,11 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         activity,
         audit_outcome: audit_outcome(system),
         endpoint_hint: endpoint_hint(root, event_id),
-        source_hint: source_hint(root),
+        source_hint: if health {
+            SourceHint::Unknown
+        } else {
+            source_hint(root)
+        },
     }))
 }
 
@@ -344,5 +382,63 @@ mod tests {
         assert_eq!(result.endpoint_hint, EndpointHint::None);
         assert_eq!(result.audit_outcome, AuditOutcome::Unknown);
         assert_eq!(result.source_hint, SourceHint::Unknown);
+    }
+
+    fn health_fixture(id: u32) -> String {
+        let (provider, guid) = if id == 4719 {
+            (
+                "Microsoft-Windows-Security-Auditing",
+                "{54849625-5478-4994-A5BA-3E3B0328C30D}",
+            )
+        } else {
+            (
+                "Microsoft-Windows-Eventlog",
+                "{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}",
+            )
+        };
+        format!(
+            r#"<Event xmlns="{NS}"><System><Provider Name="{provider}" Guid="{guid}"/><EventID>{id}</EventID><Version>0</Version><EventRecordID>42</EventRecordID><Channel>Security</Channel></System><EventData><Data Name="IpAddress">192.0.2.1</Data></EventData></Event>"#
+        )
+    }
+
+    #[test]
+    fn health_observations_do_not_attribute_origin() {
+        for (id, activity) in [
+            (1100, Activity::EventLogShutdown),
+            (1101, Activity::AuditEventsDropped),
+            (1102, Activity::AuditLogCleared),
+            (4719, Activity::AuditPolicyChanged),
+        ] {
+            let item = parse_event(&health_fixture(id)).unwrap().unwrap();
+            assert_eq!(item.activity, activity);
+            assert_eq!(item.source_hint, SourceHint::Unknown);
+            assert_eq!(item.endpoint_hint, EndpointHint::None);
+            assert_eq!(item.audit_outcome, AuditOutcome::Unknown);
+        }
+    }
+
+    #[test]
+    fn health_schema_mismatch_is_rejected() {
+        for id in [1100, 1101, 1102, 4719] {
+            let xml = health_fixture(id);
+            for changed in [
+                xml.replace("<Version>0", "<Version>1"),
+                xml.replace("<Version>0</Version>", ""),
+                xml.replace("Guid=\"", "Other=\""),
+                xml.replace("Microsoft-Windows-", "Unexpected-"),
+                xml.replace("Security</Channel>", "System</Channel>"),
+                xml.replace(
+                    "<Version>0</Version>",
+                    "<Version>0</Version><Version>0</Version>",
+                ),
+            ] {
+                assert_eq!(parse_event(&changed), Err(ParseError::InvalidSource));
+            }
+        }
+        let wrong_provider = health_fixture(1102).replace(
+            "Microsoft-Windows-Eventlog",
+            "Microsoft-Windows-Security-Auditing",
+        );
+        assert_eq!(parse_event(&wrong_provider), Err(ParseError::InvalidSource));
     }
 }
