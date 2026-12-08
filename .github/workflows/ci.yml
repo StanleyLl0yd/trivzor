@@ -79,6 +79,7 @@ jobs:
           $lines | Write-Output
           $categories = [ordered]@{
             'Logon' = '{0cce9215-69ae-11d9-bed3-505054503030}'
+            'Other Logon/Logoff Events' = '{0cce921c-69ae-11d9-bed3-505054503030}'
             'File Share' = '{0cce9224-69ae-11d9-bed3-505054503030}'
             'Detailed File Share' = '{0cce9244-69ae-11d9-bed3-505054503030}'
           }
@@ -146,6 +147,22 @@ jobs:
         run: |
           cargo test --locked -p trivzor native_session_snapshot -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native WTS session sample failed' }
+      - name: Read-only session lifecycle record sample
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_SESSION_RECORDS: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $provider = Get-WinEvent -ListProvider 'Microsoft-Windows-Security-Auditing'
+          if ($provider.Id -ne [guid]'54849625-5478-4994-a5ba-3e3b0328c30d') { throw 'Unexpected session record provider' }
+          foreach ($id in @(4778, 4779)) {
+            $schemas = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
+            if ($schemas.Count -ne 1) { throw "Session lifecycle schema unavailable: $id" }
+            Write-Output "Session lifecycle event $id v0 schema available (metadata only)"
+          }
+          cargo test --locked -p trivzor native_existing_session_lifecycle_records -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native session lifecycle sample failed' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh

@@ -5,10 +5,14 @@ use windows_sys::Win32::Security::Authentication::Identity::{
 use windows_sys::core::GUID;
 
 // MS-GPAC 2.2.1.2: stable, locale-independent audit subcategory GUIDs.
-const SUBCATEGORIES: [(&str, GUID); 3] = [
+const SUBCATEGORIES: [(&str, GUID); 4] = [
     (
         "Logon",
         GUID::from_u128(0x0cce9215_69ae_11d9_bed3_505054503030),
+    ),
+    (
+        "Other Logon/Logoff Events",
+        GUID::from_u128(0x0cce921c_69ae_11d9_bed3_505054503030),
     ),
     (
         "File Share",
@@ -93,7 +97,7 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
 }
 
 pub(crate) struct Snapshot {
-    lines: [String; 3],
+    lines: [String; 4],
     incomplete: bool,
 }
 

@@ -12,6 +12,8 @@ pub enum Activity {
     RemoteInteractiveLogonFailed,
     ShareAuditEvent,
     ShareAccessCheck,
+    SessionReconnected,
+    SessionDisconnected,
     AuditPolicyChanged,
     AuditLogCleared,
     AuditEventsDropped,
@@ -167,10 +169,11 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
     if provider.attribute("Name") != Some(expected_provider) {
         return Err(ParseError::InvalidSource);
     }
-    // Health records require an exact provider GUID and known version.
+    // Health and session lifecycle records require exact GUID and known version.
     // 1102 v1 adds fields that are deliberately not consumed here.
     let health = eventlog_health || event_id == 4719;
-    if health {
+    let session_lifecycle = matches!(event_id, 4778 | 4779);
+    if health || session_lifecycle {
         let expected_guid = if eventlog_health {
             "{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}"
         } else {
@@ -214,6 +217,8 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
                 _ => return Err(ParseError::MissingField),
             }
         }
+        4778 => Activity::SessionReconnected,
+        4779 => Activity::SessionDisconnected,
         5140 => Activity::ShareAuditEvent,
         5145 => Activity::ShareAccessCheck,
         4719 => Activity::AuditPolicyChanged,
@@ -228,7 +233,7 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         activity,
         audit_outcome: audit_outcome(system),
         endpoint_hint: endpoint_hint(root, event_id),
-        source_hint: if health {
+        source_hint: if health || session_lifecycle {
             SourceHint::Unknown
         } else {
             source_hint(root)
@@ -440,6 +445,49 @@ mod tests {
             v1.replace("Security</Channel>", "System</Channel>"),
         ] {
             assert_eq!(parse_event(&rejected), Err(ParseError::InvalidSource));
+        }
+    }
+
+    #[test]
+    fn session_lifecycle_is_metadata_only_not_remote_origin() {
+        for (id, activity) in [
+            (4778, Activity::SessionReconnected),
+            (4779, Activity::SessionDisconnected),
+        ] {
+            let xml = health_fixture(4719)
+                .replace("<EventID>4719", &format!("<EventID>{id}"))
+                .replace(
+                    "</System>",
+                    "<Keywords>0x8020000000000000</Keywords></System>",
+                );
+            let base = parse_event(&xml).unwrap().unwrap();
+            assert_eq!(base.activity, activity);
+            assert_eq!(base.audit_outcome, AuditOutcome::Success);
+            assert_eq!(base.source_hint, SourceHint::Unknown);
+            assert_eq!(base.endpoint_hint, EndpointHint::None);
+            for session in ["Console", "RDP-Tcp#6", "31C5CE94259D4006A9E4#3"] {
+                let payload = xml.replace(
+                    "</EventData>",
+                    &format!(r#"<Data Name="SessionName">{session}</Data><Data Name="ClientAddress">192.0.2.1</Data><Data Name="AccountName">synthetic</Data></EventData>"#),
+                );
+                assert_eq!(parse_event(&payload).unwrap().unwrap(), base);
+            }
+            for bad in [
+                xml.replace("<Version>0", "<Version>1"),
+                xml.replace("<Version>0</Version>", ""),
+                xml.replace("Guid=\"", "Other=\""),
+                xml.replace("Security</Channel>", "System</Channel>"),
+                xml.replace(
+                    "Microsoft-Windows-Security-Auditing",
+                    "Microsoft-Windows-Eventlog",
+                ),
+                xml.replace(
+                    "<Version>0</Version>",
+                    "<Version>0</Version><Version>0</Version>",
+                ),
+            ] {
+                assert_eq!(parse_event(&bad), Err(ParseError::InvalidSource));
+            }
         }
     }
 

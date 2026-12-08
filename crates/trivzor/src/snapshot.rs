@@ -8,7 +8,7 @@ use windows_sys::Win32::System::EventLog::{
 
 pub(crate) struct Handle(pub(crate) EVT_HANDLE);
 
-pub(crate) const FILTER: &str = "*[System[(EventID=4624 or EventID=4625 or EventID=5140 or EventID=5145 or EventID=4719 or EventID=1100 or EventID=1101 or EventID=1102)]]";
+pub(crate) const FILTER: &str = "*[System[(EventID=4624 or EventID=4625 or EventID=4778 or EventID=4779 or EventID=5140 or EventID=5145 or EventID=4719 or EventID=1100 or EventID=1101 or EventID=1102)]]";
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -208,7 +208,7 @@ mod tests {
 
     // Sample existing records without creating audit-policy changes, stopping
     // Event Log, clearing logs or printing raw XML/actor identities.
-    fn sample_health_records(id: u32, activity: Activity) -> io::Result<usize> {
+    fn sample_metadata_records(id: u32, activity: Activity) -> io::Result<usize> {
         const LIMIT: usize = 8;
         let channel = wide("Security");
         let filter = wide(&format!("*[System[EventID={id}]]"));
@@ -238,15 +238,15 @@ mod tests {
                 return Err(error);
             }
             if raw_event == 0 {
-                return Err(io::Error::other("missing health record handle"));
+                return Err(io::Error::other("missing metadata record handle"));
             }
             let event = Handle(raw_event);
             if returned != 1 {
-                return Err(io::Error::other("unexpected health record count"));
+                return Err(io::Error::other("unexpected metadata record count"));
             }
             let item = parse_event(&render(&event)?)
-                .map_err(|_| io::Error::other("health record schema rejected"))?
-                .ok_or_else(|| io::Error::other("health record not classified"))?;
+                .map_err(|_| io::Error::other("metadata record schema rejected"))?
+                .ok_or_else(|| io::Error::other("metadata record not classified"))?;
             assert_eq!(item.event_id, id);
             assert_eq!(item.activity, activity);
             assert_eq!(item.source_hint, trivzor_core::SourceHint::Unknown);
@@ -270,11 +270,34 @@ mod tests {
             (1101, Activity::AuditEventsDropped),
             (1102, Activity::AuditLogCleared),
         ] {
-            let count = sample_health_records(id, activity).expect("native health record query");
+            let count = sample_metadata_records(id, activity).expect("native health record query");
             if count == 0 {
                 println!("Health event {id}: INCONCLUSIVE (no existing records)");
             } else {
                 println!("Health event {id}: {count} existing records classified (bounded sample)");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "read-only sample on disposable hosted Windows CI only"]
+    fn native_existing_session_lifecycle_records() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_SESSION_RECORDS").as_deref(),
+            Ok("1")
+        );
+        for (id, activity) in [
+            (4778, Activity::SessionReconnected),
+            (4779, Activity::SessionDisconnected),
+        ] {
+            let count = sample_metadata_records(id, activity).expect("native session record query");
+            if count == 0 {
+                println!("Session event {id}: INCONCLUSIVE (no existing records)");
+            } else {
+                println!(
+                    "Session event {id}: {count} existing records classified (bounded sample)"
+                );
             }
         }
     }
