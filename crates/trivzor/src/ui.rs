@@ -1,5 +1,5 @@
 use crate::snapshot::wide;
-use crate::subscription::{Read, Subscription};
+use crate::subscription::{Read, Subscription, permission_failure};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -18,6 +18,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const HISTORY_LIMIT: usize = 24;
 const BATCH_LIMIT: usize = 32;
 const CONTENT_ID: i32 = 1;
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
 
 struct Window {
     instance: HINSTANCE,
@@ -185,11 +190,49 @@ impl Window {
     }
 }
 
+// A portable window has a finite recovery budget for its entire lifetime.
+// Successful reopen does not reset the budget or erase previous gaps.
+#[derive(Default)]
+struct Recovery {
+    interruptions: u64,
+    attempts: usize,
+    deadline: Option<Instant>,
+}
+
+impl Recovery {
+    fn schedule(&mut self, now: Instant) -> Option<Duration> {
+        let delay = RETRY_DELAYS.get(self.attempts).copied();
+        self.deadline = delay.map(|value| now + value);
+        delay
+    }
+
+    fn take_due(&mut self, now: Instant) -> bool {
+        if self.deadline.is_some_and(|deadline| now >= deadline) {
+            self.deadline = None;
+            self.attempts += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn wait_timeout(&self, now: Instant, base: u32) -> u32 {
+        self.deadline.map_or(base, |deadline| {
+            let millis = deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .clamp(1, 15_000) as u32;
+            base.min(millis)
+        })
+    }
+}
+
 struct ActivityView {
     status: String,
     audit_status: String,
     health_events: [u64; 4],
     audit_stale: bool,
+    recovery: Recovery,
     examined: u64,
     observed: u64,
     recent: VecDeque<Observation>,
@@ -202,6 +245,7 @@ impl ActivityView {
             audit_status: "System audit policy: checking startup snapshot...".into(),
             health_events: [0; 4],
             audit_stale: false,
+            recovery: Recovery::default(),
             examined: 0,
             observed: 0,
             recent: VecDeque::with_capacity(HISTORY_LIMIT),
@@ -228,13 +272,65 @@ impl ActivityView {
         self.recent.push_back(item);
     }
 
+    fn schedule_recovery(&mut self, now: Instant, error: &io::Error) {
+        // A permission failure is not remedied by repeatedly asking Windows.
+        // Never elevate or change the audit policy on the user's behalf.
+        let delay = if permission_failure(error) {
+            self.recovery.deadline = None;
+            None
+        } else {
+            self.recovery.schedule(now)
+        };
+        self.status = match delay {
+            Some(delay) => format!(
+                "Security subscription unavailable: {error}. Retry scheduled after {} s.",
+                delay.as_secs()
+            ),
+            None => format!(
+                "Security subscription unavailable: {error}. Automatic recovery stopped; reopen Trivzor when conditions permit."
+            ),
+        };
+    }
+
+    fn stop_sensor(
+        &mut self,
+        sensor: &mut Option<Subscription>,
+        error: &io::Error,
+        now: Instant,
+    ) {
+        // Drop the old registration before attempting any new subscription.
+        *sensor = None;
+        self.recovery.interruptions = self.recovery.interruptions.saturating_add(1);
+        self.audit_stale = true;
+        self.schedule_recovery(now, error);
+    }
+
+    fn poll_recovery(&mut self, sensor: &mut Option<Subscription>, now: Instant) -> bool {
+        if sensor.is_some() || !self.recovery.take_due(now) {
+            return false;
+        }
+        match Subscription::open() {
+            Ok(value) => {
+                *sensor = Some(value);
+                self.status =
+                    "Security subscription reopened; future events only. Previous coverage gaps remain."
+                        .into();
+            }
+            Err(error) => self.schedule_recovery(Instant::now(), &error),
+        }
+        true
+    }
+
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
+            self.recovery.interruptions,
+            self.recovery.attempts,
+            RETRY_DELAYS.len(),
             self.audit_status,
             if self.audit_stale {
-                "Attention: a monitoring-health record was observed; startup policy snapshot may be stale."
+                "Attention: monitoring-health record or subscription interruption; startup policy snapshot may be stale."
             } else {
                 "Startup policy snapshot is not continuous verification."
             },
@@ -354,8 +450,10 @@ pub(crate) fn run() -> io::Result<()> {
             }
         }
         if let Some(error) = failure {
-            subscription = None;
-            view.status = format!("Security subscription stopped; incomplete coverage: {error}");
+            view.stop_sensor(&mut subscription, &error, Instant::now());
+            dirty = true;
+        }
+        if view.poll_recovery(&mut subscription, Instant::now()) {
             dirty = true;
         }
         if dirty {
@@ -373,11 +471,12 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let timeout = if count == 0 && audit.is_none() {
+        let base_timeout = if count == 0 && audit.is_none() {
             INFINITE
         } else {
             2000
         };
+        let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
@@ -411,6 +510,42 @@ pub(crate) fn assert_live_observation(item: Observation) {
         unsafe { GetWindowTextLengthW(window.content) } as usize,
         text.encode_utf16().count()
     );
+}
+
+// Called only by the existing isolated controlled native fixture, after its
+// earlier subscription has been closed. The error is injected, not induced
+// by modifying Windows audit or stopping Event Log.
+#[cfg(test)]
+pub(crate) fn assert_native_recovery(sensor: Subscription) {
+    let mut sensor = Some(sensor);
+    let error = match sensor.as_ref().unwrap().poll() {
+        Err(error) => error,
+        Ok(_) => panic!("injected subscription failure not visible"),
+    };
+    let mut view = ActivityView::new("Live recovery fixture".into());
+    let now = Instant::now();
+    view.stop_sensor(&mut sensor, &error, now);
+    assert!(sensor.is_none());
+    assert_eq!(view.recovery.interruptions, 1);
+    assert!(!view.poll_recovery(&mut sensor, now));
+    assert!(view.poll_recovery(&mut sensor, now + RETRY_DELAYS[0]));
+    let reopened = sensor.as_ref().expect("native subscription reopened");
+    assert!(reopened.poll().is_ok());
+    assert!(view.recovery.deadline.is_none());
+    assert_eq!(view.recovery.attempts, 1);
+    assert!(view.audit_stale);
+    let window = Window::new().expect("native recovery window");
+    let text = view.text();
+    assert!(text.contains("Previous coverage gaps remain."));
+    assert!(text.contains("Subscription interruptions: 1"));
+    assert!(text.contains("Coverage: unknown"));
+    window.set_text(&text).expect("native recovery status");
+    // SAFETY: live same-thread child, read text length only.
+    assert_eq!(
+        unsafe { GetWindowTextLengthW(window.content) } as usize,
+        text.encode_utf16().count()
+    );
+    println!("native subscription reopened after injected fault; previous gap remains visible");
 }
 
 #[cfg(test)]
@@ -504,5 +639,41 @@ mod tests {
         assert!(text.contains("startup policy snapshot may be stale"));
         assert!(text.contains("policy changes=1 log cleared=1 audit loss=1 service shutdown=1"));
         assert!(text.contains("Coverage: unknown"));
+    }
+
+    #[test]
+    fn recovery_budget_is_finite_and_never_early() {
+        let mut recovery = Recovery::default();
+        let now = Instant::now();
+        assert_eq!(recovery.wait_timeout(now, INFINITE), INFINITE);
+        for (index, delay) in RETRY_DELAYS.into_iter().enumerate() {
+            assert_eq!(recovery.schedule(now), Some(delay));
+            assert_eq!(
+                recovery.wait_timeout(now, INFINITE),
+                delay.as_millis() as u32
+            );
+            assert!(!recovery.take_due(now + delay - Duration::from_millis(1)));
+            assert!(recovery.take_due(now + delay));
+            assert!(!recovery.take_due(now + delay));
+            assert_eq!(recovery.attempts, index + 1);
+        }
+        assert_eq!(recovery.schedule(now), None);
+        assert!(!recovery.take_due(now + Duration::from_secs(60)));
+        assert_eq!(recovery.wait_timeout(now, INFINITE), INFINITE);
+    }
+
+    #[test]
+    fn permission_denial_stops_recovery_without_clearing_gap() {
+        let mut view = ActivityView::new("Test: coverage unknown".into());
+        let mut sensor = None;
+        let now = Instant::now();
+        view.stop_sensor(&mut sensor, &io::Error::from_raw_os_error(5), now);
+        assert!(view.recovery.deadline.is_none());
+        assert_eq!(view.recovery.attempts, 0);
+        assert_eq!(view.recovery.interruptions, 1);
+        assert!(view.audit_stale);
+        assert!(!view.poll_recovery(&mut sensor, now + Duration::from_secs(60)));
+        assert!(view.text().contains("Automatic recovery stopped"));
+        assert!(view.text().contains("Coverage: unknown"));
     }
 }

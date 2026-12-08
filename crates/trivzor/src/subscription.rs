@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use std::{io, ptr};
 use trivzor_core::{Observation, parse_event};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_PRIVILEGE_NOT_HELD, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EVT_SUBSCRIBE_NOTIFY_ACTION, EvtSubscribe, EvtSubscribeActionDeliver,
@@ -46,6 +47,28 @@ enum Failure {
     Signal,
     CallbackPanic,
     UnexpectedAction,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "subscription incomplete: {self:?}")
+    }
+}
+
+impl std::error::Error for Failure {}
+
+pub(crate) fn permission_failure(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        || error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD as i32)
+        || error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<Failure>())
+            .is_some_and(|failure| {
+                matches!(
+                    failure,
+                    Failure::Native(ERROR_ACCESS_DENIED | ERROR_PRIVILEGE_NOT_HELD)
+                )
+            })
 }
 
 struct State {
@@ -215,9 +238,7 @@ impl Subscription {
             .filter(|state| state.id == self.registration.0)
             .ok_or_else(|| io::Error::other("subscription state unavailable"))?;
         if let Some(failure) = state.failure {
-            return Err(io::Error::other(format!(
-                "subscription incomplete: {failure:?}"
-            )));
+            return Err(io::Error::other(failure));
         }
         if let Some(item) = state.queue.pop_front() {
             return Ok(item);
@@ -247,9 +268,7 @@ impl Subscription {
             slot.take().expect("checked registration")
         };
         if let Some(failure) = state.failure {
-            return Err(io::Error::other(format!(
-                "subscription incomplete: {failure:?}"
-            )));
+            return Err(io::Error::other(failure));
         }
         Ok(state.queue.len())
     }
@@ -353,10 +372,28 @@ pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
     publish(fresh.registration.0, Ok(Read::Ignored));
     assert!(fresh.finish().expect("pending at cutoff") >= 1);
     println!("injected callback error, overflow, cutoff health and registration isolation passed");
+
+    let sensor = Subscription::open().expect("recovery fixture subscription");
+    publish(sensor.registration.0, Err(Failure::Decode));
+    crate::ui::assert_native_recovery(sensor);
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn permission_errors_keep_native_callback_identity() {
+        for code in [super::ERROR_ACCESS_DENIED, super::ERROR_PRIVILEGE_NOT_HELD] {
+            let error = std::io::Error::other(super::Failure::Native(code));
+            assert!(super::permission_failure(&error));
+            assert!(error.to_string().contains(&format!("Native({code})")));
+            assert!(super::permission_failure(&std::io::Error::from_raw_os_error(
+                code as i32,
+            )));
+        }
+        let error = std::io::Error::other(super::Failure::Decode);
+        assert!(!super::permission_failure(&error));
+    }
+
     use super::*;
 
     #[test]

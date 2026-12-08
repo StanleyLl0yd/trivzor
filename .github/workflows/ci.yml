@@ -106,6 +106,14 @@ jobs:
         run: |
           & .\target\debug\trivzor.exe watch 1 --counts-only
           if ($LASTEXITCODE -ne 0) { throw 'Live subscription unavailable' }
+      - name: Read-only sample of existing monitoring health records
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_HEALTH_SAMPLE: '1'
+        run: |
+          cargo test --locked -p trivzor native_existing_monitoring_health_records -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Existing health record sample failed' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh
