@@ -325,7 +325,10 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
 }
 
 #[cfg(test)]
-pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
+pub(crate) fn assert_fault_lifecycle(
+    subscription: Subscription,
+    after_reopen: impl FnOnce(&Subscription) -> Observation,
+) {
     use windows_sys::Win32::Foundation::ERROR_EVT_QUERY_RESULT_STALE;
 
     let old_id = subscription.registration.0;
@@ -375,7 +378,7 @@ pub(crate) fn assert_fault_lifecycle(subscription: Subscription) {
 
     let sensor = Subscription::open().expect("recovery fixture subscription");
     publish(sensor.registration.0, Err(Failure::Decode));
-    crate::ui::assert_native_recovery(sensor);
+    crate::ui::assert_native_recovery(sensor, after_reopen);
 }
 
 #[cfg(test)]

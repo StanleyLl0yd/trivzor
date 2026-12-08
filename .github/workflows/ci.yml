@@ -120,15 +120,19 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $marker = 'tz' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
-          if (Get-LocalUser -ErrorAction Stop | Where-Object Name -eq $marker) {
+          $recoveryMarker = 'tz' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
+          if ($marker -eq $recoveryMarker) { throw 'Fixture marker collision' }
+          if (Get-LocalUser -ErrorAction Stop | Where-Object { $_.Name -in @($marker, $recoveryMarker) }) {
             throw 'Unexpected fixture account collision'
           }
           $env:TRIVZOR_CI_FIXTURE = $marker
+          $env:TRIVZOR_CI_RECOVERY_FIXTURE = $recoveryMarker
           try {
             cargo test --locked -p trivzor controlled_local_network_logon_failure -- --ignored --nocapture
             if ($LASTEXITCODE -ne 0) { throw 'Controlled local authentication evidence unavailable' }
           } finally {
             Remove-Item Env:TRIVZOR_CI_FIXTURE -ErrorAction SilentlyContinue
+            Remove-Item Env:TRIVZOR_CI_RECOVERY_FIXTURE -ErrorAction SilentlyContinue
           }
       - name: Controlled RPC ETW metadata experiment
         if: runner.environment == 'github-hosted'

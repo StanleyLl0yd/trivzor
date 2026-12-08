@@ -516,7 +516,10 @@ pub(crate) fn assert_live_observation(item: Observation) {
 // earlier subscription has been closed. The error is injected, not induced
 // by modifying Windows audit or stopping Event Log.
 #[cfg(test)]
-pub(crate) fn assert_native_recovery(sensor: Subscription) {
+pub(crate) fn assert_native_recovery(
+    sensor: Subscription,
+    after_reopen: impl FnOnce(&Subscription) -> Observation,
+) {
     let mut sensor = Some(sensor);
     let error = match sensor.as_ref().unwrap().poll() {
         Err(error) => error,
@@ -531,12 +534,18 @@ pub(crate) fn assert_native_recovery(sensor: Subscription) {
     assert!(view.poll_recovery(&mut sensor, now + RETRY_DELAYS[0]));
     let reopened = sensor.as_ref().expect("native subscription reopened");
     assert!(reopened.poll().is_ok());
+    let item = after_reopen(reopened);
+    assert_eq!(item.activity, Activity::NetworkLogonFailed);
+    assert_eq!(item.event_id, 4625);
+    let id = item.record_id;
+    view.observe(item);
     assert!(view.recovery.deadline.is_none());
     assert_eq!(view.recovery.attempts, 1);
     assert!(view.audit_stale);
     let window = Window::new().expect("native recovery window");
     let text = view.text();
     assert!(text.contains("Previous coverage gaps remain."));
+    assert!(text.contains(&format!("#{id}  Event 4625")));
     assert!(text.contains("Subscription interruptions: 1"));
     assert!(text.contains("Coverage: unknown"));
     window.set_text(&text).expect("native recovery status");
@@ -545,7 +554,7 @@ pub(crate) fn assert_native_recovery(sensor: Subscription) {
         unsafe { GetWindowTextLengthW(window.content) } as usize,
         text.encode_utf16().count()
     );
-    println!("native subscription reopened after injected fault; previous gap remains visible");
+    println!("native subscription reopened after injected fault; new local 4625 delivered; previous gap remains visible");
 }
 
 #[cfg(test)]

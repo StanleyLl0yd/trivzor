@@ -276,24 +276,22 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "explicitly authorized disposable Windows CI fixture only"]
-    fn controlled_local_network_logon_failure() {
-        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        let marker = std::env::var("TRIVZOR_CI_FIXTURE").expect("fixture name required");
+    fn assert_fixture_delivery(
+        subscription: &crate::subscription::Subscription,
+        marker: &str,
+    ) -> Observation {
         assert!(
             marker.len() == 18
                 && marker.starts_with("tz")
                 && marker[2..].bytes().all(|b| b.is_ascii_hexdigit())
         );
         assert!(
-            find_fixture(&marker)
+            find_fixture(marker)
                 .expect("fixture preflight query")
                 .is_none(),
             "fixture already exists in audit log"
         );
-        let subscription = crate::subscription::Subscription::open().expect("live subscription");
-        let username = wide(&marker);
+        let username = wide(marker);
         let domain = wide(".");
         let password = wide("synthetic-fixture-only");
         let mut token = ptr::null_mut();
@@ -324,7 +322,7 @@ mod tests {
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         let expected = loop {
-            if let Some(item) = find_fixture(&marker).expect("fixture read") {
+            if let Some(item) = find_fixture(marker).expect("fixture read") {
                 assert_eq!(item.event_id, 4625);
                 assert_eq!(item.activity, Activity::NetworkLogonFailed);
                 assert_eq!(item.audit_outcome, AuditOutcome::Failure);
@@ -349,11 +347,7 @@ mod tests {
                     if item.record_id == expected.record_id =>
                 {
                     assert_eq!(item, expected);
-                    crate::ui::assert_live_observation(item);
-                    println!(
-                        "controlled local 4625 delivered through live subscription and native activity control"
-                    );
-                    break;
+                    return item;
                 }
                 crate::subscription::Read::Empty => {
                     subscription
@@ -363,6 +357,22 @@ mod tests {
                 _ => received = received.saturating_add(1),
             }
         }
-        crate::subscription::assert_fault_lifecycle(subscription);
+    }
+
+    #[test]
+    #[ignore = "explicitly authorized disposable Windows CI fixture only"]
+    fn controlled_local_network_logon_failure() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let marker = std::env::var("TRIVZOR_CI_FIXTURE").expect("fixture name required");
+        let recovery_marker =
+            std::env::var("TRIVZOR_CI_RECOVERY_FIXTURE").expect("recovery fixture name required");
+        assert_ne!(marker, recovery_marker);
+        let subscription = crate::subscription::Subscription::open().expect("live subscription");
+        let item = assert_fixture_delivery(&subscription, &marker);
+        crate::ui::assert_live_observation(item);
+        println!("controlled local 4625 delivered through live subscription and native activity control");
+        crate::subscription::assert_fault_lifecycle(subscription, |reopened| {
+            assert_fixture_delivery(reopened, &recovery_marker)
+        });
     }
 }
