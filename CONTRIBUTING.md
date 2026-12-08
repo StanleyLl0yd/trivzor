@@ -1,6 +1,6 @@
 # Development and build
 
-Read AGENTS.md and relevant contracts. Use English source identifiers and technical commit messages; README is Russian. Work on topic branches and coherent PRs. Record what works, affected trust boundaries, actual checks and limitations. Do not commit credentials, private logs, real identities, production databases or raw EVTX exports.
+Read AGENTS.md and relevant contracts. Use English source identifiers and technical commit messages; README.md is the default English product introduction and README.ru.md is the independently authored Russian version. Keep factual scope, stage and limitations aligned; preserve idiomatic language and reciprocal links. Work on topic branches and coherent PRs. Record what works, affected trust boundaries, actual checks and limitations. Do not commit credentials, private logs, real identities, production databases or raw EVTX exports.
 
 ## Build environment
 

@@ -2,65 +2,69 @@
 
 <img src="assets/brand/readme-banner.svg" alt="trivzor — Personal Security &amp; Privacy Monitor — See. Know. Control." width="960">
 
-Монитор безопасности и приватности для Windows 10/11 x64.
+A personal security and privacy monitor for Windows 10/11 x64.
 
-`Rust-native` · `Local First` · `В разработке — M0`
+**English** · [Русский](README.ru.md)
+
+`Rust-native` · `Local First` · `Early development (M0)`
 
 </div>
 
-## А кто там за моим компьютером?
+## Your PC. Who else is interested?
 
-Компьютер может быть вашим, а вот интерес к нему — не только вашим.
+Ever wondered what happens on your computer while you're getting on with your day? A remote sign-in, a management tool checking a system setting, an app using screen capture: most of it may be perfectly legitimate. That doesn't mean you wouldn't like to know about it.
 
-Удалённые подключения, административные инструменты, программы для демонстрации экрана, корпоративные агенты и обычные приложения постоянно что-то делают. Большая часть этого совершенно легальна. Но знать, что происходит, всё равно неплохо.
+**Trivzor** is being built to make that activity visible, understandable and, where possible, manageable.
 
-**Trivzor (Тривзор)** — персональный монитор, который задуман как способ сделать такую активность понятной и дать вам возможность контролировать её. Не антивирус, не замена корпоративному EDR и не очередное приложение, которое рисует зелёную галочку со словами «Всё хорошо». Особенно если оно этого не знает.
+It's not an antivirus or a replacement for enterprise EDR. And it won't hand out reassuring green checkmarks just because nothing showed up. Silence is not a security guarantee.
 
-## Три стороны одного вопроса
+## Three things worth keeping an eye on
 
-| | Что хотим видеть |
+| | What Trivzor aims to reveal |
 | :--- | :--- |
-| **Доступ · Access** | Кто и как подключается к компьютеру: сетевые входы, RDP, SMB, удалённое администрирование и обращения к журналам событий или реестру. |
-| **Приватность · Privacy** | Какие приложения используют возможности захвата экрана, перехвата ввода, камеры или микрофона — там, где это технически можно установить. |
-| **Безопасность · Security** | Подозрительные изменения, чувствительные операции, необычную активность и состояние самого мониторинга. |
+| **Access** | Network sign-ins, Remote Desktop, file shares and remote administration, including access to the registry and event logs. |
+| **Privacy** | Applications using screen capture, keyboard interception, cameras or microphones, where Windows provides reliable evidence. |
+| **Security** | Unusual system activity, sensitive operations, configuration changes and gaps in monitoring itself. |
 
-Три направления — три элемента фирменного знака вокруг одной точки наблюдения.
+That's the idea behind our three-part symbol: three directions of observation, with you and your computer at the center.
 
-## Каким будет Тривзор
+## Security without the noise
 
-- **Понятным.** Лента событий, приложения, история, уведомления и объяснение, на каких свидетельствах основан вывод.
-- **Спокойным.** Не каждое подключение — атака, не каждый администратор — злоумышленник. Контекст и ваши правила важнее громкой сирены.
-- **Честным.** Попытка, отказ, подтверждённое действие и подозрение — разные вещи. Если метод не поддерживается или мониторинг потерял видимость, программа должна это показать.
-- **Управляемым.** Вы решаете, чему доверять, о чём получать уведомления и какие безопасные ответные действия разрешать. По умолчанию — наблюдение, а не автоматическое блокирование.
-- **Нативным и лёгким.** Rust, Windows API, современный минималистичный интерфейс без обязательного браузерного движка. Обычный и экспертный режимы, светлая и тёмная темы, русский и английский языки.
+Here's what we're working toward:
 
-### Приватность — не только название
+- **A clear picture.** A useful activity feed, application history, notifications and evidence you can inspect instead of mysterious warning codes.
+- **Context over panic.** A remote connection isn't necessarily an attack. Familiar activity isn't automatically trustworthy, either. Your rules and the available evidence matter.
+- **Honest answers.** An attempt is not a successful action, and a suspicion is not proof. Unsupported methods, missing permissions and degraded monitoring should be visible.
+- **You're in charge.** Decide what deserves attention, what you trust and which supported response actions to authorize. Monitoring comes first; disruptive actions require appropriate safeguards and consent.
+- **A native Windows experience.** Built in Rust with Windows APIs, a lightweight desktop interface, light and dark themes that follow the system, Standard and Expert modes, and English and Russian localization. No browser engine required.
 
-Тривзор не должен записывать ваши нажатия клавиш, делать снимки экрана, читать пароли или отправлять историю наблюдений разработчику. Его задача — замечать соответствующие действия по доступным метаданным, а не самому превращаться в инструмент слежки.
+### Privacy is part of the job
 
-Локальное хранение, отсутствие обязательной учётной записи или облака, добровольные интеграции и прозрачные настройки — основа проекта. Никаких обходов защитных механизмов Windows и вмешательства в работу защитного ПО.
+A privacy monitor shouldn't become another surveillance tool. Trivzor is designed to work with security metadata, not record your keystrokes, collect screenshots, read passwords or send your activity history to its developer.
 
-## Где мы сейчас?
+Local processing and storage, no required account or cloud service, and optional integrations you explicitly enable. The project is designed to respect Windows security controls and coexist with legitimate security software.
 
-**M0 · Technical Discovery** — ранний технический прототип.
+## Where things stand
 
-Уже существует нативное окно с наблюдениями из журнала Security и состоянием аудита. На тестовой Windows-среде подтверждены отдельные сценарии получения событий, а также обнаружимость некоторых RPC-операций и жизненного цикла объекта DXGI Desktop Duplication.
+**M0 · Technical Discovery.** Trivzor is an early prototype, not a finished security product.
 
-Это ещё не готовый монитор удалённого доступа или записи экрана. Реальные удалённые сценарии, полнота наблюдения и совместимость с Windows 10/11 требуют дальнейших проверок. Рабочие релизы и установщик пока не опубликованы.
+A native diagnostic window already displays selected Windows Security observations and audit-policy status. Controlled Windows Server tests have demonstrated local event delivery and identified promising metadata for certain Event Log RPC operations and the DXGI desktop-duplication object lifecycle.
 
-Следующая цель — **v0.1.0 Technical Preview**: фоновая служба, системный трей, история, уведомления и первые проверенные сенсоры. Дальше — расширение мониторинга приватности, контекстный анализ, управляемое реагирование и полноценный **v1.0.0**.
+Those experiments do not establish remote origin, screen recording detection, comprehensive coverage or Windows 10/11 client compatibility. There is no downloadable release or installer yet.
 
-[Дорожная карта](ROADMAP.md) · [Что действительно подтверждено](DETECTION_MATRIX.md) · [Релизы](https://github.com/StanleyLl0yd/trivzor/releases)
+The next destination is **v0.1.0 Technical Preview**: a background service, system tray, history, notifications and the first verified sensors. Later milestones will expand privacy monitoring, contextual analysis and user-authorized response, leading toward **v1.0.0**.
 
-## Для любопытных и разработчиков
+[Roadmap](ROADMAP.md) · [Detection coverage and evidence](DETECTION_MATRIX.md) · [Releases](https://github.com/StanleyLl0yd/trivzor/releases)
 
-[Описание продукта](PRODUCT.md) · [Архитектура](ARCHITECTURE.md) · [Интерфейс](DESIGN.md) · [Фирменный стиль](BRAND.md)
+## Under the hood
 
-[Безопасность](SECURITY.md) · [Приватность](PRIVACY.md) · [Модель угроз](THREAT_MODEL.md)
+[Product vision](PRODUCT.md) · [Architecture](ARCHITECTURE.md) · [Interface](DESIGN.md) · [Brand](BRAND.md)
 
-[Сборка и участие в разработке](CONTRIBUTING.md) · [Проверки](TESTING.md) · [Зависимости](DEPENDENCIES.md) · [Правила релизов](RELEASING.md) · [Изменения](CHANGELOG.md)
+[Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Threat model](THREAT_MODEL.md)
 
-Лицензия пока не утверждена. Публичный репозиторий сам по себе не предоставляет права на распространение.
+[Building and contributing](CONTRIBUTING.md) · [Testing](TESTING.md) · [Dependencies](DEPENDENCIES.md) · [Release process](RELEASING.md) · [Changelog](CHANGELOG.md)
+
+The project license has not yet been decided. A public repository does not, by itself, grant permission to redistribute its contents.
 
 ---
 
@@ -68,6 +72,6 @@
 
 **trivzor** · See. Know. Control.
 
-Пусть ваш компьютер останется вашим.
+Your computer should still feel like yours.
 
 </div>
