@@ -140,7 +140,7 @@ impl Snapshot {
 
     fn display(&self) -> String {
         format!(
-            "RDP sessions (startup snapshot): active RDP={} | disconnected RDP protocol={} | active console={} | other={} | unknown={}\r\nVisible sessions only; startup sample, not live monitoring or complete coverage.",
+            "RDP sessions (sampled state): active RDP={} | disconnected RDP protocol={} | active console={} | other={} | unknown={}\r\nVisible sessions only; last sample, not continuous or complete coverage.",
             self.active_rdp, self.disconnected_rdp, self.active_console, self.other, self.unknown
         )
     }
@@ -181,11 +181,11 @@ fn snapshot() -> io::Result<Snapshot> {
     Ok(result)
 }
 
-pub(crate) fn startup_display() -> String {
+pub(crate) fn sample_display() -> String {
     match snapshot() {
         Ok(value) => value.display(),
         Err(error) => {
-            format!("RDP sessions (startup snapshot): unavailable ({error}). Coverage unknown.")
+            format!("RDP sessions (sampled state): unavailable ({error}). Coverage unknown.")
         }
     }
 }

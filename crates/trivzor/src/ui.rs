@@ -1,5 +1,6 @@
 use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription, permission_failure};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -11,6 +12,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+};
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -18,6 +22,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const HISTORY_LIMIT: usize = 24;
 const BATCH_LIMIT: usize = 32;
 const CONTENT_ID: i32 = 1;
+const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+const SESSION_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+
+thread_local! {
+    // Only the owning window thread uses this coalesced, untrusted hint.
+    static SESSION_HINT: Cell<bool> = const { Cell::new(false) };
+}
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -29,6 +40,7 @@ struct Window {
     class: Vec<u16>,
     top: HWND,
     content: HWND,
+    session_notifications: bool,
 }
 
 impl Drop for Window {
@@ -37,6 +49,9 @@ impl Drop for Window {
         // the parent (which destroys its child) before unregistering the class.
         unsafe {
             if !self.top.is_null() && IsWindow(self.top) != 0 {
+                if self.session_notifications {
+                    WTSUnRegisterSessionNotification(self.top);
+                }
                 DestroyWindow(self.top);
             }
             UnregisterClassW(self.class.as_ptr(), self.instance);
@@ -76,6 +91,14 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
+        WM_WTSSESSION_CHANGE => {
+            // Never interpret the sender, session ID or reported transition as
+            // evidence. Only request a fresh bounded local WTS sample.
+            if matches!(wparam, 1..=6 | 9) {
+                SESSION_HINT.set(true);
+            }
+            0
+        }
         WM_CLOSE | WM_DESTROY => {
             // SAFETY: posts WM_QUIT to the current window thread; no borrowed state.
             unsafe { PostQuitMessage(0) };
@@ -112,6 +135,7 @@ impl Window {
             class,
             top: ptr::null_mut(),
             content: ptr::null_mut(),
+            session_notifications: false,
         };
         let title = wide("Trivzor | Activity and coverage (M0)");
         // SAFETY: registered class, live title, valid module, no creation parameter.
@@ -170,6 +194,20 @@ impl Window {
         }
         resize(window.top, window.content);
         Ok(window)
+    }
+
+    fn register_session_notifications(&mut self) -> io::Result<()> {
+        if self.session_notifications {
+            return Ok(());
+        }
+        SESSION_HINT.set(false);
+        // SAFETY: this live same-thread window is registered once; Drop
+        // unregisters it before destroying it. No session mutation.
+        if unsafe { WTSRegisterSessionNotification(self.top, NOTIFY_FOR_ALL_SESSIONS) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.session_notifications = true;
+        Ok(())
     }
 
     fn set_text(&self, text: &str) -> io::Result<()> {
@@ -231,6 +269,7 @@ struct ActivityView {
     status: String,
     audit_status: String,
     session_status: String,
+    session_notification_status: String,
     health_events: [u64; 4],
     audit_stale: bool,
     recovery: Recovery,
@@ -244,7 +283,8 @@ impl ActivityView {
         Self {
             status,
             audit_status: "System audit policy: checking startup snapshot...".into(),
-            session_status: "RDP sessions: checking startup snapshot...".into(),
+            session_status: "RDP sessions: checking local sample...".into(),
+            session_notification_status: "WTS refresh notifications: not registered.".into(),
             health_events: [0; 4],
             audit_stale: false,
             recovery: Recovery::default(),
@@ -320,7 +360,7 @@ impl ActivityView {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
@@ -339,6 +379,7 @@ impl ActivityView {
                 self.health_events[3]
             ),
             self.session_status,
+            self.session_notification_status,
             self.examined,
             self.observed,
             self.recent.len(),
@@ -385,8 +426,101 @@ fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Op
     }
 }
 
+// At most one outstanding native query. Notifications and audit records
+// coalesce into a pending bit; a hung worker disables further refreshes for
+// this window lifetime rather than accumulating detached threads.
+struct SessionRefresh {
+    receiver: Option<Receiver<String>>,
+    pending: bool,
+    disabled: bool,
+    next_allowed: Instant,
+    deadline: Instant,
+}
+
+impl SessionRefresh {
+    fn new(now: Instant) -> Self {
+        Self {
+            receiver: None,
+            pending: true,
+            disabled: false,
+            next_allowed: now,
+            deadline: now,
+        }
+    }
+
+    fn hint(&mut self) -> bool {
+        if self.disabled || self.pending {
+            return false;
+        }
+        self.pending = true;
+        true
+    }
+
+    fn poll(&mut self, now: Instant, status: &mut String) -> bool {
+        let mut changed = false;
+        if let Some(receiver) = &self.receiver {
+            match receiver.try_recv() {
+                Ok(value) => {
+                    self.receiver = None;
+                    *status = if self.pending {
+                        "RDP sessions: change hint received; refreshed sample pending.".into()
+                    } else {
+                        value
+                    };
+                    changed = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.receiver = None;
+                    *status = "RDP sessions: unavailable (worker ended).".into();
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) if now >= self.deadline => {
+                    self.receiver = None;
+                    self.pending = false;
+                    self.disabled = true;
+                    *status =
+                        "RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown."
+                            .into();
+                    return true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if self.pending && !self.disabled && self.receiver.is_none() && now >= self.next_allowed {
+            self.pending = false;
+            self.next_allowed = now + SESSION_REFRESH_INTERVAL;
+            self.deadline = now + SESSION_QUERY_TIMEOUT;
+            match start_check(crate::sessions::sample_display) {
+                Ok(receiver) => {
+                    self.receiver = Some(receiver);
+                    *status = "RDP sessions: checking local sample...".into();
+                }
+                Err(_) => {
+                    self.disabled = true;
+                    *status = "RDP sessions: unavailable (worker start failed).".into();
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn needs_wake(&self) -> bool {
+        self.receiver.is_some() || self.pending
+    }
+}
+
+fn session_audit_hint(activity: Activity) -> bool {
+    matches!(
+        activity,
+        Activity::RemoteInteractiveLogonSucceeded
+            | Activity::SessionReconnected
+            | Activity::SessionDisconnected
+    )
+}
+
 pub(crate) fn run() -> io::Result<()> {
-    let window = Window::new()?;
+    let mut window = Window::new()?;
     let (mut subscription, status) = match Subscription::open() {
         Ok(value) => (Some(value), "Security subscription open.".to_owned()),
         Err(error) => (None, format!("Security subscription unavailable: {error}")),
@@ -399,13 +533,14 @@ pub(crate) fn run() -> io::Result<()> {
             None
         }
     };
-    let mut sessions = match start_check(crate::sessions::startup_display) {
-        Ok(receiver) => Some(receiver),
-        Err(_) => {
-            view.session_status = "RDP sessions: unavailable (worker start failed).".into();
-            None
-        }
+    view.session_notification_status = match window.register_session_notifications() {
+        Ok(()) => "WTS refresh notifications registered; delivery and visibility unverified.".into(),
+        Err(error) => format!(
+            "WTS refresh notifications unavailable ({error}); refresh on relevant audit records only."
+        ),
     };
+    let mut sessions = SessionRefresh::new(Instant::now());
+    sessions.poll(Instant::now(), &mut view.session_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
     window.set_text(&view.text())?;
     window.show();
@@ -438,14 +573,7 @@ pub(crate) fn run() -> io::Result<()> {
             audit = None;
             dirty = true;
         }
-        if let Some(status) = sessions
-            .as_ref()
-            .and_then(|receiver| poll_check(receiver, audit_deadline, "RDP sessions"))
-        {
-            view.session_status = status;
-            sessions = None;
-            dirty = true;
-        }
+        let mut session_hint = SESSION_HINT.replace(false);
         let mut failure = None;
         if let Some(sensor) = &subscription {
             for _ in 0..BATCH_LIMIT {
@@ -454,7 +582,10 @@ pub(crate) fn run() -> io::Result<()> {
                     Ok(Read::Ignored) => {
                         view.examined = view.examined.saturating_add(1);
                     }
-                    Ok(Read::Observed(item)) => view.observe(item),
+                    Ok(Read::Observed(item)) => {
+                        session_hint |= session_audit_hint(item.activity);
+                        view.observe(item);
+                    }
                     Err(error) => {
                         failure = Some(error);
                         break;
@@ -471,6 +602,11 @@ pub(crate) fn run() -> io::Result<()> {
         if view.poll_recovery(&mut subscription, Instant::now()) {
             dirty = true;
         }
+        if session_hint && sessions.hint() {
+            view.session_status = "RDP sessions: change hint received; refreshed sample pending.".into();
+            dirty = true;
+        }
+        dirty |= sessions.poll(Instant::now(), &mut view.session_status);
         if dirty {
             window.set_text(&view.text())?;
         }
@@ -486,7 +622,7 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let base_timeout = if count == 0 && audit.is_none() && sessions.is_none() {
+        let base_timeout = if count == 0 && audit.is_none() && !sessions.needs_wake() {
             INFINITE
         } else {
             2000
@@ -506,19 +642,32 @@ pub(crate) fn run() -> io::Result<()> {
 
 #[cfg(test)]
 pub(crate) fn assert_session_snapshot() {
-    let window = Window::new().expect("native session snapshot window");
+    let mut window = Window::new().expect("native session snapshot window");
+    match window.register_session_notifications() {
+        Ok(()) => println!("Native WTS notification registration succeeded; delivery unverified."),
+        Err(error) => println!("WTS notification registration INCONCLUSIVE: {error}"),
+    }
+    // SAFETY: same-thread live fixture window; synthetic hints only.
+    // No session ID is consumed; repeated messages coalesce.
+    SESSION_HINT.set(false);
+    unsafe {
+        SendMessageW(window.top, WM_WTSSESSION_CHANGE, 3, 0);
+        SendMessageW(window.top, WM_WTSSESSION_CHANGE, 4, 0);
+    }
+    assert!(SESSION_HINT.replace(false));
+    assert!(!SESSION_HINT.replace(false));
     let mut view = ActivityView::new("WTS fixture: coverage unknown".into());
-    let receiver = start_check(crate::sessions::startup_display).expect("native WTS worker");
+    let receiver = start_check(crate::sessions::sample_display).expect("native WTS worker");
     view.session_status = receiver
         .recv_timeout(Duration::from_secs(10))
         .expect("WTS startup snapshot");
     assert!(
         view.session_status
-            .contains("RDP sessions (startup snapshot):")
+            .contains("RDP sessions (sampled state):")
     );
     assert!(
         view.session_status
-            .contains("Visible sessions only; startup sample")
+            .contains("Visible sessions only; last sample")
     );
     let text = view.text();
     assert!(text.contains("Coverage: unknown"));
@@ -607,6 +756,51 @@ pub(crate) fn assert_native_recovery(
 mod tests {
     use super::*;
     use trivzor_core::{AuditOutcome, EndpointHint, SourceHint};
+
+    #[test]
+    fn session_refresh_coalesces_hints_and_stops_after_timeout() {
+        let now = Instant::now();
+        let mut refresh = SessionRefresh::new(now);
+        assert!(!refresh.hint());
+        let (sender, receiver) = mpsc::sync_channel(1);
+        refresh.receiver = Some(receiver);
+        refresh.pending = false;
+        refresh.deadline = now + SESSION_QUERY_TIMEOUT;
+        refresh.next_allowed = now + SESSION_REFRESH_INTERVAL;
+        let mut status = String::new();
+        assert!(refresh.hint());
+        assert!(!refresh.hint());
+        assert!(!refresh.poll(now, &mut status));
+        assert!(refresh.needs_wake());
+        assert!(refresh.poll(now + SESSION_QUERY_TIMEOUT, &mut status));
+        assert!(status.contains("timed out"));
+        assert!(!refresh.hint());
+        assert!(!refresh.needs_wake());
+        assert!(sender.send("late sample".into()).is_err());
+        assert!(!refresh.poll(now + Duration::from_secs(60), &mut status));
+        assert!(session_audit_hint(Activity::SessionReconnected));
+        assert!(session_audit_hint(Activity::SessionDisconnected));
+        assert!(session_audit_hint(Activity::RemoteInteractiveLogonSucceeded));
+        assert!(!session_audit_hint(Activity::NetworkLogonFailed));
+    }
+
+    #[test]
+    fn session_refresh_does_not_publish_pre_hint_sample() {
+        let now = Instant::now();
+        let mut refresh = SessionRefresh::new(now);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        refresh.receiver = Some(receiver);
+        refresh.pending = false;
+        refresh.next_allowed = now + SESSION_REFRESH_INTERVAL;
+        assert!(refresh.hint());
+        sender.send("obsolete sample".into()).unwrap();
+        let mut status = String::new();
+        assert!(refresh.poll(now, &mut status));
+        assert!(status.contains("pending"));
+        assert!(refresh.receiver.is_none());
+        assert!(refresh.needs_wake());
+        assert!(!refresh.poll(now, &mut status));
+    }
 
     #[test]
     fn audit_worker_result_and_failure_states() {
