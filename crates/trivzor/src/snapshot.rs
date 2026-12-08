@@ -206,24 +206,95 @@ mod tests {
         parse_event(&render(&event)?).map_err(|_| io::Error::other("fixture parse failed"))
     }
 
+    // Sample existing records without creating audit-policy changes, stopping
+    // Event Log, clearing logs or printing raw XML/actor identities.
+    fn sample_health_records(id: u32, activity: Activity) -> io::Result<usize> {
+        const LIMIT: usize = 8;
+        let channel = wide("Security");
+        let filter = wide(&format!("*[System[EventID={id}]]"));
+        // SAFETY: local read-only query; live NUL-terminated numeric filter.
+        let raw = unsafe {
+            EvtQuery(
+                0,
+                channel.as_ptr(),
+                filter.as_ptr(),
+                EvtQueryChannelPath | EvtQueryReverseDirection,
+            )
+        };
+        if raw == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let query = Handle(raw);
+        let mut count = 0;
+        while count < LIMIT {
+            let (mut raw_event, mut returned) = (0, 0);
+            // SAFETY: live query, one writable event slot and bounded timeout.
+            let ok = unsafe { EvtNext(query.0, 1, &mut raw_event, 1000, 0, &mut returned) };
+            if ok == 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(ERROR_NO_MORE_ITEMS as i32) {
+                    break;
+                }
+                return Err(error);
+            }
+            if raw_event == 0 {
+                return Err(io::Error::other("missing health record handle"));
+            }
+            let event = Handle(raw_event);
+            if returned != 1 {
+                return Err(io::Error::other("unexpected health record count"));
+            }
+            let item = parse_event(&render(&event)?)
+                .map_err(|_| io::Error::other("health record schema rejected"))?
+                .ok_or_else(|| io::Error::other("health record not classified"))?;
+            assert_eq!(item.event_id, id);
+            assert_eq!(item.activity, activity);
+            assert_eq!(item.source_hint, trivzor_core::SourceHint::Unknown);
+            assert_eq!(item.endpoint_hint, trivzor_core::EndpointHint::None);
+            count += 1;
+        }
+        Ok(count)
+    }
+
     #[test]
-    #[ignore = "explicitly authorized disposable Windows CI fixture only"]
-    fn controlled_local_network_logon_failure() {
+    #[ignore = "read-only sample on disposable hosted Windows CI only"]
+    fn native_existing_monitoring_health_records() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        let marker = std::env::var("TRIVZOR_CI_FIXTURE").expect("fixture name required");
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_HEALTH_SAMPLE").as_deref(),
+            Ok("1")
+        );
+        for (id, activity) in [
+            (4719, Activity::AuditPolicyChanged),
+            (1100, Activity::EventLogShutdown),
+            (1101, Activity::AuditEventsDropped),
+            (1102, Activity::AuditLogCleared),
+        ] {
+            let count = sample_health_records(id, activity).expect("native health record query");
+            if count == 0 {
+                println!("Health event {id}: INCONCLUSIVE (no existing records)");
+            } else {
+                println!("Health event {id}: {count} existing records classified (bounded sample)");
+            }
+        }
+    }
+
+    fn assert_fixture_delivery(
+        subscription: &crate::subscription::Subscription,
+        marker: &str,
+    ) -> Observation {
         assert!(
             marker.len() == 18
                 && marker.starts_with("tz")
                 && marker[2..].bytes().all(|b| b.is_ascii_hexdigit())
         );
         assert!(
-            find_fixture(&marker)
+            find_fixture(marker)
                 .expect("fixture preflight query")
                 .is_none(),
             "fixture already exists in audit log"
         );
-        let subscription = crate::subscription::Subscription::open().expect("live subscription");
-        let username = wide(&marker);
+        let username = wide(marker);
         let domain = wide(".");
         let password = wide("synthetic-fixture-only");
         let mut token = ptr::null_mut();
@@ -254,7 +325,7 @@ mod tests {
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         let expected = loop {
-            if let Some(item) = find_fixture(&marker).expect("fixture read") {
+            if let Some(item) = find_fixture(marker).expect("fixture read") {
                 assert_eq!(item.event_id, 4625);
                 assert_eq!(item.activity, Activity::NetworkLogonFailed);
                 assert_eq!(item.audit_outcome, AuditOutcome::Failure);
@@ -279,11 +350,7 @@ mod tests {
                     if item.record_id == expected.record_id =>
                 {
                     assert_eq!(item, expected);
-                    crate::ui::assert_live_observation(item);
-                    println!(
-                        "controlled local 4625 delivered through live subscription and native activity control"
-                    );
-                    break;
+                    return item;
                 }
                 crate::subscription::Read::Empty => {
                     subscription
@@ -293,6 +360,22 @@ mod tests {
                 _ => received = received.saturating_add(1),
             }
         }
-        crate::subscription::assert_fault_lifecycle(subscription);
+    }
+
+    #[test]
+    #[ignore = "explicitly authorized disposable Windows CI fixture only"]
+    fn controlled_local_network_logon_failure() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        let marker = std::env::var("TRIVZOR_CI_FIXTURE").expect("fixture name required");
+        let recovery_marker =
+            std::env::var("TRIVZOR_CI_RECOVERY_FIXTURE").expect("recovery fixture name required");
+        assert_ne!(marker, recovery_marker);
+        let subscription = crate::subscription::Subscription::open().expect("live subscription");
+        let item = assert_fixture_delivery(&subscription, &marker);
+        crate::ui::assert_live_observation(item);
+        println!("controlled local 4625 delivered through live subscription and native activity control");
+        crate::subscription::assert_fault_lifecycle(subscription, |reopened| {
+            assert_fixture_delivery(reopened, &recovery_marker)
+        });
     }
 }
