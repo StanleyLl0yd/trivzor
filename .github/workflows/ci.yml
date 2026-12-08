@@ -59,6 +59,11 @@ jobs:
               $matches = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
               if ($matches.Count -ne 1) { throw "Health event schema unavailable: $id" }
               Write-Output "Health event schema $id v0 available (metadata only)"
+              if ($id -eq 1102) {
+                $v1 = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 1 })
+                if ($v1.Count -gt 1) { throw 'Ambiguous 1102 v1 manifest' }
+                Write-Output "Health event schema 1102 v1 manifest count=$($v1.Count) (metadata only)"
+              }
             }
           }
       - name: Native Security log diagnostic
@@ -106,21 +111,52 @@ jobs:
         run: |
           & .\target\debug\trivzor.exe watch 1 --counts-only
           if ($LASTEXITCODE -ne 0) { throw 'Live subscription unavailable' }
+      - name: Read-only sample of existing monitoring health records
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_HEALTH_SAMPLE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Independent bounded header sample; never read Message, Properties, ToXml or actor fields.
+          $records = @()
+          try {
+            $records = @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 1102 } -MaxEvents 8 -ErrorAction Stop)
+          } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') { throw }
+          }
+          $counts = @(0, 0)
+          $provider = Get-WinEvent -ListProvider 'Microsoft-Windows-Eventlog'
+          foreach ($record in $records) {
+            if ($record.Id -ne 1102 -or $record.ProviderName -ne $provider.Name -or $record.ProviderId -ne $provider.Id -or $record.LogName -ne 'Security' -or $null -eq $record.Version -or $record.Version -notin @(0, 1)) {
+              throw 'Unexpected 1102 header identity/version'
+            }
+            $schemas = @($provider.Events | Where-Object { $_.Id -eq 1102 -and $_.Version -eq $record.Version })
+            if ($schemas.Count -ne 1) { throw '1102 observed version not uniquely present in provider metadata' }
+            $counts[[int]$record.Version]++
+          }
+          Write-Output "Existing 1102 header sample: v0=$($counts[0]) v1=$($counts[1]) (bounded; no payload)"
+          cargo test --locked -p trivzor native_existing_monitoring_health_records -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Existing health record sample failed' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $marker = 'tz' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
-          if (Get-LocalUser -ErrorAction Stop | Where-Object Name -eq $marker) {
+          $recoveryMarker = 'tz' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
+          if ($marker -eq $recoveryMarker) { throw 'Fixture marker collision' }
+          if (Get-LocalUser -ErrorAction Stop | Where-Object { $_.Name -in @($marker, $recoveryMarker) }) {
             throw 'Unexpected fixture account collision'
           }
           $env:TRIVZOR_CI_FIXTURE = $marker
+          $env:TRIVZOR_CI_RECOVERY_FIXTURE = $recoveryMarker
           try {
             cargo test --locked -p trivzor controlled_local_network_logon_failure -- --ignored --nocapture
             if ($LASTEXITCODE -ne 0) { throw 'Controlled local authentication evidence unavailable' }
           } finally {
             Remove-Item Env:TRIVZOR_CI_FIXTURE -ErrorAction SilentlyContinue
+            Remove-Item Env:TRIVZOR_CI_RECOVERY_FIXTURE -ErrorAction SilentlyContinue
           }
       - name: Controlled RPC ETW metadata experiment
         if: runner.environment == 'github-hosted'
