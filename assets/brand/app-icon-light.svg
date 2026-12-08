@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Trivzor app-icon-light</title>
+  <rect x="1" y="1" width="126" height="126" rx="27" fill="#F3F6F8" stroke="#DCE3E7" stroke-width="1"/>
+  <g fill="#137F76"><path d="M64 14 L86 23 L86 42 L64 33 L42 42 L42 23 Z"/><path d="M64 14 L86 23 L86 42 L64 33 L42 42 L42 23 Z" transform="rotate(120 64 64)"/><path d="M64 14 L86 23 L86 42 L64 33 L42 42 L42 23 Z" transform="rotate(240 64 64)"/></g><circle cx="64" cy="64" r="9.7" fill="none" stroke="#172832" stroke-width="2.6"/><circle cx="64" cy="64" r="3.1" fill="#172832"/>
+</svg>
