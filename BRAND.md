@@ -28,7 +28,7 @@ Dark surface text #E7EFF3, secondary #9BAEBE, light surface text #172832. Semant
 - [Primary app icon](assets/brand/app-icon.svg): rounded Night square, Mint mark and light central ring/dot.
 - [Accent icon](assets/brand/app-icon-accent.svg): rounded Teal square, white chevrons and light central ring/dot.
 - [Light icon](assets/brand/app-icon-light.svg): rounded Frost square, Teal chevrons and dark central ring/dot.
-- [README banner](assets/brand/readme-banner.svg): centered vertical mark, lowercase wordmark, descriptor, separator and bilingual slogan on Night. Follows the approved positioning reference.
+- README banners: [English](assets/brand/readme-banner-en.svg) and [Russian](assets/brand/readme-banner-ru.svg). Identical centered vertical mark, lowercase wordmark, separator, typography and Night/Mint palette; descriptor and single slogan localized to the corresponding README language. Follows the approved positioning reference.
 
 These editable vectors reconstruct the supplied visual reference, not the original vector source. All variants share the same 128-unit chevron and center geometry. Keep them synchronized; native pixel-size and visual acceptance remain required before shipping.
 
