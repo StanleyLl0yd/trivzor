@@ -377,9 +377,7 @@ fn audit_display() -> String {
 fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Option<String> {
     match receiver.try_recv() {
         Ok(status) => Some(status),
-        Err(TryRecvError::Disconnected) => {
-            Some(format!("{label}: unavailable (worker ended)."))
-        }
+        Err(TryRecvError::Disconnected) => Some(format!("{label}: unavailable (worker ended).")),
         Err(TryRecvError::Empty) if Instant::now() >= deadline => {
             Some(format!("{label}: unavailable (startup query timed out)."))
         }
@@ -514,11 +512,19 @@ pub(crate) fn assert_session_snapshot() {
     view.session_status = receiver
         .recv_timeout(Duration::from_secs(10))
         .expect("WTS startup snapshot");
-    assert!(view.session_status.contains("RDP sessions (startup snapshot):"));
-    assert!(view.session_status.contains("Visible sessions only; startup sample"));
+    assert!(
+        view.session_status
+            .contains("RDP sessions (startup snapshot):")
+    );
+    assert!(
+        view.session_status
+            .contains("Visible sessions only; startup sample")
+    );
     let text = view.text();
     assert!(text.contains("Coverage: unknown"));
-    window.set_text(&text).expect("native session snapshot display");
+    window
+        .set_text(&text)
+        .expect("native session snapshot display");
     // SAFETY: live same-thread child, read text length only.
     assert_eq!(
         unsafe { GetWindowTextLengthW(window.content) } as usize,

@@ -2,11 +2,10 @@
 //! addresses, session content or remote connections.
 use std::{io, ptr, slice};
 use windows_sys::Win32::System::RemoteDesktop::{
-    WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive,
-    WTSClientProtocolType, WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected,
-    WTSDown, WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSReset,
-    WTSShadow,
-    WTSQuerySessionInformationW,
+    WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive, WTSClientProtocolType,
+    WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected, WTSDown,
+    WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSQuerySessionInformationW,
+    WTSReset, WTSShadow,
 };
 
 const LIMIT: usize = 64;
@@ -24,13 +23,7 @@ fn query<const N: usize>(id: u32, kind: WTS_INFO_CLASS) -> io::Result<[u8; N]> {
     let (mut raw, mut bytes) = (ptr::null_mut(), 0);
     // SAFETY: local server only; writable outputs; no session mutation.
     let ok = unsafe {
-        WTSQuerySessionInformationW(
-            WTS_CURRENT_SERVER_HANDLE,
-            id,
-            kind,
-            &mut raw,
-            &mut bytes,
-        )
+        WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, id, kind, &mut raw, &mut bytes)
     };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -76,8 +69,8 @@ fn category(id: u32, state: i32) -> Category {
     }
     match state {
         WTSActive | WTSDisconnected => {}
-        WTSConnected | WTSConnectQuery | WTSShadow | WTSIdle | WTSListen | WTSReset
-        | WTSDown | WTSInit => return Category::Other,
+        WTSConnected | WTSConnectQuery | WTSShadow | WTSIdle | WTSListen | WTSReset | WTSDown
+        | WTSInit => return Category::Other,
         _ => return Category::Unknown,
     }
     let Ok(before) = query::<4>(id, WTSConnectState) else {
@@ -144,7 +137,8 @@ impl Snapshot {
 fn snapshot() -> io::Result<Snapshot> {
     let (mut raw, mut count) = (ptr::null_mut(), 0);
     // SAFETY: local server, reserved=0 and version=1; writable outputs.
-    let ok = unsafe { WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut raw, &mut count) };
+    let ok =
+        unsafe { WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut raw, &mut count) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -165,7 +159,9 @@ fn snapshot() -> io::Result<Snapshot> {
     for (index, entry) in entries.iter().enumerate() {
         let id = entry.SessionId;
         if id == u32::MAX || seen[..index].contains(&id) {
-            return Err(io::Error::other("invalid or duplicate WTS session identity"));
+            return Err(io::Error::other(
+                "invalid or duplicate WTS session identity",
+            ));
         }
         seen[index] = id;
         result.observe(category(id, entry.State));
@@ -176,21 +172,25 @@ fn snapshot() -> io::Result<Snapshot> {
 pub(crate) fn startup_display() -> String {
     match snapshot() {
         Ok(value) => value.display(),
-        Err(error) => format!(
-            "RDP sessions (startup snapshot): unavailable ({error}). Coverage unknown."
-        ),
+        Err(error) => {
+            format!("RDP sessions (startup snapshot): unavailable ({error}). Coverage unknown.")
+        }
     }
 }
 
 pub(crate) fn run() -> io::Result<()> {
-    println!("M0 local WTS session snapshot; not continuous monitoring or remote-host attribution.");
+    println!(
+        "M0 local WTS session snapshot; not continuous monitoring or remote-host attribution."
+    );
     let result = snapshot()?;
     println!("{}", result.counts());
     println!(
         "Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained."
     );
     if result.unknown != 0 {
-        return Err(io::Error::other("one or more session classifications unknown"));
+        return Err(io::Error::other(
+            "one or more session classifications unknown",
+        ));
     }
     Ok(())
 }
@@ -225,11 +225,16 @@ mod tests {
         assert!((1..=LIMIT).contains(&result.examined));
         assert_eq!(
             result.examined,
-            result.active_rdp + result.active_console + result.disconnected_rdp
-                + result.other + result.unknown
+            result.active_rdp
+                + result.active_console
+                + result.disconnected_rdp
+                + result.other
+                + result.unknown
         );
         println!("{}", result.counts());
         crate::ui::assert_session_snapshot();
-        println!("Native WTS sample and startup UI; positive RDP and complete visibility not established.");
+        println!(
+            "Native WTS sample and startup UI; positive RDP and complete visibility not established."
+        );
     }
 }
