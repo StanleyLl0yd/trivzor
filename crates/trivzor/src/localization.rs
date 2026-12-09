@@ -1,5 +1,5 @@
-//! Process-wide presentation language, selected once before workers start.
-use std::sync::OnceLock;
+//! Thread-local presentation language; monitoring evidence is language independent.
+use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Language {
@@ -25,25 +25,98 @@ impl Language {
     }
 }
 
-static LANGUAGE: OnceLock<Language> = OnceLock::new();
+thread_local! {
+    static LANGUAGE: Cell<Language> = Cell::new(system_language());
+}
 
 #[cfg(all(windows, not(test)))]
-fn system_language() -> Language {
+pub(crate) fn system_language() -> Language {
     // SAFETY: documented read-only UI-language query, no arguments.
     Language::from_langid(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
 }
 
 #[cfg(any(not(windows), test))]
-fn system_language() -> Language {
+pub(crate) fn system_language() -> Language {
     Language::from_langid(0x0409)
 }
 
 pub(crate) fn initialize(explicit: Option<Language>) {
-    LANGUAGE.get_or_init(|| explicit.unwrap_or_else(system_language));
+    LANGUAGE.set(explicit.unwrap_or_else(system_language));
 }
 
 pub(crate) fn current() -> Language {
-    *LANGUAGE.get_or_init(system_language)
+    LANGUAGE.get()
+}
+
+// Only presentation closures may use this helper: never perform a native
+// query twice. Restore the calling thread's language even during unwind.
+#[cfg(windows)]
+fn with_language<T>(language: Language, render: impl FnOnce() -> T) -> T {
+    struct Restore(Language);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LANGUAGE.set(self.0);
+        }
+    }
+    let _restore = Restore(LANGUAGE.replace(language));
+    render()
+}
+
+#[cfg(windows)]
+#[derive(Debug, Default)]
+pub(crate) struct Localized {
+    english: String,
+    russian: String,
+}
+
+#[cfg(windows)]
+impl Localized {
+    pub(crate) fn render(render: impl Fn() -> String) -> Self {
+        Self {
+            english: with_language(Language::English, &render),
+            russian: with_language(Language::Russian, render),
+        }
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        match current() {
+            Language::English => &self.english,
+            Language::Russian => &self.russian,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl std::fmt::Display for Localized {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.text())
+    }
+}
+
+#[cfg(windows)]
+impl std::ops::Deref for Localized {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text()
+    }
+}
+
+#[cfg(all(windows, test))]
+impl From<&str> for Localized {
+    fn from(value: &str) -> Self {
+        Self { english: value.into(), russian: value.into() }
+    }
+}
+
+#[cfg(windows)]
+#[macro_export]
+macro_rules! localized {
+    ($english:literal, $russian:literal $(, $($args:tt)*)?) => {
+        $crate::localization::Localized::render(|| {
+            $crate::trf!($english, $russian $(, $($args)*)?)
+        })
+    };
 }
 
 #[macro_export]

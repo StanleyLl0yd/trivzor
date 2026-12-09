@@ -186,8 +186,9 @@ fn snapshot() -> io::Result<Snapshot> {
     Ok(result)
 }
 
-pub(crate) fn sample_display() -> String {
-    match snapshot() {
+pub(crate) fn sample_display() -> crate::localization::Localized {
+    let sample = snapshot();
+    crate::localization::Localized::render(|| match &sample {
         Ok(value) => value.display(),
         Err(error) => {
             crate::trf!(
@@ -195,7 +196,7 @@ pub(crate) fn sample_display() -> String {
                 "RDP-сеансы: данные недоступны ({error}). Покрытие неизвестно."
             )
         }
-    }
+    })
 }
 
 pub(crate) fn run() -> io::Result<()> {

@@ -302,26 +302,26 @@ pub(crate) fn append_ui_observation(text: &mut String, item: &Observation) {
     text.push_str(&observation_text(crate::localization::current(), item));
 }
 
-pub(crate) fn startup_history_display() -> String {
-    let mut entries = String::new();
-    let mut retained = 0;
+pub(crate) fn startup_history_display() -> crate::localization::Localized {
+    let mut entries = Vec::with_capacity(STARTUP_HISTORY_LIMIT);
     // Keep this sample independent of the live subscription. It is not a
     // replay or recovery operation and can overlap future observations.
     let result = scan(Some(Instant::now() + Duration::from_secs(8)), |item| {
-        if retained < STARTUP_HISTORY_LIMIT {
-            append_ui_observation(&mut entries, &item);
-            retained += 1;
+        if entries.len() < STARTUP_HISTORY_LIMIT {
+            entries.push(item);
         }
     });
     let stats = match result {
         Ok(value) => value,
         Err(error) => {
-            return crate::trf!(
+            return crate::localized!(
                 "Startup history unavailable ({error}). Coverage unknown.",
                 "История при запуске недоступна ({error}). Покрытие неизвестно."
             );
         }
     };
+    let retained = entries.len();
+    crate::localization::Localized::render(|| {
     let mut text = crate::trf!(
         "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
         "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
@@ -357,8 +357,11 @@ pub(crate) fn startup_history_display() -> String {
             "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"
         ));
     }
-    text.push_str(&entries);
+    for item in &entries {
+        append_ui_observation(&mut text, item);
+    }
     text
+    })
 }
 
 pub fn run(quiet: bool) -> io::Result<()> {

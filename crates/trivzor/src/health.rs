@@ -109,7 +109,7 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
 }
 
 pub(crate) struct Snapshot {
-    lines: [String; 4],
+    policies: [Result<Policy, Option<i32>>; 4],
     incomplete: bool,
 }
 
@@ -118,7 +118,7 @@ impl Snapshot {
         crate::trf!(
             "System audit policy (startup snapshot):\r\n{}\r\n{}",
             "Системная политика аудита (при запуске):\r\n{}\r\n{}",
-            self.lines.join("\r\n"),
+            self.lines().join("\r\n"),
             if self.incomplete {
                 crate::tr!(
                     "Some policy responses unavailable or unknown.",
@@ -134,43 +134,39 @@ impl Snapshot {
     }
 }
 
-pub(crate) fn snapshot() -> Snapshot {
-    let mut incomplete = false;
-    let mut index = 0;
-    let lines = SUBCATEGORIES.map(|(name, subcategory)| {
-        let ru = [
+impl Snapshot {
+    fn lines(&self) -> [String; 4] {
+        let russian = [
             "Вход в систему",
             "Другие события входа и выхода",
             "Общий файловый ресурс",
             "Подробный аудит общего ресурса",
-        ][index];
-        index += 1;
-        let name = crate::localization::current().text(name, ru);
-        match query(&subcategory) {
-            Ok(Policy::Unknown(flags)) => {
-                incomplete = true;
-                crate::trf!(
+        ];
+        std::array::from_fn(|index| {
+            let name = crate::localization::current().text(SUBCATEGORIES[index].0, russian[index]);
+            match self.policies[index] {
+                Ok(Policy::Unknown(flags)) => crate::trf!(
                     "{name}: unknown flags ({flags:#010x})",
                     "{name}: неизвестные флаги ({flags:#010x})"
-                )
+                ),
+                Ok(policy) => format!("{name}: {}", policy.label()),
+                Err(Some(code)) => crate::trf!(
+                    "{name}: unavailable (Win32 {code})",
+                    "{name}: недоступно (Win32 {code})"
+                ),
+                Err(None) => crate::trf!(
+                    "{name}: unknown (invalid policy response)",
+                    "{name}: неизвестно (некорректный ответ политики)"
+                ),
             }
-            Ok(policy) => format!("{name}: {}", policy.label()),
-            Err(error) => {
-                incomplete = true;
-                match error.raw_os_error() {
-                    Some(code) => crate::trf!(
-                        "{name}: unavailable (Win32 {code})",
-                        "{name}: недоступно (Win32 {code})"
-                    ),
-                    None => crate::trf!(
-                        "{name}: unknown (invalid policy response)",
-                        "{name}: неизвестно (некорректный ответ политики)"
-                    ),
-                }
-            }
-        }
-    });
-    Snapshot { lines, incomplete }
+        })
+    }
+}
+
+pub(crate) fn snapshot() -> Snapshot {
+    let policies = SUBCATEGORIES.map(|(_, subcategory)| query(&subcategory).map_err(|error| error.raw_os_error()));
+    let incomplete = policies.iter().any(|result| matches!(result, Err(_) | Ok(Policy::Unknown(_))));
+    Snapshot { policies, incomplete }
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -182,7 +178,7 @@ pub(crate) fn run() -> io::Result<()> {
         )
     );
     let snapshot = snapshot();
-    for line in &snapshot.lines {
+    for line in snapshot.lines() {
         println!("{line}");
     }
     println!(
