@@ -289,7 +289,7 @@ impl Subscription {
 
 pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
     let subscription = Subscription::open()?;
-    println!("M0 live subscription; future matching events only; audit and loss coverage unknown.");
+    println!("{}", crate::tr!("M0 live subscription; future matching events only; audit and loss coverage unknown.", "M0: текущая подписка; только новые подходящие события. Покрытие аудита и потери неизвестны."));
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut examined = 0u64;
     let mut observed = 0u64;
