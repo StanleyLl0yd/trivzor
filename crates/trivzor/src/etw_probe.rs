@@ -54,6 +54,8 @@ impl Session {
         let mut handle = CONTROLTRACE_HANDLE::default();
         let mut properties = Properties::new();
         properties.native.Wnode.Guid = guid;
+        // Explicitly request the documented stop-on-hybrid-shutdown mode.
+        properties.native.LogFileMode |= EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN;
         // SAFETY: full initialized properties and appended name storage; name
         // is NUL terminated. StartTrace refuses existing session names.
         let status = unsafe { StartTraceW(&mut handle, name.as_ptr(), &mut properties.native) };
@@ -304,7 +306,10 @@ mod tests {
         if !guid_matches
             || !name_matches
             || !no_file
-            || mode != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+            || mode
+                != EVENT_TRACE_REAL_TIME_MODE
+                    | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+                    | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN
         {
             return Err(io::Error::other(format!(
                 "fixture query mismatch: guid={guid_matches}, name={name_matches}, no_file={no_file}, mode={mode:#x}; no stop authorized"
