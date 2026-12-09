@@ -1,6 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![cfg_attr(all(windows, feature = "gui-subsystem"), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod dpi;
 #[cfg(all(windows, test))]
 mod dxgi_probe;
 #[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
