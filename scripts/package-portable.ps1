@@ -109,6 +109,35 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only health smoke failed' }
     & $unpackedExe sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
+    # Launch the exact extracted GUI executable, verify its own visible
+    # native window, then request ordinary close and require exit code zero.
+    # This is a disposable CI process; forced cleanup is a failure, not PASS.
+    $process = Start-Process -FilePath $unpackedExe -WorkingDirectory $unpack -PassThru
+    try {
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        $ready = $false
+        while ($deadline.Elapsed.TotalSeconds -lt 15) {
+            $process.Refresh()
+            if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
+            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
+                $process.MainWindowTitle -eq 'Trivzor | Activity and coverage (M0)') {
+                $ready = $true
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+        if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
+        if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
+        if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
+        Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
+    } finally {
+        if (-not $process.HasExited) {
+            $process.Kill()
+            if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
+        }
+        $process.Dispose()
+    }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
     Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
