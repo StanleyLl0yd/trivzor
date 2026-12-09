@@ -10,6 +10,8 @@ mod etw_probe;
 #[cfg(windows)]
 mod health;
 mod localization;
+#[cfg(windows)]
+mod preferences;
 #[cfg(all(windows, test))]
 mod rpc_probe;
 #[cfg(all(windows, feature = "ci-service-fixture"))]
@@ -41,7 +43,7 @@ fn show_gui_error(message: &str) {
 
 fn main() -> std::process::ExitCode {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    // Optional explicit launch override; no persistent modification in M0.
+    // Explicit launch override takes precedence over saved presentation language.
     let language = match args.first().map(String::as_str) {
         Some("--lang=en") => Some(Some(localization::Language::English)),
         Some("--lang=ru") => Some(Some(localization::Language::Russian)),
@@ -51,7 +53,15 @@ fn main() -> std::process::ExitCode {
     if language.is_some() {
         args.remove(0);
     }
-    localization::initialize(language.flatten());
+    #[cfg(windows)]
+    let language = language.unwrap_or_else(|| {
+        preferences::read(preferences::Setting::Language)
+            .unwrap_or_default()
+            .language()
+    });
+    #[cfg(not(windows))]
+    let language = language.flatten();
+    localization::initialize(language);
     #[cfg(all(windows, feature = "gui-subsystem"))]
     if !(args.is_empty() || args == ["ui"]) {
         show_gui_error(crate::tr!(
