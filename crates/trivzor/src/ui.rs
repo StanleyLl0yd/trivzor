@@ -868,7 +868,7 @@ impl Window {
         )?;
         // SAFETY: the owned Segoe UI font is released only after all children.
         window.body_font =
-            unsafe { CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
+            unsafe { CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
         if !window.body_font.is_null() {
             for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32)
                 .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID])
