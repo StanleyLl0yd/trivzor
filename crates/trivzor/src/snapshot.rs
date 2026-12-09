@@ -118,14 +118,14 @@ impl SampleStats {
         REASON_LABELS.iter().zip(self.reasons).map(|(label, count)| format!("{label}={count}")).collect::<Vec<_>>().join(" ")
     }
 
-    fn print_rejection_details(&self) {
-        println!("rejection reasons: {}", self.reason_summary());
+    fn append_rejection_details(&self, text: &mut String) {
+        let _ = write!(text, "rejection reasons: {}\r\n", self.reason_summary());
         for (event, versions) in self.metadata.iter().enumerate() {
             for (version, reasons) in versions.iter().enumerate() {
                 for (reason, count) in reasons.iter().enumerate() {
                     if *count != 0 {
                         let id = DIAGNOSTIC_EVENT_IDS.get(event).map_or_else(|| "unknown".to_owned(), u32::to_string);
-                        println!("rejected event={id} version={} reason={} count={count}", DIAGNOSTIC_VERSIONS[version], REASON_LABELS[reason]);
+                        let _ = write!(text, "rejected event={id} version={} reason={} count={count}\r\n", DIAGNOSTIC_VERSIONS[version], REASON_LABELS[reason]);
                     }
                 }
             }
@@ -249,7 +249,10 @@ pub(crate) fn startup_history_display() -> String {
     if stats.deadline_reached || stats.rejected != 0 {
         text.push_str("Incomplete sample: time bound or undecodable records.\r\n");
     }
-    let _ = write!(text, "Ignored: {} | {}\r\n", stats.ignored, stats.reason_summary());
+    let _ = write!(text, "Ignored: {}\r\n", stats.ignored);
+    if stats.rejected != 0 {
+        stats.append_rejection_details(&mut text);
+    }
     if stats.examined == SCAN_LIMIT || stats.observed > retained {
         text.push_str("Bounded sample: older matching records may not be displayed.\r\n");
     }
@@ -283,7 +286,9 @@ pub fn run(quiet: bool) -> io::Result<()> {
         println!("Snapshot limit reached; older matching events not examined.");
     }
     println!("ignored={}", stats.ignored);
-    stats.print_rejection_details();
+    let mut details = String::new();
+    stats.append_rejection_details(&mut details);
+    print!("{details}");
     println!("Absence of observations is not proof of absence of activity.");
     if stats.rejected != 0 {
         return Err(io::Error::other("one or more records could not be decoded"));
@@ -295,6 +300,30 @@ pub fn run(quiet: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn rejection_diagnostics_are_fixed_aggregate_buckets() {
+        let mut stats = SampleStats {
+            examined: 128,
+            observed: 20,
+            ignored: 50,
+            rejected: 0,
+            reasons: [0; 6],
+            metadata: [[[0; 6]; 5]; 11],
+            deadline_reached: false,
+        };
+        for _ in 0..57 {
+            stats.reject(parse_reason(ParseError::InvalidSource), 0, 2);
+        }
+        stats.reject(0, DIAGNOSTIC_EVENT_IDS.len(), 4);
+        assert_eq!(stats.examined, stats.observed + stats.ignored + stats.rejected);
+        assert_eq!(stats.rejected, stats.reasons.iter().sum::<usize>());
+        let mut details = String::new();
+        stats.append_rejection_details(&mut details);
+        assert!(details.contains("rejected event=4624 version=2 reason=invalid-source count=57"));
+        assert!(details.contains("rejected event=unknown version=unknown reason=render-native count=1"));
+        assert!(!details.contains("count=0"));
+    }
     use trivzor_core::{Activity, AuditOutcome, Observation};
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_LOGON_FAILURE, ERROR_NO_SUCH_USER};
     use windows_sys::Win32::Security::{
