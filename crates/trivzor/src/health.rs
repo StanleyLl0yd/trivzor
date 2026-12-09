@@ -164,9 +164,15 @@ impl Snapshot {
 }
 
 pub(crate) fn snapshot() -> Snapshot {
-    let policies = SUBCATEGORIES.map(|(_, subcategory)| query(&subcategory).map_err(|error| error.raw_os_error()));
-    let incomplete = policies.iter().any(|result| matches!(result, Err(_) | Ok(Policy::Unknown(_))));
-    Snapshot { policies, incomplete }
+    let policies = SUBCATEGORIES
+        .map(|(_, subcategory)| query(&subcategory).map_err(|error| error.raw_os_error()));
+    let incomplete = policies
+        .iter()
+        .any(|result| matches!(result, Err(_) | Ok(Policy::Unknown(_))));
+    Snapshot {
+        policies,
+        incomplete,
+    }
 }
 
 pub(crate) fn run() -> io::Result<()> {

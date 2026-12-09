@@ -114,7 +114,10 @@ impl std::ops::Deref for Localized {
 #[cfg(all(windows, test))]
 impl From<&str> for Localized {
     fn from(value: &str) -> Self {
-        Self { english: value.into(), russian: value.into() }
+        Self {
+            english: value.into(),
+            russian: value.into(),
+        }
     }
 }
 

@@ -2,8 +2,8 @@
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE,
-    RRF_RT_REG_DWORD, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
+    RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
 };
 
 const PATH: &str = r"Software\Trivzor\Appearance";
@@ -141,7 +141,14 @@ fn save_at(path: &str, setting: Setting, choice: Choice) -> io::Result<()> {
     let bytes = (choice as u32).to_le_bytes();
     // SAFETY: owned key and exact four initialized bytes for REG_DWORD.
     let result = unsafe {
-        RegSetValueExW(key.0, name.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), bytes.len() as u32)
+        RegSetValueExW(
+            key.0,
+            name.as_ptr(),
+            0,
+            REG_DWORD,
+            bytes.as_ptr(),
+            bytes.len() as u32,
+        )
     };
     if result == ERROR_SUCCESS {
         Ok(())
@@ -169,10 +176,19 @@ mod tests {
         assert_eq!(Choice::decode(1), Some(Choice::First));
         assert_eq!(Choice::decode(2), Some(Choice::Second));
         assert_eq!(Choice::decode(u32::MAX), None);
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let path = format!(r"Software\TrivzorAppearanceFixture-{}-{nonce}", std::process::id());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = format!(
+            r"Software\TrivzorAppearanceFixture-{}-{nonce}",
+            std::process::id()
+        );
         let (key, disposition) = open_at(&path).unwrap();
-        assert_eq!(disposition, REG_CREATED_NEW_KEY, "never touch a preexisting fixture key");
+        assert_eq!(
+            disposition, REG_CREATED_NEW_KEY,
+            "never touch a preexisting fixture key"
+        );
         drop(key);
         struct Cleanup(Vec<u16>);
         impl Drop for Cleanup {

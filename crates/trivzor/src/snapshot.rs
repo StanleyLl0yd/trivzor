@@ -322,45 +322,45 @@ pub(crate) fn startup_history_display() -> crate::localization::Localized {
     };
     let retained = entries.len();
     crate::localization::Localized::render(|| {
-    let mut text = crate::trf!(
-        "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
-        "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
-        stats.examined,
-        stats.observed,
-        stats.rejected,
-        retained,
-        STARTUP_HISTORY_LIMIT
-    );
-    if stats.deadline_reached || stats.rejected != 0 {
-        text.push_str(crate::tr!(
-            "Incomplete sample: time bound or undecodable records.\r\n",
-            "Неполная выборка: достигнут лимит времени или есть нераспознанные записи.\r\n"
+        let mut text = crate::trf!(
+            "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
+            "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
+            stats.examined,
+            stats.observed,
+            stats.rejected,
+            retained,
+            STARTUP_HISTORY_LIMIT
+        );
+        if stats.deadline_reached || stats.rejected != 0 {
+            text.push_str(crate::tr!(
+                "Incomplete sample: time bound or undecodable records.\r\n",
+                "Неполная выборка: достигнут лимит времени или есть нераспознанные записи.\r\n"
+            ));
+        }
+        text.push_str(&crate::trf!(
+            "Ignored: {}\r\n",
+            "Пропущено: {}\r\n",
+            stats.ignored
         ));
-    }
-    text.push_str(&crate::trf!(
-        "Ignored: {}\r\n",
-        "Пропущено: {}\r\n",
-        stats.ignored
-    ));
-    if stats.rejected != 0 {
-        stats.append_rejection_details(&mut text);
-    }
-    if stats.examined == SCAN_LIMIT || stats.observed > retained {
-        text.push_str(crate::tr!(
-            "Bounded sample: older matching records may not be displayed.\r\n",
-            "Ограниченная выборка: более ранние подходящие записи могут не отображаться.\r\n"
-        ));
-    }
-    if retained == 0 {
-        text.push_str(crate::tr!(
-            "No matching observations in sample; coverage unknown.\r\n",
-            "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"
-        ));
-    }
-    for item in &entries {
-        append_ui_observation(&mut text, item);
-    }
-    text
+        if stats.rejected != 0 {
+            stats.append_rejection_details(&mut text);
+        }
+        if stats.examined == SCAN_LIMIT || stats.observed > retained {
+            text.push_str(crate::tr!(
+                "Bounded sample: older matching records may not be displayed.\r\n",
+                "Ограниченная выборка: более ранние подходящие записи могут не отображаться.\r\n"
+            ));
+        }
+        if retained == 0 {
+            text.push_str(crate::tr!(
+                "No matching observations in sample; coverage unknown.\r\n",
+                "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"
+            ));
+        }
+        for item in &entries {
+            append_ui_observation(&mut text, item);
+        }
+        text
     })
 }
 
