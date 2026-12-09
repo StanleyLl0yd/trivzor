@@ -2,19 +2,17 @@
 //! No frames, event payloads, strings or external process IDs retained.
 use std::mem::{offset_of, size_of};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(feature = "ci-privacy-probe")]
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(feature = "ci-privacy-probe")]
+use std::thread;
 #[cfg(feature = "ci-privacy-probe")]
 use std::time::{Duration, Instant};
 use std::{io, ptr, slice};
-#[cfg(feature = "ci-privacy-probe")]
-use std::thread;
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 #[cfg(feature = "ci-privacy-probe")]
-use windows_sys::Win32::System::Console::{
-    CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
-};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     EVENT_DESCRIPTOR, EVENT_RECORD, PROVIDER_EVENT_INFO, TRACE_EVENT_INFO,
     TdhEnumerateManifestProviderEvents, TdhGetManifestEventInformation,
@@ -82,9 +80,7 @@ fn descriptor(bytes: &[u8], offset: usize) -> Option<EVENT_DESCRIPTOR> {
 }
 
 fn task_matches(bytes: &[u8], offset: usize, expected: &str) -> bool {
-    if offset < offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray)
-        || !offset.is_multiple_of(2)
-    {
+    if offset < offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray) || !offset.is_multiple_of(2) {
         return false;
     }
     let Some(value) = bytes.get(offset..) else {
@@ -93,7 +89,10 @@ fn task_matches(bytes: &[u8], offset: usize, expected: &str) -> bool {
     let mut units = value
         .chunks_exact(2)
         .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]));
-    expected.encode_utf16().all(|unit| units.next() == Some(unit)) && units.next() == Some(0)
+    expected
+        .encode_utf16()
+        .all(|unit| units.next() == Some(unit))
+        && units.next() == Some(0)
 }
 
 fn same_event(left: &EVENT_DESCRIPTOR, right: &EVENT_DESCRIPTOR) -> bool {
@@ -124,7 +123,8 @@ pub(crate) fn scope() -> io::Result<Scope> {
     })?;
     let bytes = list.bytes();
     let count = read_u32(bytes, offset_of!(PROVIDER_EVENT_INFO, NumberOfEvents))
-        .ok_or_else(|| io::Error::other("missing provider descriptor count"))? as usize;
+        .ok_or_else(|| io::Error::other("missing provider descriptor count"))?
+        as usize;
     let start = offset_of!(PROVIDER_EVENT_INFO, EventDescriptorsArray);
     if count == 0
         || count > MAX_DESCRIPTORS
@@ -169,7 +169,10 @@ pub(crate) fn scope() -> io::Result<Scope> {
         // SAFETY: checked fixed header includes the full integer-only GUID.
         let actual_provider: GUID = unsafe {
             ptr::read_unaligned(
-                info_bytes.as_ptr().add(offset_of!(TRACE_EVENT_INFO, ProviderGuid)).cast(),
+                info_bytes
+                    .as_ptr()
+                    .add(offset_of!(TRACE_EVENT_INFO, ProviderGuid))
+                    .cast(),
             )
         };
         let actual = descriptor(info_bytes, offset_of!(TRACE_EVENT_INFO, EventDescriptor))
@@ -180,11 +183,16 @@ pub(crate) fn scope() -> io::Result<Scope> {
             || !same_event(&actual, item)
             || !task_matches(info_bytes, task, TASKS[index])
         {
-            return Err(io::Error::other("DXGI lifecycle manifest identity mismatch"));
+            return Err(io::Error::other(
+                "DXGI lifecycle manifest identity mismatch",
+            ));
         }
         keyword |= bits;
     }
-    Ok(Scope { descriptors, keyword })
+    Ok(Scope {
+        descriptors,
+        keyword,
+    })
 }
 
 struct Aggregate {
@@ -248,16 +256,17 @@ pub(crate) fn sample(
         .map_err(|_| io::Error::other("DXGI sample already active or unavailable"))?;
     REJECTED.store(0, Ordering::Relaxed);
     {
-        let mut active = ACTIVE.lock().map_err(|_| io::Error::other("DXGI state unavailable"))?;
+        let mut active = ACTIVE
+            .lock()
+            .map_err(|_| io::Error::other("DXGI state unavailable"))?;
         *active = Some(Aggregate {
             descriptors: scope.descriptors,
             counts: [0; 6],
             own_pid: std::process::id(),
         });
     }
-    let interval = crate::etw_probe::interval(
-        &DXGKRNL, IDS, None, scope.keyword(), Some(record), action,
-    );
+    let interval =
+        crate::etw_probe::interval(&DXGKRNL, IDS, None, scope.keyword(), Some(record), action);
     let counts = ACTIVE
         .lock()
         .map_err(|_| io::Error::other("DXGI state unavailable"))?
@@ -325,7 +334,9 @@ pub(crate) fn run(seconds: u64) -> io::Result<()> {
     }
     let _console = ConsoleGuard::new()?;
     let scope = scope()?;
-    println!("Experimental DXGI duplication-object sample; not proof of screen capture or recording.");
+    println!(
+        "Experimental DXGI duplication-object sample; not proof of screen capture or recording."
+    );
     println!("No pixels or event payloads read; no file trace. Ctrl+C requests normal cleanup.");
     println!("Forced termination may leave an ETW session active; coverage remains unknown.");
     if CANCEL.load(Ordering::Relaxed) {
@@ -346,7 +357,9 @@ pub(crate) fn run(seconds: u64) -> io::Result<()> {
     if CANCEL.load(Ordering::Relaxed) {
         println!("Sample interrupted by user; trace stopped normally.");
     }
-    println!("Lifecycle headers only; no linkage, recording, attribution or complete coverage claim.");
+    println!(
+        "Lifecycle headers only; no linkage, recording, attribution or complete coverage claim."
+    );
     Ok(())
 }
 

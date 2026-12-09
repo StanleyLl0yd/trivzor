@@ -163,7 +163,11 @@ fn controlled_dxgi_lifecycle() {
     assert_ne!(keyword, 0);
     assert_eq!(keyword & 0xffff_0000_0000_0000, 0);
     let scope = crate::dxgi_sensor::scope().expect("native manifest scope");
-    assert_eq!(scope.keyword(), keyword, "native and independent manifest keywords differ");
+    assert_eq!(
+        scope.keyword(),
+        keyword,
+        "native and independent manifest keywords differ"
+    );
     // Establish a real output before enabling any kernel graphics telemetry.
     if let Err(error) = open_output() {
         assert!(
@@ -173,13 +177,14 @@ fn controlled_dxgi_lifecycle() {
         println!("DXGI lifecycle experiment INCONCLUSIVE: graphics preflight {error}");
         return;
     }
-    let (control, result) =
-        crate::dxgi_sensor::sample(&scope, || open_output().map(drop)).expect("device-only control interval");
+    let (control, result) = crate::dxgi_sensor::sample(&scope, || open_output().map(drop))
+        .expect("device-only control interval");
     result.expect("device-only control");
     assert_eq!(control[0], 0, "device-only control emitted fixture create");
     assert_eq!(control[3], 0, "device-only control emitted fixture destroy");
 
-    let (positive, result) = crate::dxgi_sensor::sample(&scope, create_and_release).expect("duplication interval");
+    let (positive, result) =
+        crate::dxgi_sensor::sample(&scope, create_and_release).expect("duplication interval");
     if let Err(error) = result {
         assert!(
             unavailable(&error),
