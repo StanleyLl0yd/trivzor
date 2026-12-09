@@ -21,6 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const HISTORY_LIMIT: usize = 24;
 const BATCH_LIMIT: usize = 32;
 const CONTENT_ID: i32 = 1;
+// RT_GROUP_ICON resource ID shared with build.rs.
+const APP_ICON_ID: usize = 101;
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const SESSION_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -108,6 +110,43 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON> {
+    // SAFETY: current executable module and ordinal resource ID; LR_SHARED
+    // returns system-managed icon handles valid for the registered window class.
+    let icon = unsafe {
+        LoadImageW(
+            instance,
+            APP_ICON_ID as *const u16,
+            IMAGE_ICON,
+            width,
+            height,
+            LR_SHARED,
+        )
+    };
+    if !icon.is_null() {
+        return Ok(icon);
+    }
+    // Unit-test executables do not necessarily receive binary-only linker args.
+    #[cfg(test)]
+    {
+        // SAFETY: predefined shared system icon; no owned resource to destroy.
+        let fallback = unsafe {
+            LoadImageW(
+                ptr::null_mut(),
+                IDI_APPLICATION,
+                IMAGE_ICON,
+                width,
+                height,
+                LR_SHARED,
+            )
+        };
+        if !fallback.is_null() {
+            return Ok(fallback);
+        }
+    }
+    Err(io::Error::last_os_error())
+}
+
 impl Window {
     fn new() -> io::Result<Self> {
         let class = wide("TrivzorM0Window");
@@ -117,16 +156,30 @@ impl Window {
         if instance.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let wc = WNDCLASSW {
+        // SAFETY: system icon size queries have no pointer arguments.
+        let (large_width, large_height, small_width, small_height) = unsafe {
+            (
+                GetSystemMetrics(SM_CXICON),
+                GetSystemMetrics(SM_CYICON),
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+            )
+        };
+        let large = window_icon(instance, large_width, large_height)?;
+        let small = window_icon(instance, small_width, small_height)?;
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
+            hIcon: large,
+            hIconSm: small,
             lpszClassName: class.as_ptr(),
             hCursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
             hbrBackground: (COLOR_WINDOW as usize + 1) as _,
             ..Default::default()
         };
         // SAFETY: initialized class with a static callback and live NUL-terminated name.
-        if unsafe { RegisterClassW(&wc) } == 0 {
+        if unsafe { RegisterClassExW(&wc) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut window = Self {

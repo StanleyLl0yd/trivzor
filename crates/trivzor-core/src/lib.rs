@@ -217,7 +217,7 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
         return Err(ParseError::InvalidSource);
     }
     // Health and session lifecycle records require exact GUID and known version.
-    // 1102 v1 adds fields that are deliberately not consumed here.
+    // 1102 and 4719 v1 add fields deliberately not consumed here.
     let health = eventlog_health || event_id == 4719;
     let session_lifecycle = matches!(event_id, 4778 | 4779);
     if health || session_lifecycle {
@@ -233,7 +233,7 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
             return Err(ParseError::InvalidSource);
         }
         let version = child(system, "Version").and_then(leaf_text);
-        if !(version == Some("0") || (event_id == 1102 && version == Some("1"))) {
+        if !(version == Some("0") || (matches!(event_id, 1102 | 4719) && version == Some("1"))) {
             return Err(ParseError::InvalidSource);
         }
     }
@@ -518,6 +518,37 @@ mod tests {
     }
 
     #[test]
+    fn audit_policy_v1_keeps_payload_and_origin_out_of_observation() {
+        let v0 = health_fixture(4719);
+        let v1 = v0.replace("<Version>0", "<Version>1").replace(
+            "</EventData>",
+            r#"<Data Name="ClientProcessId">1234</Data><Data Name="ClientProcessStartKey">5678</Data></EventData>"#,
+        );
+        assert_eq!(parse_event(&v1), parse_event(&v0));
+        let item = parse_event(&v1).unwrap().unwrap();
+        assert_eq!(item.activity, Activity::AuditPolicyChanged);
+        assert_eq!(item.source_hint, SourceHint::Unknown);
+        assert_eq!(item.endpoint_hint, EndpointHint::None);
+        for rejected in [
+            v1.replace("Guid=\"", "Other=\""),
+            v1.replace("54849625", "54849626"),
+            v1.replace(
+                "Microsoft-Windows-Security-Auditing",
+                "Microsoft-Windows-Eventlog",
+            ),
+            v1.replace(
+                "<Version>1</Version>",
+                "<Version>1</Version><Version>0</Version>",
+            ),
+            v1.replace("<Version>1</Version>", ""),
+            v1.replace("<Version>1</Version>", "<Version>2</Version>"),
+            v1.replace("Security</Channel>", "System</Channel>"),
+        ] {
+            assert_eq!(parse_event(&rejected), Err(ParseError::InvalidSource));
+        }
+    }
+
+    #[test]
     fn session_lifecycle_is_metadata_only_not_remote_origin() {
         for (id, activity) in [
             (4778, Activity::SessionReconnected),
@@ -578,7 +609,7 @@ mod tests {
                 assert_eq!(parse_event(&changed), Err(ParseError::InvalidSource));
             }
         }
-        for id in [1100, 1101, 4719] {
+        for id in [1100, 1101] {
             let xml = health_fixture(id).replace("<Version>0", "<Version>1");
             assert_eq!(parse_event(&xml), Err(ParseError::InvalidSource));
         }
