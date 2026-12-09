@@ -1,7 +1,10 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 use std::{io, ptr};
-use trivzor_core::{DIAGNOSTIC_EVENT_IDS, DIAGNOSTIC_VERSIONS, MAX_XML_BYTES, Observation, ParseError, parse_event, rejection_metadata};
+use trivzor_core::{
+    DIAGNOSTIC_EVENT_IDS, DIAGNOSTIC_VERSIONS, MAX_XML_BYTES, Observation, ParseError, parse_event,
+    rejection_metadata,
+};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS};
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
@@ -86,7 +89,14 @@ pub(crate) unsafe fn render_raw(event: EVT_HANDLE) -> io::Result<String> {
 const SCAN_LIMIT: usize = 128;
 const STARTUP_HISTORY_LIMIT: usize = 24;
 
-const REASON_LABELS: [&str; 6] = ["render-native", "render-invalid", "oversize", "invalid-xml", "invalid-source", "missing-field"];
+const REASON_LABELS: [&str; 6] = [
+    "render-native",
+    "render-invalid",
+    "oversize",
+    "invalid-xml",
+    "invalid-source",
+    "missing-field",
+];
 
 fn parse_reason(error: ParseError) -> usize {
     match error {
@@ -115,7 +125,12 @@ impl SampleStats {
     }
 
     fn reason_summary(&self) -> String {
-        REASON_LABELS.iter().zip(self.reasons).map(|(label, count)| format!("{label}={count}")).collect::<Vec<_>>().join(" ")
+        REASON_LABELS
+            .iter()
+            .zip(self.reasons)
+            .map(|(label, count)| format!("{label}={count}"))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn append_rejection_details(&self, text: &mut String) {
@@ -124,8 +139,14 @@ impl SampleStats {
             for (version, reasons) in versions.iter().enumerate() {
                 for (reason, count) in reasons.iter().enumerate() {
                     if *count != 0 {
-                        let id = DIAGNOSTIC_EVENT_IDS.get(event).map_or_else(|| "unknown".to_owned(), u32::to_string);
-                        let _ = write!(text, "rejected event={id} version={} reason={} count={count}\r\n", DIAGNOSTIC_VERSIONS[version], REASON_LABELS[reason]);
+                        let id = DIAGNOSTIC_EVENT_IDS
+                            .get(event)
+                            .map_or_else(|| "unknown".to_owned(), u32::to_string);
+                        let _ = write!(
+                            text,
+                            "rejected event={id} version={} reason={} count={count}\r\n",
+                            DIAGNOSTIC_VERSIONS[version], REASON_LABELS[reason]
+                        );
                     }
                 }
             }
@@ -316,12 +337,17 @@ mod tests {
             stats.reject(parse_reason(ParseError::InvalidSource), 0, 2);
         }
         stats.reject(0, DIAGNOSTIC_EVENT_IDS.len(), 4);
-        assert_eq!(stats.examined, stats.observed + stats.ignored + stats.rejected);
+        assert_eq!(
+            stats.examined,
+            stats.observed + stats.ignored + stats.rejected
+        );
         assert_eq!(stats.rejected, stats.reasons.iter().sum::<usize>());
         let mut details = String::new();
         stats.append_rejection_details(&mut details);
         assert!(details.contains("rejected event=4624 version=2 reason=invalid-source count=57"));
-        assert!(details.contains("rejected event=unknown version=unknown reason=render-native count=1"));
+        assert!(
+            details.contains("rejected event=unknown version=unknown reason=render-native count=1")
+        );
         assert!(!details.contains("count=0"));
     }
     use trivzor_core::{Activity, AuditOutcome, Observation};

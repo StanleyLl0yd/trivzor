@@ -139,7 +139,8 @@ fn source_hint(root: roxmltree::Node<'_, '_>) -> SourceHint {
 
 /// Bounded diagnostic classification only; never used to accept a record.
 /// Indices are into the fixed public event ID and version bucket lists.
-pub const DIAGNOSTIC_EVENT_IDS: [u32; 10] = [4624, 4625, 4778, 4779, 5140, 5145, 4719, 1100, 1101, 1102];
+pub const DIAGNOSTIC_EVENT_IDS: [u32; 10] =
+    [4624, 4625, 4778, 4779, 5140, 5145, 4719, 1100, 1101, 1102];
 pub const DIAGNOSTIC_VERSIONS: [&str; 5] = ["0", "1", "2", "other", "unknown"];
 
 pub fn rejection_metadata(xml: &str) -> (usize, usize) {
@@ -164,7 +165,10 @@ pub fn rejection_metadata(xml: &str) -> (usize, usize) {
     if child(system, "Channel").and_then(leaf_text) != Some("Security") {
         return unknown;
     }
-    let Some(id) = child(system, "EventID").and_then(leaf_text).and_then(|s| s.parse::<u32>().ok()) else {
+    let Some(id) = child(system, "EventID")
+        .and_then(leaf_text)
+        .and_then(|s| s.parse::<u32>().ok())
+    else {
         return unknown;
     };
     let Some(index) = DIAGNOSTIC_EVENT_IDS.iter().position(|known| *known == id) else {
@@ -296,14 +300,24 @@ mod tests {
 
     #[test]
     fn rejection_metadata_is_bounded_and_not_acceptance() {
-        let xml = fixture(4624, "").replace("<EventRecordID>", "<Version>2</Version><EventRecordID>");
+        let xml =
+            fixture(4624, "").replace("<EventRecordID>", "<Version>2</Version><EventRecordID>");
         assert_eq!(rejection_metadata(&xml), (0, 2));
         assert_eq!(parse_event(&xml), Err(ParseError::MissingField));
         assert_eq!(rejection_metadata(&xml.replace("4624", "99999")), (10, 4));
-        assert_eq!(rejection_metadata(&xml.replace("Security</Channel>", "Other</Channel>")), (10, 4));
+        assert_eq!(
+            rejection_metadata(&xml.replace("Security</Channel>", "Other</Channel>")),
+            (10, 4)
+        );
         assert_eq!(rejection_metadata("<broken"), (10, 4));
-        assert_eq!(rejection_metadata(&xml.replace("<Version>2", "<Version>99")), (0, 3));
-        assert_eq!(rejection_metadata(&xml.replace("<Version>2", "<Version>private")), (0, 4));
+        assert_eq!(
+            rejection_metadata(&xml.replace("<Version>2", "<Version>99")),
+            (0, 3)
+        );
+        assert_eq!(
+            rejection_metadata(&xml.replace("<Version>2", "<Version>private")),
+            (0, 4)
+        );
     }
 
     #[test]

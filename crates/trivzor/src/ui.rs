@@ -397,7 +397,10 @@ impl ActivityView {
             HISTORY_LIMIT
         );
         if let Some(reason) = self.last_rejection {
-            text.push_str(&format!("Live rejected: {} | last reason: {reason:?}. Coverage incomplete.\r\n", self.rejected));
+            text.push_str(&format!(
+                "Live rejected: {} | last reason: {reason:?}. Coverage incomplete.\r\n",
+                self.rejected
+            ));
         }
         for item in self.recent.iter().rev() {
             crate::snapshot::append_ui_observation(&mut text, item);

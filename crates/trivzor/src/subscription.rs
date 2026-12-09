@@ -411,7 +411,10 @@ mod tests {
         let mut state = State::new(1, 0);
         state.enqueue(Read::Rejected(ParseError::InvalidSource));
         state.enqueue(Read::Ignored);
-        assert!(matches!(state.queue.pop_front(), Some(Read::Rejected(ParseError::InvalidSource))));
+        assert!(matches!(
+            state.queue.pop_front(),
+            Some(Read::Rejected(ParseError::InvalidSource))
+        ));
         assert!(matches!(state.queue.pop_front(), Some(Read::Ignored)));
         assert_eq!(state.failure, None);
     }

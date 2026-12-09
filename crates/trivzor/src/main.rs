@@ -26,7 +26,14 @@ fn show_gui_error(message: &str) {
     let text = snapshot::wide(message);
     let title = snapshot::wide("Trivzor");
     // SAFETY: NUL-terminated buffers live for this synchronous modal dialog.
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 fn main() -> std::process::ExitCode {
