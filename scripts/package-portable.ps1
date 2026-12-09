@@ -165,6 +165,18 @@ using System.Runtime.InteropServices;
 public static class TrivzorIconGate {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern uint ExtractIconExW(string path, int index, IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint ExtractIconExW(string path, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
+    public static bool HasIconResource(string path, int id) {
+        IntPtr icon = IntPtr.Zero;
+        try {
+            return ExtractIconExW(path, -id, IntPtr.Zero, out icon, 1) == 1 && icon != IntPtr.Zero;
+        } finally {
+            if (icon != IntPtr.Zero) DestroyIcon(icon);
+        }
+    }
     [DllImport("user32.dll", ExactSpelling = true)]
     public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
 }
@@ -172,6 +184,13 @@ public static class TrivzorIconGate {
     if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
         throw 'Packaged executable does not contain exactly two icon groups'
     }
+    foreach ($binary in @($unpackedExe, $unpackedCli)) {
+        if (-not [TrivzorIconGate]::HasIconResource($binary, 101) -or
+            -not [TrivzorIconGate]::HasIconResource($binary, 102)) {
+            throw 'Cannot extract primary or degraded tray resource by ID'
+        }
+    }
+    Write-Output 'Extracted GUI and CLI: primary and degraded tray icon resources verified.'
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
     # This is a disposable CI process; forced cleanup is a failure, not PASS.

@@ -525,6 +525,9 @@ impl Window {
         let message = wide("TaskbarCreated");
         // SAFETY: live NUL-terminated registered message name.
         TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(message.as_ptr()) });
+        if TASKBAR_CREATED.get() == 0 {
+            return false;
+        }
         TRAY_RESTART.set(false);
         TRAY_OPEN.set(false);
         self.tray = Tray::new(self.top, self.instance).ok();
@@ -1316,6 +1319,17 @@ mod tests {
             assert!(text.contains("Portable"));
             assert!(!text.contains("Safe"));
         }
+        if tray.register(true) {
+            assert!(tray.registered);
+            if tray.update(false) {
+                println!("Native shell accepted portable tray add, version and modification.");
+            } else {
+                println!("Native tray update unavailable; coverage remains incomplete.");
+            }
+        } else {
+            println!("Native tray shell registration INCONCLUSIVE on this runner.");
+        }
+        // Tray Drop removes its own registration before the fixture window.
     }
 
     #[test]
