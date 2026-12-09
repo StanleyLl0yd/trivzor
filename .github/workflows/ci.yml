@@ -59,10 +59,10 @@ jobs:
               $matches = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
               if ($matches.Count -ne 1) { throw "Health event schema unavailable: $id" }
               Write-Output "Health event schema $id v0 available (metadata only)"
-              if ($id -eq 1102) {
+              if ($id -in @(1102, 4719)) {
                 $v1 = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 1 })
-                if ($v1.Count -gt 1) { throw 'Ambiguous 1102 v1 manifest' }
-                Write-Output "Health event schema 1102 v1 manifest count=$($v1.Count) (metadata only)"
+                if ($v1.Count -gt 1) { throw "Ambiguous $id v1 manifest" }
+                Write-Output "Health event schema $id v1 manifest count=$($v1.Count) (metadata only)"
               }
             }
           }

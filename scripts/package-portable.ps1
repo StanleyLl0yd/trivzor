@@ -142,6 +142,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrivzorIconGate {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ExtractIconExW(string path, int index, IntPtr large, IntPtr small, uint count);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+}
+'@
+    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+        throw 'Packaged executable does not contain exactly one icon group'
+    }
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
     # This is a disposable CI process; forced cleanup is a failure, not PASS.
@@ -160,6 +173,11 @@ try {
             Start-Sleep -Milliseconds 100
         }
         if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+        if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
+            [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
+            throw 'Packaged window lacks native large or small icon'
+        }
+        Write-Output 'Extracted GUI: embedded icon group and both native class icons verified.'
         if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
         if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
         if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
