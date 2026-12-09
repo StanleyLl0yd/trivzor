@@ -60,11 +60,11 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        if !self.previous.is_null() {
-            if let Some(set) = api().set_thread_context {
-                // SAFETY: exact previous context from this thread's enter.
-                unsafe { set(self.previous) };
-            }
+        if !self.previous.is_null()
+            && let Some(set) = api().set_thread_context
+        {
+            // SAFETY: exact previous context from this thread's enter.
+            unsafe { set(self.previous) };
         }
     }
 }
