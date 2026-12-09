@@ -12,6 +12,6 @@ Current scope: selected Security audit records, generic session reconnect/discon
 
 В текущей сборке доступны отдельные события аудита Security, общие события переподключения сеансов, выборочное состояние WTS и информация о работоспособности мониторинга. Подтверждённого покрытия RDP, удалённого источника, захвата экрана и перехвата клавиатуры пока нет. Содержимое пользовательских данных не сохраняется и не передаётся по сети. Для диагностики: trivzor.exe health, trivzor.exe sessions, trivzor.exe snapshot --counts-only. В отчёте достаточно версии Windows, результата запуска/закрытия окна и обезличенных сообщений об ошибках.
 
-An experimental DXGI diagnostic may be present in development builds. It is not a verified recording detector or part of default monitoring; do not use it for client acceptance until the documented lifecycle gate is resolved.
+The standard portable build excludes the experimental ETW controller. The separate hosted CI fixture tests method-specific DXGI metadata; it is not a verified recording detector and is not distributed for client acceptance.
 
-В сборках разработки может присутствовать экспериментальная диагностика DXGI. Это не подтверждённое обнаружение записи экрана и не часть мониторинга по умолчанию; до устранения ограничения жизненного цикла она не входит в клиентскую приёмку.
+Обычная portable-сборка не содержит экспериментального контроллера ETW. Отдельная сборка для CI проверяет метаданные DXGI; это не подтверждённое обнаружение записи экрана, и она не передаётся на клиентскую приёмку.

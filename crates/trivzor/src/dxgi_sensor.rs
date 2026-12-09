@@ -2,10 +2,16 @@
 //! No frames, event payloads, strings or external process IDs retained.
 use std::mem::{offset_of, size_of};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(feature = "ci-privacy-probe")]
+use std::sync::atomic::AtomicBool;
+#[cfg(feature = "ci-privacy-probe")]
 use std::time::{Duration, Instant};
-use std::{io, ptr, slice, thread};
+use std::{io, ptr, slice};
+#[cfg(feature = "ci-privacy-probe")]
+use std::thread;
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+#[cfg(feature = "ci-privacy-probe")]
 use windows_sys::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
 };
@@ -269,8 +275,10 @@ pub(crate) fn sample(
     Ok((counts, result))
 }
 
+#[cfg(feature = "ci-privacy-probe")]
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
+#[cfg(feature = "ci-privacy-probe")]
 unsafe extern "system" fn console_control(kind: u32) -> i32 {
     if matches!(kind, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
         CANCEL.store(true, Ordering::Relaxed);
@@ -280,8 +288,10 @@ unsafe extern "system" fn console_control(kind: u32) -> i32 {
     }
 }
 
+#[cfg(feature = "ci-privacy-probe")]
 struct ConsoleGuard;
 
+#[cfg(feature = "ci-privacy-probe")]
 impl ConsoleGuard {
     fn new() -> io::Result<Self> {
         CANCEL.store(false, Ordering::Relaxed);
@@ -293,6 +303,7 @@ impl ConsoleGuard {
     }
 }
 
+#[cfg(feature = "ci-privacy-probe")]
 impl Drop for ConsoleGuard {
     fn drop(&mut self) {
         // SAFETY: remove precisely the callback registered by this guard.
@@ -300,7 +311,15 @@ impl Drop for ConsoleGuard {
     }
 }
 
+#[cfg(feature = "ci-privacy-probe")]
 pub(crate) fn run(seconds: u64) -> io::Result<()> {
+    // Accidental execution guard, not an authorization boundary. The normal
+    // portable binary has no ETW controller or experimental command.
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return Err(io::Error::other("disposable hosted CI fixture only"));
+    }
     if !(1..=15).contains(&seconds) {
         return Err(io::Error::other("DXGI sample interval outside bounds"));
     }

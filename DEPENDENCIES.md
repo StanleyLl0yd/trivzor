@@ -17,4 +17,4 @@ M0 resolved registry inventory: roxmltree 0.20.0, windows-sys 0.61.2, windows-li
 
 Live subscription and native UI add only windows-sys API features for event signaling, windowing, focus and GDI; the resolved registry inventory and Cargo.lock are unchanged.
 
-Experimental DXGI diagnostic promotes previously test-only ETW/Time API features and adds the narrow Console API feature for Ctrl+C cleanup; no new registry package or lockfile change. Test-only D3D11 fixture stays excluded from application builds.
+Experimental DXGI diagnostic compiles ETW/Time/Console API features only under the explicit non-default `ci-privacy-probe` feature; default runtime dependency features unchanged, ETW/Time remain available to tests. No new registry package or lockfile change. Test-only D3D11 fixture stays excluded from application builds; neither the controller nor experimental command is present in the ordinary portable executable.
