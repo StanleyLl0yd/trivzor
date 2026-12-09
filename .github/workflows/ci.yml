@@ -183,6 +183,45 @@ jobs:
           }
           cargo test --locked -p trivzor native_existing_session_lifecycle_records -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native session lifecycle sample failed' }
+      - name: Read-only Terminal Services record sample
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = @(& .\target\debug\trivzor.exe --lang=en sessions-history)
+          if ($LASTEXITCODE -ne 0) { throw 'Terminal Services sample unavailable' }
+          $lines | Write-Output
+          $kinds = @(
+            @{ Provider = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager'; Guid = 'c76baa63-ae81-421c-b425-340b4b24157f'; Id = 1149; Label = 'RCM authentication record' },
+            @{ Provider = 'Microsoft-Windows-TerminalServices-LocalSessionManager'; Guid = '5d896912-022d-40aa-a3a8-4fa5515c76d7'; Id = 21; Label = 'LSM session logon record' },
+            @{ Provider = 'Microsoft-Windows-TerminalServices-LocalSessionManager'; Guid = '5d896912-022d-40aa-a3a8-4fa5515c76d7'; Id = 23; Label = 'LSM session logoff record' },
+            @{ Provider = 'Microsoft-Windows-TerminalServices-LocalSessionManager'; Guid = '5d896912-022d-40aa-a3a8-4fa5515c76d7'; Id = 24; Label = 'LSM session disconnect record' },
+            @{ Provider = 'Microsoft-Windows-TerminalServices-LocalSessionManager'; Guid = '5d896912-022d-40aa-a3a8-4fa5515c76d7'; Id = 25; Label = 'LSM session reconnect record' }
+          )
+          foreach ($kind in $kinds) {
+            $channel = $kind.Provider + '/Operational'
+            $provider = Get-WinEvent -ListProvider $kind.Provider
+            if ($provider.Id -ne [guid]$kind.Guid) { throw 'Terminal Services provider identity mismatch' }
+            $schema = @($provider.Events | Where-Object { $_.Id -eq $kind.Id -and $_.Version -eq 0 })
+            if ($schema.Count -ne 1) { throw 'Terminal Services v0 schema unavailable' }
+            $records = @()
+            try {
+              $xpath = "*[System[Provider[@Name='$($kind.Provider)'] and EventID=$($kind.Id) and Version=0]]"
+              $records = @(Get-WinEvent -LogName $channel -FilterXPath $xpath -MaxEvents 8 -ErrorAction Stop)
+            } catch {
+              if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound,*') { throw }
+            }
+            foreach ($record in $records) {
+              if ($record.Id -ne $kind.Id -or $record.ProviderName -ne $kind.Provider -or $record.ProviderId -ne [guid]$kind.Guid -or $record.LogName -ne $channel -or $null -eq $record.Version -or $record.Version -ne 0) {
+                throw 'Unexpected Terminal Services record identity'
+              }
+            }
+            $count = if ($records.Count -eq 8) { '8+' } else { [string]$records.Count }
+            $expected = "$($kind.Label) ($($kind.Id)): $count"
+            if (@($lines | Where-Object { $_ -eq $expected }).Count -ne 1) { throw "Terminal Services sample mismatch: $($kind.Id)" }
+            if ($records.Count -eq 0) { Write-Output "Terminal Services $($kind.Id): INCONCLUSIVE (no existing v0 records)" }
+            else { Write-Output "Terminal Services $($kind.Id): native bounded count matched independent header sample ($count)" }
+          }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh

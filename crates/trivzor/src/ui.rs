@@ -1287,6 +1287,7 @@ struct ActivityView {
     session_status: Localized,
     session_notification_status: Localized,
     startup_history: Localized,
+    terminal_history: Localized,
     tray_available: bool,
     health_events: [u64; 4],
     audit_stale: bool,
@@ -1317,6 +1318,10 @@ impl ActivityView {
             startup_history: crate::localized!(
                 "Reading recent available Security records...",
                 "Чтение последних доступных записей Security…"
+            ),
+            terminal_history: crate::localized!(
+                "Reading Terminal Services record sample...",
+                "Чтение выборки записей Terminal Services…"
             ),
             tray_available: false,
             health_events: [0; 4],
@@ -1455,9 +1460,10 @@ impl ActivityView {
 
     fn history_text(&self) -> String {
         crate::trf!(
-            "STARTUP HISTORY (separate bounded sample)\r\nMay overlap live activity. Not added to live counts or used as recovery.\r\n\r\n{}",
-            "ИСТОРИЯ ПРИ ЗАПУСКЕ (отдельная ограниченная выборка)\r\nМожет пересекаться с текущей активностью. Не входит в текущие счётчики и не восстанавливает пропущенные события.\r\n\r\n{}",
-            self.startup_history
+            "STARTUP HISTORY (separate bounded sample)\r\nMay overlap live activity. Not added to live counts or used as recovery.\r\n\r\n{}\r\n\r\n{}",
+            "ИСТОРИЯ ПРИ ЗАПУСКЕ (отдельная ограниченная выборка)\r\nМожет пересекаться с текущей активностью. Не входит в текущие счётчики и не восстанавливает пропущенные события.\r\n\r\n{}\r\n\r\n{}",
+            self.startup_history,
+            self.terminal_history
         )
     }
 
@@ -1683,6 +1689,16 @@ pub(crate) fn run() -> io::Result<()> {
             None
         }
     };
+    let mut terminal_history = match start_check(crate::terminal_history::startup_display) {
+        Ok(receiver) => Some(receiver),
+        Err(_) => {
+            view.terminal_history = crate::localized!(
+                "Terminal Services sample unavailable (worker start failed).",
+                "Выборка Terminal Services недоступна: не удалось запустить проверку."
+            );
+            None
+        }
+    };
     let mut audit = match start_check(audit_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
@@ -1764,6 +1780,17 @@ pub(crate) fn run() -> io::Result<()> {
         }) {
             view.startup_history = status;
             history = None;
+            dirty = true;
+        }
+        if let Some(status) = terminal_history.as_ref().and_then(|receiver| {
+            poll_check(
+                receiver,
+                audit_deadline,
+                ("Terminal Services sample", "Выборка Terminal Services"),
+            )
+        }) {
+            view.terminal_history = status;
+            terminal_history = None;
             dirty = true;
         }
         let mut session_hint = SESSION_HINT.replace(false);
@@ -2285,6 +2312,7 @@ mod tests {
     fn startup_history_is_independent_of_live_observations() {
         let mut view = ActivityView::new("Test: coverage unknown".into());
         view.startup_history = "Examined: 128 | Observations: 24 | Rejected: 1".into();
+        view.terminal_history = "Terminal Services sample: 8+".into();
         assert_eq!(view.observed, 0);
         assert_eq!(view.examined, 0);
         assert!(view.recent.is_empty());
@@ -2293,6 +2321,7 @@ mod tests {
         assert!(text.contains("LIVE ACTIVITY (this run)"));
         assert!(text.contains("STARTUP HISTORY (separate bounded sample)"));
         assert!(text.contains("Not added to live counts or used as recovery."));
+        assert!(text.contains("Terminal Services sample: 8+"));
     }
 
     #[test]
