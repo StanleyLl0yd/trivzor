@@ -200,7 +200,10 @@ pub(crate) fn run() -> io::Result<()> {
             "Доступность политики и источника не означает подтверждённое покрытие. Настройки не изменены."
         )
     );
-    println!("{}", crate::dxgi_manifest::health_display(&snapshot.privacy));
+    println!(
+        "{}",
+        crate::dxgi_manifest::health_display(&snapshot.privacy)
+    );
     if snapshot.incomplete {
         return Err(io::Error::other(crate::tr!(
             "system audit policy incomplete or unknown",

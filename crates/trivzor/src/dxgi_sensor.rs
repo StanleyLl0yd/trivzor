@@ -1,8 +1,9 @@
 //! Explicit hosted-only DXGI duplication-object sample, not proof of recording.
 //! No frames, event payloads, strings or external process IDs retained.
-use crate::dxgi_manifest::{DXGKRNL, IDS, Scope, same_event, same_guid};
 #[cfg(feature = "ci-privacy-probe")]
 use crate::dxgi_manifest::scope;
+use crate::dxgi_manifest::{DXGKRNL, IDS, Scope, same_event, same_guid};
+use std::io;
 use std::sync::Mutex;
 #[cfg(feature = "ci-privacy-probe")]
 use std::sync::atomic::AtomicBool;
@@ -11,7 +12,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 #[cfg(feature = "ci-privacy-probe")]
 use std::time::{Duration, Instant};
-use std::io;
 #[cfg(feature = "ci-privacy-probe")]
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::Diagnostics::Etw::{EVENT_DESCRIPTOR, EVENT_RECORD};
@@ -183,4 +183,3 @@ pub(crate) fn run(seconds: u64) -> io::Result<()> {
     );
     Ok(())
 }
-

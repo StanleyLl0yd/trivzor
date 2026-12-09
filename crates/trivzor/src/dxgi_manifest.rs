@@ -3,8 +3,8 @@ use std::mem::{offset_of, size_of};
 use std::{io, ptr, slice};
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows_sys::Win32::System::Diagnostics::Etw::{
-    EVENT_DESCRIPTOR, PROVIDER_EVENT_INFO, TRACE_EVENT_INFO,
-    TdhEnumerateManifestProviderEvents, TdhGetManifestEventInformation,
+    EVENT_DESCRIPTOR, PROVIDER_EVENT_INFO, TRACE_EVENT_INFO, TdhEnumerateManifestProviderEvents,
+    TdhGetManifestEventInformation,
 };
 use windows_sys::core::GUID;
 
