@@ -220,6 +220,7 @@ pub(crate) fn interval(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
     use std::process::{Child, Command, ExitStatus, Stdio};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::ERROR_WMI_INSTANCE_NOT_FOUND;
@@ -247,13 +248,35 @@ mod tests {
             && left.data4 == right.data4
     }
 
+    #[repr(C)]
+    struct QueryProperties {
+        native: EVENT_TRACE_PROPERTIES,
+        name: [u16; 1024],
+        file: [u16; 1024],
+    }
+
+    impl QueryProperties {
+        fn new() -> Self {
+            let mut value = Self {
+                native: EVENT_TRACE_PROPERTIES::default(),
+                name: [0; 1024],
+                file: [0; 1024],
+            };
+            value.native.Wnode.BufferSize = size_of::<Self>() as u32;
+            value.native.LoggerNameOffset = offset_of!(Self, name) as u32;
+            value.native.LogFileNameOffset = offset_of!(Self, file) as u32;
+            value
+        }
+    }
+
     // Test-only fixed fixture name. Never enumerate or stop arbitrary
     // sessions, never accept a name or GUID from external input.
     fn query_owned(guid: &GUID) -> io::Result<Option<CONTROLTRACE_HANDLE>> {
         let name = wide(FIXTURE_NAME);
-        let mut properties = Properties::new();
+        let mut properties = QueryProperties::new();
         // SAFETY: local query of the fixed fixture name, initialized output
-        // buffer with name storage. This call cannot stop or update a session.
+        // buffer with documented maximum logger and file name storage.
+        // This call cannot stop or update a session.
         let status = unsafe {
             ControlTraceW(
                 CONTROLTRACE_HANDLE::default(),
@@ -268,16 +291,24 @@ mod tests {
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
-        if !same_guid(&properties.native.Wnode.Guid, guid)
-            || properties.native.LoggerNameOffset as usize != offset_of!(Properties, name)
-            || !properties.name.starts_with(&name)
-            || properties.native.LogFileNameOffset != 0
-            || properties.native.LogFileMode
-                != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+        let guid_matches = same_guid(&properties.native.Wnode.Guid, guid);
+        let name_matches = properties.native.LoggerNameOffset as usize
+            == offset_of!(QueryProperties, name)
+            && properties.name.starts_with(&name);
+        // An allocated output filename slot is not evidence of a file log.
+        // Accept only no offset or an exact checked empty UTF-16 filename.
+        let no_file = properties.native.LogFileNameOffset == 0
+            || (properties.native.LogFileNameOffset as usize == offset_of!(QueryProperties, file)
+                && properties.file[0] == 0);
+        let mode = properties.native.LogFileMode;
+        if !guid_matches
+            || !name_matches
+            || !no_file
+            || mode != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
         {
-            return Err(io::Error::other(
-                "fixture session identity or mode mismatch; no stop authorized",
-            ));
+            return Err(io::Error::other(format!(
+                "fixture query mismatch: guid={guid_matches}, name={name_matches}, no_file={no_file}, mode={mode:#x}; no stop authorized"
+            )));
         }
         // SAFETY: successful documented WNODE_HEADER query returns the
         // session handle in HistoricalContext. No pointer is dereferenced.
@@ -315,8 +346,10 @@ mod tests {
             std::env::var("TRIVZOR_CI_ETW_OWNERSHIP_CHILD").as_deref(),
             Ok("1")
         );
-        let _owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID)
+        let owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID)
             .expect("create empty owned trace");
+        println!("TRIVZOR_OWNED_TRACE={:016x}", owned.handle.Value);
+        std::io::stdout().flush().expect("flush owned trace receipt");
         // Deliberately skip Rust destruction, without enabling any provider.
         // This is a process-exit fixture, not evidence of arbitrary crashes.
         std::process::exit(0);
@@ -341,16 +374,32 @@ mod tests {
             ])
             .env("TRIVZOR_CI_ETW_OWNERSHIP_CHILD", "1")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn owned fixture child");
-        let exited = wait_child(&mut child);
-        // Child has exited (or was stopped by its parent). Validate exact
-        // session identity before acquiring a cleanup handle. Do not stop a
-        // name-only match, another logger, or a session with unknown mode.
+        let exited = wait_child(&mut child).expect("owned child exit status");
+        assert!(exited.success(), "child did not create an owned trace");
+        let mut receipt = String::new();
+        child
+            .stdout
+            .take()
+            .expect("owned child receipt pipe")
+            .take(1024)
+            .read_to_string(&mut receipt)
+            .expect("read bounded owned trace receipt");
+        let mut handles = receipt
+            .lines()
+            .filter_map(|line| line.strip_prefix("TRIVZOR_OWNED_TRACE="));
+        let raw = handles.next().expect("missing owned trace receipt");
+        assert_eq!(raw.len(), 16);
+        assert!(handles.next().is_none(), "ambiguous owned trace receipt");
+        let created = u64::from_str_radix(raw, 16).expect("invalid owned trace receipt");
+        // Require independent exact match with the actual handle returned
+        // by StartTraceW to this child, not merely a name/GUID match.
         let observed = query_owned(&FIXTURE_GUID).expect("read-only orphan query");
         let handle = observed.expect("empty session survived controller exit");
+        assert_eq!(handle.Value, created, "created/query handle mismatch; no stop authorized");
         let rejected_wrong_identity = query_owned(&WRONG_GUID).is_err();
         let rechecked = query_owned(&FIXTURE_GUID)
             .expect("revalidate owned fixture")
@@ -369,7 +418,6 @@ mod tests {
         let absent = query_owned(&FIXTURE_GUID)
             .expect("post-stop read-only query")
             .is_none();
-        assert!(exited.expect("owned child exit status").success());
         assert!(rejected_wrong_identity);
         assert!(stopped.is_ok() && absent);
         println!(
