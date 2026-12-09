@@ -47,8 +47,13 @@ struct Session {
 
 impl Session {
     fn open(name: &[u16]) -> io::Result<Self> {
+        Self::open_with_guid(name, GUID::default())
+    }
+
+    fn open_with_guid(name: &[u16], guid: GUID) -> io::Result<Self> {
         let mut handle = CONTROLTRACE_HANDLE::default();
         let mut properties = Properties::new();
+        properties.native.Wnode.Guid = guid;
         // SAFETY: full initialized properties and appended name storage; name
         // is NUL terminated. StartTrace refuses existing session names.
         let status = unsafe { StartTraceW(&mut handle, name.as_ptr(), &mut properties.native) };
@@ -210,4 +215,124 @@ pub(crate) fn interval(
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     Ok((loss, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::ERROR_WMI_INSTANCE_NOT_FOUND;
+
+    const FIXTURE_NAME: &str = "Trivzor-M0-Hosted-OwnershipFixture";
+    const FIXTURE_GUID: GUID = GUID::from_u128(0x513f423e_5daa_4358_ae31_ac8c3d6b7a82);
+    const WRONG_GUID: GUID = GUID::from_u128(0x83a70bc8_7bc8_4b41_8a6e_345807b5d424);
+
+    fn hosted_guard() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
+        assert_eq!(std::env::var("TRIVZOR_CI_ETW_OWNERSHIP").as_deref(), Ok("1"));
+    }
+
+    fn same_guid(left: &GUID, right: &GUID) -> bool {
+        left.data1 == right.data1
+            && left.data2 == right.data2
+            && left.data3 == right.data3
+            && left.data4 == right.data4
+    }
+
+    // Test-only fixed fixture name. Never enumerate or stop arbitrary
+    // sessions, never accept a name or GUID from external input.
+    fn query_owned(guid: &GUID) -> io::Result<Option<CONTROLTRACE_HANDLE>> {
+        let name = wide(FIXTURE_NAME);
+        let mut properties = Properties::new();
+        // SAFETY: local query of the fixed fixture name, initialized output
+        // buffer with name storage. This call cannot stop or update a session.
+        let status = unsafe {
+            ControlTraceW(CONTROLTRACE_HANDLE::default(), name.as_ptr(), &mut properties.native, EVENT_TRACE_CONTROL_QUERY)
+        };
+        if status == ERROR_WMI_INSTANCE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        if !same_guid(&properties.native.Wnode.Guid, guid)
+            || properties.native.LoggerNameOffset as usize != offset_of!(Properties, name)
+            || !properties.name.starts_with(&name)
+            || properties.native.LogFileNameOffset != 0
+            || properties.native.LogFileMode != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+        {
+            return Err(io::Error::other("fixture session identity or mode mismatch; no stop authorized"));
+        }
+        // SAFETY: successful documented WNODE_HEADER query returns the
+        // session handle in HistoricalContext. No pointer is dereferenced.
+        let value = unsafe { properties.native.Wnode.Anonymous1.HistoricalContext };
+        if value == 0 || value == u64::MAX {
+            return Err(io::Error::other("invalid queried fixture session handle"));
+        }
+        Ok(Some(CONTROLTRACE_HANDLE { Value: value }))
+    }
+
+    fn wait_child(child: &mut Child) -> io::Result<ExitStatus> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    // Only the child this test just spawned. No PID lookup,
+                    // no other process, no provider enabled by the child.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(io::Error::other("owned fixture child did not exit normally"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "child of owned hosted ETW lifecycle fixture only"]
+    fn owned_trace_child() {
+        hosted_guard();
+        assert_eq!(std::env::var("TRIVZOR_CI_ETW_OWNERSHIP_CHILD").as_deref(), Ok("1"));
+        let _owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID).expect("create empty owned trace");
+        // Deliberately skip Rust destruction, without enabling any provider.
+        // This is a process-exit fixture, not evidence of arbitrary crashes.
+        std::process::exit(0);
+    }
+
+    #[test]
+    #[ignore = "disposable hosted ETW lifecycle fixture only"]
+    fn native_owned_trace_cleanup_after_exit() {
+        hosted_guard();
+        assert!(query_owned(&FIXTURE_GUID).expect("read-only preflight").is_none(), "fixture already exists; no takeover");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "etw_probe::tests::owned_trace_child", "--ignored", "--nocapture"])
+            .env("TRIVZOR_CI_ETW_OWNERSHIP_CHILD", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn owned fixture child");
+        let exited = wait_child(&mut child);
+        // Child has exited (or was stopped by its parent). Validate exact
+        // session identity before acquiring a cleanup handle. Do not stop a
+        // name-only match, another logger, or a session with unknown mode.
+        let observed = query_owned(&FIXTURE_GUID).expect("read-only orphan query");
+        let handle = observed.expect("empty session survived controller exit");
+        let mut owned = Session { handle, active: true };
+        let rejected_wrong_identity = query_owned(&WRONG_GUID).is_err();
+        let same_identity = query_owned(&FIXTURE_GUID)
+            .ok()
+            .flatten()
+            .is_some_and(|handle| handle.Value == owned.handle.Value);
+        // Stop by the exact verified controller handle, not by name.
+        let stopped = owned.stop();
+        let absent = query_owned(&FIXTURE_GUID).expect("post-stop read-only query").is_none();
+        assert!(exited.expect("owned child exit status").success());
+        assert!(rejected_wrong_identity && same_identity);
+        assert!(stopped.is_ok() && absent);
+        println!("Owned empty ETW session survived child exit; wrong identity rejected; exact queried handle stopped and absence independently queried. No provider enabled.");
+    }
 }

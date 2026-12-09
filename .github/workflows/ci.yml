@@ -254,6 +254,14 @@ jobs:
             Remove-Item Env:TRIVZOR_CI_FIXTURE -ErrorAction SilentlyContinue
             Remove-Item Env:TRIVZOR_CI_RECOVERY_FIXTURE -ErrorAction SilentlyContinue
           }
+      - name: Native owned ETW cleanup after controller exit
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_ETW_OWNERSHIP: '1'
+        run: |
+          cargo test --locked -p trivzor native_owned_trace_cleanup_after_exit -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Owned ETW lifecycle fixture incomplete' }
       - name: Controlled RPC ETW metadata experiment
         if: runner.environment == 'github-hosted'
         shell: pwsh
