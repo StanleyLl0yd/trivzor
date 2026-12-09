@@ -390,7 +390,9 @@ impl ActivityView {
             crate::snapshot::append_ui_observation(&mut text, item);
         }
         text.push_str("\r\nSTARTUP HISTORY (separate bounded sample)\r\n");
-        text.push_str("May overlap live activity. Not added to live counts or used as recovery.\r\n");
+        text.push_str(
+            "May overlap live activity. Not added to live counts or used as recovery.\r\n",
+        );
         text.push_str(&self.startup_history);
         text
     }
@@ -635,11 +637,12 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let base_timeout = if count == 0 && audit.is_none() && history.is_none() && !sessions.needs_wake() {
-            INFINITE
-        } else {
-            2000
-        };
+        let base_timeout =
+            if count == 0 && audit.is_none() && history.is_none() && !sessions.needs_wake() {
+                INFINITE
+            } else {
+                2000
+            };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
@@ -712,7 +715,10 @@ pub(crate) fn assert_live_observation(item: Observation) {
         .expect("native startup history worker")
         .recv_timeout(Duration::from_secs(10))
         .expect("bounded native startup history");
-    assert!(!history.contains("unavailable"), "startup history query failed");
+    assert!(
+        !history.contains("unavailable"),
+        "startup history query failed"
+    );
     if history.contains(&format!("#{id}  Event 4625")) {
         println!("Startup history contains controlled native 4625; live counts remain separate.");
     } else {

@@ -213,6 +213,8 @@ jobs:
       - name: Controlled DXGI lifecycle metadata experiment
         if: runner.environment == 'github-hosted'
         shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
           $provider = Get-WinEvent -ListProvider 'Microsoft-Windows-DxgKrnl'
@@ -238,6 +240,15 @@ jobs:
           try {
             cargo test --locked -p trivzor controlled_dxgi_lifecycle -- --ignored --nocapture
             if ($LASTEXITCODE -ne 0) { throw 'DXGI lifecycle experiment incomplete' }
+            $fixtureTarget = Join-Path $env:RUNNER_TEMP 'trivzor-dxgi-fixture'
+            cargo clippy --locked -p trivzor --all-targets --features ci-privacy-probe --target-dir $fixtureTarget -- -D warnings
+            if ($LASTEXITCODE -ne 0) { throw 'Experimental feature Clippy failed' }
+            cargo build --locked -p trivzor --features ci-privacy-probe --target-dir $fixtureTarget
+            if ($LASTEXITCODE -ne 0) { throw 'Experimental feature build failed' }
+            & (Join-Path $fixtureTarget 'debug/trivzor.exe') privacy --experimental 1
+            if ($LASTEXITCODE -ne 0) { throw 'Application DXGI diagnostic incomplete' }
+            $normal = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
+            if ($normal.ExitCode -ne 1) { throw 'Default application did not reject experimental command as expected' }
           } finally {
             Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
           }
