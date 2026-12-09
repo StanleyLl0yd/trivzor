@@ -6,6 +6,7 @@ publish.workspace = true
 
 [features]
 gui-subsystem = []
+ci-service-fixture = ["windows-sys/Win32_System_Services"]
 ci-privacy-probe = ["windows-sys/Win32_System_Diagnostics_Etw", "windows-sys/Win32_System_Time", "windows-sys/Win32_System_Console"]
 
 [dependencies]

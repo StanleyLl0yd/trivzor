@@ -256,7 +256,7 @@ impl Subscription {
     // Atomically stop accepting callbacks and inspect the last registered state.
     // In-flight callbacks that have not published by this cutoff are outside the
     // observed interval; this is not a completeness or delivery guarantee.
-    fn finish(self) -> io::Result<usize> {
+    pub(crate) fn finish(self) -> io::Result<usize> {
         let state = {
             let mut slot = SLOT
                 .lock()

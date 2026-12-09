@@ -11,6 +11,8 @@ mod etw_probe;
 mod health;
 #[cfg(all(windows, test))]
 mod rpc_probe;
+#[cfg(all(windows, feature = "ci-service-fixture"))]
+mod service;
 #[cfg(windows)]
 mod sessions;
 #[cfg(windows)]
@@ -46,6 +48,16 @@ fn main() -> std::process::ExitCode {
     if args == ["--version"] {
         println!("Trivzor {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
+    }
+    #[cfg(all(windows, feature = "ci-service-fixture"))]
+    if args == ["service", "--ci-fixture"] {
+        return match service::run() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Service fixture incomplete: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
     }
     let desktop = args.is_empty() || args == ["ui"];
     let health = args == ["health"];
