@@ -161,6 +161,17 @@ try {
         throw 'Packaged Russian health presentation failed'
     }
     Write-Output 'Extracted CLI: explicit Russian and English health presentation verified.'
+    $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
+        throw 'Packaged read-only DXGI metadata health failed'
+    }
+    $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.') {
+        throw 'Packaged Russian privacy health presentation failed'
+    }
+    $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
+    if ($inactive.ExitCode -ne 1) { throw 'Packaged CLI unexpectedly accepts hosted experimental command' }
+    Write-Output 'Extracted CLI: bilingual read-only DXGI manifest health; tracing command excluded.'
     & $unpackedCli --lang=en sessions-history
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
     & $unpackedCli --lang=en sessions-watch 1

@@ -162,7 +162,7 @@ fn controlled_dxgi_lifecycle() {
     .expect("numeric keyword");
     assert_ne!(keyword, 0);
     assert_eq!(keyword & 0xffff_0000_0000_0000, 0);
-    let scope = crate::dxgi_sensor::scope().expect("native manifest scope");
+    let scope = crate::dxgi_manifest::scope().expect("native manifest scope");
     assert_eq!(
         scope.keyword(),
         keyword,

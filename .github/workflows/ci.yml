@@ -319,6 +319,13 @@ jobs:
             }
             $mask = $mask -bor $eventMask
           }
+          $normalHealth = @(& .\target\debug\trivzor.exe --lang=en privacy-health)
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only DXGI health query failed' }
+          $expected = "DXGI lifecycle manifest: available (2 descriptors; keyword 0x$($mask.ToString('x16')))."
+          if ($normalHealth -notcontains $expected -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
+            throw 'DXGI health differs from independent manifest oracle or misstates coverage'
+          }
+          Write-Output 'Default application DXGI metadata matched independent oracle; event monitoring inactive.'
           $env:TRIVZOR_CI_DXGI_KEYWORD = $mask.ToString('X16')
           try {
             cargo test --locked -p trivzor controlled_dxgi_lifecycle -- --ignored --nocapture
