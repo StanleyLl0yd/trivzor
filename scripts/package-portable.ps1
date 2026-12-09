@@ -134,6 +134,23 @@ try {
     $unpackedCli = Join-Path $unpack 'trivzor-cli.exe'
     Assert-PeSubsystem $unpackedExe 2
     Assert-PeSubsystem $unpackedCli 3
+    function Assert-VersionInfo([string] $Path, [string] $Description, [string] $InternalName, [string] $OriginalName) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+        $expected = [version]("$version.0")
+        $file = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+        $product = [version]::new($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart)
+        if ($file -ne $expected -or $product -ne $expected -or
+            $info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
+            $info.ProductName -ne 'Trivzor' -or $info.CompanyName -ne 'Stanley Lloyd' -or
+            $info.FileDescription -ne $Description -or $info.InternalName -ne $InternalName -or
+            $info.OriginalFilename -ne $OriginalName -or $info.LegalCopyright -ne 'Copyright (c) 2026 Stanley Lloyd' -or
+            [string]::IsNullOrWhiteSpace($info.Language)) {
+            throw "Incorrect embedded VERSIONINFO: $OriginalName"
+        }
+    }
+    Assert-VersionInfo $unpackedExe 'Trivzor - Personal Security & Privacy Monitor' 'trivzor' 'trivzor.exe'
+    Assert-VersionInfo $unpackedCli 'Trivzor - Command-line diagnostics' 'trivzor-cli' 'trivzor-cli.exe'
+    Write-Output "Extracted GUI and CLI: Windows version metadata verified ($version)."
     $reported = & $unpackedCli --version
     if ($LASTEXITCODE -ne 0 -or $reported -ne "Trivzor $version") { throw 'Packaged version smoke failed' }
     & $unpackedCli health
