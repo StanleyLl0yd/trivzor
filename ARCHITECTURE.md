@@ -13,3 +13,5 @@ Performance targets, not claims: idle CPU <0.1% where feasible, typical average 
 Snapshot diagnostic reports rejected records and fails explicitly when partial; counts-only mode avoids individual event records in CI. A native query smoke is not positive remote-action or privacy-sensor evidence.
 
 Session lifecycle candidate reuses the bounded Security subscription and normalization path for 4778/4779 metadata-only records. These are generic reconnect/disconnect records, not proof of RDP. Startup system audit inspection includes Other Logon/Logoff Events as an additional read-only prerequisite; no new native dependencies or persistent state.
+
+M0 privacy diagnostics remain separate from the standard portable build: non-default hosted CI fixture shares the bounded DXGI observer with controlled positive/negative tests. Runtime activation, ownership/cleanup across process failure, attribution and continuous monitoring require evidence before distribution; no added production privileges or persistent settings.

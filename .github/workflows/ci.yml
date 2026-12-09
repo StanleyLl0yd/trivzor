@@ -247,8 +247,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Experimental feature build failed' }
             & (Join-Path $fixtureTarget 'debug/trivzor.exe') privacy --experimental 1
             if ($LASTEXITCODE -ne 0) { throw 'Application DXGI diagnostic incomplete' }
-            & .\target\debug\trivzor.exe privacy --experimental 1
-            if ($LASTEXITCODE -eq 0) { throw 'Default application unexpectedly accepted experimental command' }
+            $normal = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
+            if ($normal.ExitCode -ne 1) { throw 'Default application did not reject experimental command as expected' }
           } finally {
             Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
           }
