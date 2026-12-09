@@ -21,6 +21,35 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const HISTORY_LIMIT: usize = 24;
 const BATCH_LIMIT: usize = 32;
 const CONTENT_ID: i32 = 1;
+const HEADING_ID: i32 = 2;
+const FOOTER_ID: i32 = 3;
+const STATUS_ID: i32 = 4;
+const NAV_START: i32 = 10;
+const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Overview,
+    Activity,
+    History,
+    Coverage,
+}
+
+impl Page {
+    fn from_command(id: i32) -> Option<Self> {
+        match id - NAV_START {
+            0 => Some(Self::Overview),
+            1 => Some(Self::Activity),
+            2 => Some(Self::History),
+            3 => Some(Self::Coverage),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        NAV_LABELS[self as usize]
+    }
+}
 // RT_GROUP_ICON resource ID shared with build.rs.
 const APP_ICON_ID: usize = 101;
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -29,6 +58,7 @@ const SESSION_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 thread_local! {
     // Only the owning window thread uses this coalesced, untrusted hint.
     static SESSION_HINT: Cell<bool> = const { Cell::new(false) };
+    static PAGE: Cell<Page> = const { Cell::new(Page::Overview) };
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
@@ -60,21 +90,79 @@ impl Drop for Window {
     }
 }
 
-fn resize(top: HWND, content: HWND) {
+fn resize(top: HWND) {
     let mut bounds = RECT::default();
-    // SAFETY: called with the live parent and child on their owning thread.
+    // SAFETY: all controls are children of the live same-thread window.
     unsafe {
-        if GetClientRect(top, &mut bounds) != 0 {
-            MoveWindow(
-                content,
-                12,
-                12,
-                (bounds.right - bounds.left).saturating_sub(24).max(0),
-                (bounds.bottom - bounds.top).saturating_sub(24).max(0),
-                1,
-            );
+        if GetClientRect(top, &mut bounds) == 0 {
+            return;
+        }
+        let width = bounds.right - bounds.left;
+        let height = bounds.bottom - bounds.top;
+        let nav_width = 164.min((width / 3).max(0));
+        let left = nav_width + 24;
+        let body_width = (width - left - 12).max(0);
+        let move_child = |id, x, y, w: i32, h: i32| {
+            let child = GetDlgItem(top, id);
+            if !child.is_null() {
+                MoveWindow(child, x, y, w.max(0), h.max(0), 1);
+            }
+        };
+        move_child(HEADING_ID, left, 12, body_width, 32);
+        move_child(STATUS_ID, left, 48, body_width, 48);
+        for index in 0..NAV_LABELS.len() {
+            move_child(NAV_START + index as i32, 12, 12 + index as i32 * 38, nav_width, 32);
+        }
+        move_child(CONTENT_ID, left, 100, body_width, height - 144);
+        move_child(FOOTER_ID, 12, (height - 32).max(0), width - 24, 24);
+    }
+}
+
+fn child_control(
+    top: HWND,
+    instance: HINSTANCE,
+    class: &str,
+    text: &str,
+    id: i32,
+    style: u32,
+    extended: u32,
+) -> io::Result<HWND> {
+    let class = wide(class);
+    let text = wide(text);
+    // SAFETY: predefined class, live parent and module, NUL-terminated strings.
+    let child = unsafe {
+        CreateWindowExW(
+            extended,
+            class.as_ptr(),
+            text.as_ptr(),
+            WS_CHILD | WS_VISIBLE | style,
+            0, 0, 0, 0,
+            top,
+            id as usize as _,
+            instance,
+            ptr::null(),
+        )
+    };
+    if child.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: stock shared GUI font; child belongs to current thread.
+    unsafe {
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        if !font.is_null() {
+            SendMessageW(child, WM_SETFONT, font as usize, 1);
         }
     }
+    Ok(child)
+}
+
+fn set_child_text(child: HWND, text: &str) -> io::Result<()> {
+    let text = wide(text);
+    // SAFETY: same-thread live child; UTF-16 input valid throughout call.
+    if unsafe { SetWindowTextW(child, text.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 unsafe extern "system" fn window_proc(
@@ -85,10 +173,18 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_SIZE => {
-            // SAFETY: Windows supplied the live top-level window for this callback.
-            let child = unsafe { GetDlgItem(top, CONTENT_ID) };
-            if !child.is_null() {
-                resize(top, child);
+            resize(top);
+            0
+        }
+        WM_COMMAND => {
+            let id = (wparam & 0xffff) as i32;
+            // Accept only a button notification from our own child.
+            if let Some(page) = Page::from_command(id) {
+                // SAFETY: Windows supplied live top-level window; no dereference of lparam.
+                let child = unsafe { GetDlgItem(top, id) };
+                if !child.is_null() && lparam == child as LPARAM && (wparam >> 16) == 0 {
+                    PAGE.set(page);
+                }
             }
             0
         }
@@ -149,6 +245,7 @@ fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON
 
 impl Window {
     fn new() -> io::Result<Self> {
+        PAGE.set(Page::Overview);
         let class = wide("TrivzorM0Window");
         // SAFETY: null requests the current executable module. The cursor is shared;
         // the encoded COLOR_WINDOW class background is managed by the system.
@@ -199,8 +296,8 @@ impl Window {
                 WS_OVERLAPPEDWINDOW,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                760,
-                520,
+                900,
+                640,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 instance,
@@ -210,41 +307,25 @@ impl Window {
         if window.top.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let edit = wide("EDIT");
-        // SAFETY: predefined edit class; child ID, live parent and no creation payload.
-        window.content = unsafe {
-            CreateWindowExW(
-                WS_EX_CLIENTEDGE,
-                edit.as_ptr(),
-                ptr::null(),
-                WS_CHILD
-                    | WS_VISIBLE
-                    | WS_TABSTOP
-                    | WS_VSCROLL
-                    | ES_MULTILINE as u32
-                    | ES_READONLY as u32
-                    | ES_AUTOVSCROLL as u32,
-                0,
-                0,
-                0,
-                0,
-                window.top,
-                CONTENT_ID as usize as _,
-                instance,
-                ptr::null(),
-            )
-        };
-        if window.content.is_null() {
-            return Err(io::Error::last_os_error());
+        for (index, label) in NAV_LABELS.iter().enumerate() {
+            child_control(
+                window.top, instance, "BUTTON", label, NAV_START + index as i32,
+                WS_TABSTOP | BS_PUSHBUTTON as u32, 0,
+            )?;
         }
-        // SAFETY: live child and stock font; shared font remains valid.
-        unsafe {
-            let font = GetStockObject(DEFAULT_GUI_FONT);
-            if !font.is_null() {
-                SendMessageW(window.content, WM_SETFONT, font as usize, 1);
-            }
-        }
-        resize(window.top, window.content);
+        child_control(window.top, instance, "STATIC", "trivzor | Overview", HEADING_ID, SS_LEFT as u32, 0)?;
+        child_control(window.top, instance, "STATIC", "Coverage unknown", STATUS_ID, SS_LEFT as u32, 0)?;
+        child_control(
+            window.top, instance, "STATIC",
+            concat!("Portable mode | No installed service | v", env!("CARGO_PKG_VERSION")),
+            FOOTER_ID, SS_LEFT as u32, 0,
+        )?;
+        window.content = child_control(
+            window.top, instance, "EDIT", "", CONTENT_ID,
+            WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32,
+            WS_EX_CLIENTEDGE,
+        )?;
+        resize(window.top);
         Ok(window)
     }
 
@@ -263,19 +344,24 @@ impl Window {
     }
 
     fn set_text(&self, text: &str) -> io::Result<()> {
-        let text = wide(text);
-        // SAFETY: same-thread live read-only edit control; input valid for the call.
-        if unsafe { SetWindowTextW(self.content, text.as_ptr()) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        set_child_text(self.content, text)
+    }
+
+    fn render(&self, view: &ActivityView, page: Page) -> io::Result<()> {
+        // SAFETY: these native child controls are owned by this live window.
+        let (heading, status) = unsafe {
+            (GetDlgItem(self.top, HEADING_ID), GetDlgItem(self.top, STATUS_ID))
+        };
+        set_child_text(heading, &format!("trivzor | {}", page.label()))?;
+        set_child_text(status, &format!("Coverage unknown / incomplete\r\n{}", view.status))?;
+        self.set_text(&view.page_text(page))
     }
 
     fn show(&self) {
         // SAFETY: live top-level window and child on the owning thread.
         unsafe {
             ShowWindow(self.top, SW_SHOW);
-            SetFocus(self.content);
+            SetFocus(GetDlgItem(self.top, NAV_START));
         }
     }
 }
@@ -422,10 +508,9 @@ impl ActivityView {
         true
     }
 
-    fn text(&self) -> String {
-        let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n{}\r\n\r\n             LIVE ACTIVITY (this run)\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
-            self.status,
+    fn coverage_text(&self) -> String {
+        format!(
+            "Coverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}",
             self.recovery.interruptions,
             self.recovery.attempts,
             RETRY_DELAYS.len(),
@@ -435,19 +520,20 @@ impl ActivityView {
             } else {
                 "Startup policy snapshot is not continuous verification."
             },
-            format_args!(
-                "Health records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)",
-                self.health_events[0],
-                self.health_events[1],
-                self.health_events[2],
-                self.health_events[3]
-            ),
+            self.health_events[0],
+            self.health_events[1],
+            self.health_events[2],
+            self.health_events[3],
             self.session_status,
             self.session_notification_status,
-            self.examined,
-            self.observed,
-            self.recent.len(),
-            HISTORY_LIMIT
+            self.rejected
+        )
+    }
+
+    fn activity_text(&self) -> String {
+        let mut text = format!(
+            "LIVE ACTIVITY (this run)\r\nExamined: {}   Observations: {}   Recent: {} / {}\r\nFuture events only. No persistent history or active response.\r\n\r\n",
+            self.examined, self.observed, self.recent.len(), HISTORY_LIMIT
         );
         if let Some(reason) = self.last_rejection {
             text.push_str(&format!(
@@ -458,12 +544,43 @@ impl ActivityView {
         for item in self.recent.iter().rev() {
             crate::snapshot::append_ui_observation(&mut text, item);
         }
-        text.push_str("\r\nSTARTUP HISTORY (separate bounded sample)\r\n");
-        text.push_str(
-            "May overlap live activity. Not added to live counts or used as recovery.\r\n",
-        );
-        text.push_str(&self.startup_history);
         text
+    }
+
+    fn history_text(&self) -> String {
+        format!(
+            "STARTUP HISTORY (separate bounded sample)\r\nMay overlap live activity. Not added to live counts or used as recovery.\r\n\r\n{}",
+            self.startup_history
+        )
+    }
+
+    fn page_text(&self, page: Page) -> String {
+        match page {
+            Page::Activity => self.activity_text(),
+            Page::History => self.history_text(),
+            Page::Coverage => self.coverage_text(),
+            Page::Overview => {
+                let mut text = format!(
+                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\n\r\nTHIS RUN\r\nObservations: {} | Rejected: {} | Interruptions: {}\r\nMonitoring-health records: policy changes={} log cleared={} audit loss={} shutdown={}\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                    self.observed, self.rejected, self.recovery.interruptions,
+                    self.health_events[0], self.health_events[1], self.health_events[2], self.health_events[3],
+                    self.session_status
+                );
+                if self.recent.is_empty() {
+                    text.push_str("No live observations yet; coverage is not established.\r\n");
+                }
+                for item in self.recent.iter().rev().take(4) {
+                    crate::snapshot::append_ui_observation(&mut text, item);
+                }
+                text.push_str("\r\nUse Activity, History or Coverage & Health for details.");
+                text
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn text(&self) -> String {
+        format!("{}\r\n{}\r\n{}\r\n{}", self.status, self.coverage_text(), self.activity_text(), self.history_text())
     }
 }
 
@@ -617,7 +734,8 @@ pub(crate) fn run() -> io::Result<()> {
     let mut sessions = SessionRefresh::new(Instant::now());
     sessions.poll(Instant::now(), &mut view.session_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
-    window.set_text(&view.text())?;
+    let mut page = Page::Overview;
+    window.render(&view, page)?;
     window.show();
     loop {
         let mut messages = 0;
@@ -633,8 +751,10 @@ pub(crate) fn run() -> io::Result<()> {
             messages += 1;
             // SAFETY: message retrieved by PeekMessageW on this thread.
             unsafe {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+                if IsDialogMessageW(window.top, &msg) == 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
             }
         }
 
@@ -692,8 +812,10 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
-        if dirty {
-            window.set_text(&view.text())?;
+        let selected = PAGE.get();
+        if dirty || selected != page {
+            page = selected;
+            window.render(&view, page)?;
         }
         if processed == BATCH_LIMIT || messages == BATCH_LIMIT {
             // Drain in bounded batches so input and close remain responsive under bursts.
@@ -904,6 +1026,31 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn native_navigation_preserves_separate_evidence_views() {
+        let window = Window::new().expect("native navigation window");
+        let mut view = ActivityView::new("Test: subscription open".into());
+        view.startup_history = "Historical sample sentinel".into();
+        view.reject(trivzor_core::ParseError::InvalidSource);
+        assert!(view.page_text(Page::Overview).contains("Coverage: unknown"));
+        assert!(!view.page_text(Page::Activity).contains("Historical sample sentinel"));
+        assert!(view.page_text(Page::History).contains("Historical sample sentinel"));
+        assert!(view.page_text(Page::Coverage).contains("Live rejected: 1"));
+        for (index, page) in [Page::Overview, Page::Activity, Page::History, Page::Coverage].into_iter().enumerate() {
+            let id = NAV_START + index as i32;
+            // SAFETY: live fixture children; synthetic click on own button only.
+            unsafe {
+                let button = GetDlgItem(window.top, id);
+                assert!(!button.is_null());
+                SendMessageW(window.top, WM_COMMAND, id as usize, button as LPARAM);
+            }
+            assert!(PAGE.get() == page);
+            window.render(&view, page).expect("native page render");
+            // SAFETY: live same-thread body control.
+            assert_eq!(unsafe { GetWindowTextLengthW(window.content) } as usize, view.page_text(page).encode_utf16().count());
+        }
     }
 
     #[test]
