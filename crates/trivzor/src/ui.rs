@@ -9,7 +9,7 @@ use trivzor_core::{Activity, Observation};
 use windows_sys::Win32::Foundation::{
     HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
-use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject};
+use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, CreateFontW, DeleteObject, GetStockObject, HFONT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
@@ -24,6 +24,7 @@ const CONTENT_ID: i32 = 1;
 const HEADING_ID: i32 = 2;
 const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
+const METRIC_ID: i32 = 5;
 const NAV_START: i32 = 10;
 const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
 
@@ -72,6 +73,7 @@ struct Window {
     top: HWND,
     content: HWND,
     session_notifications: bool,
+    heading_font: HFONT,
 }
 
 impl Drop for Window {
@@ -86,6 +88,9 @@ impl Drop for Window {
                 DestroyWindow(self.top);
             }
             UnregisterClassW(self.class.as_ptr(), self.instance);
+            if !self.heading_font.is_null() {
+                DeleteObject(self.heading_font);
+            }
         }
     }
 }
@@ -113,7 +118,8 @@ fn resize(top: HWND) {
         for index in 0..NAV_LABELS.len() {
             move_child(NAV_START + index as i32, 12, 12 + index as i32 * 38, nav_width, 32);
         }
-        move_child(CONTENT_ID, left, 100, body_width, height - 144);
+        move_child(METRIC_ID, left, 100, body_width, 32);
+        move_child(CONTENT_ID, left, 136, body_width, height - 180);
         move_child(FOOTER_ID, 12, (height - 32).max(0), width - 24, 24);
     }
 }
@@ -285,6 +291,7 @@ impl Window {
             top: ptr::null_mut(),
             content: ptr::null_mut(),
             session_notifications: false,
+            heading_font: ptr::null_mut(),
         };
         let title = wide("Trivzor | Activity and coverage (M0)");
         // SAFETY: registered class, live title, valid module, no creation parameter.
@@ -313,8 +320,18 @@ impl Window {
                 WS_TABSTOP | BS_PUSHBUTTON as u32, 0,
             )?;
         }
-        child_control(window.top, instance, "STATIC", "trivzor | Overview", HEADING_ID, SS_LEFT as u32, 0)?;
+        let heading = child_control(window.top, instance, "STATIC", "trivzor | Overview", HEADING_ID, SS_LEFT as u32, 0)?;
+        let face = wide("Segoe UI");
+        // SAFETY: NUL-terminated face name, no borrowed handles; font owned by Window.
+        window.heading_font = unsafe {
+            CreateFontW(-22, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr())
+        };
+        if !window.heading_font.is_null() {
+            // SAFETY: same-thread live static control; owned font outlives the child.
+            unsafe { SendMessageW(heading, WM_SETFONT, window.heading_font as usize, 1) };
+        }
         child_control(window.top, instance, "STATIC", "Coverage unknown", STATUS_ID, SS_LEFT as u32, 0)?;
+        child_control(window.top, instance, "STATIC", "Live observations: 0", METRIC_ID, SS_LEFT as u32, 0)?;
         child_control(
             window.top, instance, "STATIC",
             concat!("Portable mode | No installed service | v", env!("CARGO_PKG_VERSION")),
@@ -349,11 +366,22 @@ impl Window {
 
     fn render(&self, view: &ActivityView, page: Page) -> io::Result<()> {
         // SAFETY: these native child controls are owned by this live window.
-        let (heading, status) = unsafe {
-            (GetDlgItem(self.top, HEADING_ID), GetDlgItem(self.top, STATUS_ID))
+        let (heading, status, metric) = unsafe {
+            (GetDlgItem(self.top, HEADING_ID), GetDlgItem(self.top, STATUS_ID), GetDlgItem(self.top, METRIC_ID))
         };
         set_child_text(heading, &format!("trivzor | {}", page.label()))?;
         set_child_text(status, &format!("Coverage unknown / incomplete\r\n{}", view.status))?;
+        set_child_text(metric, &format!("Live observations: {}    Rejected: {}    Interruptions: {}", view.observed, view.rejected, view.recovery.interruptions))?;
+        for (index, label) in NAV_LABELS.iter().enumerate() {
+            // SAFETY: owned native navigation button.
+            let button = unsafe { GetDlgItem(self.top, NAV_START + index as i32) };
+            let title = if index == page as usize {
+                format!("> {label}")
+            } else {
+                (*label).to_owned()
+            };
+            set_child_text(button, &title)?;
+        }
         self.set_text(&view.page_text(page))
     }
 
@@ -561,8 +589,7 @@ impl ActivityView {
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
                 let mut text = format!(
-                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\n\r\nTHIS RUN\r\nObservations: {} | Rejected: {} | Interruptions: {}\r\nMonitoring-health records: policy changes={} log cleared={} audit loss={} shutdown={}\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
-                    self.observed, self.rejected, self.recovery.interruptions,
+                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
                     self.health_events[0], self.health_events[1], self.health_events[2], self.health_events[3],
                     self.session_status
                 );
