@@ -51,7 +51,7 @@ pub struct Observation {
     pub source_hint: SourceHint,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {
     Oversize,
     InvalidXml,
@@ -135,6 +135,49 @@ fn source_hint(root: roxmltree::Node<'_, '_>) -> SourceHint {
     } else {
         SourceHint::NonLoopbackAddress
     }
+}
+
+/// Bounded diagnostic classification only; never used to accept a record.
+/// Indices are into the fixed public event ID and version bucket lists.
+pub const DIAGNOSTIC_EVENT_IDS: [u32; 10] = [4624, 4625, 4778, 4779, 5140, 5145, 4719, 1100, 1101, 1102];
+pub const DIAGNOSTIC_VERSIONS: [&str; 5] = ["0", "1", "2", "other", "unknown"];
+
+pub fn rejection_metadata(xml: &str) -> (usize, usize) {
+    let unknown = (DIAGNOSTIC_EVENT_IDS.len(), 4);
+    if xml.len() > MAX_XML_BYTES {
+        return unknown;
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_XML_NODES,
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(xml, options) else {
+        return unknown;
+    };
+    let root = doc.root_element();
+    if !root.has_tag_name((NS, "Event")) {
+        return unknown;
+    }
+    let Some(system) = child(root, "System") else {
+        return unknown;
+    };
+    if child(system, "Channel").and_then(leaf_text) != Some("Security") {
+        return unknown;
+    }
+    let Some(id) = child(system, "EventID").and_then(leaf_text).and_then(|s| s.parse::<u32>().ok()) else {
+        return unknown;
+    };
+    let Some(index) = DIAGNOSTIC_EVENT_IDS.iter().position(|known| *known == id) else {
+        return unknown;
+    };
+    let version = match child(system, "Version").and_then(leaf_text) {
+        Some("0") => 0,
+        Some("1") => 1,
+        Some("2") => 2,
+        Some(value) if value.parse::<u8>().is_ok() => 3,
+        _ => 4,
+    };
+    (index, version)
 }
 
 pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
@@ -249,6 +292,18 @@ mod tests {
         format!(
             r#"<Event xmlns="{NS}"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>{id}</EventID><EventRecordID>42</EventRecordID><Channel>Security</Channel></System><EventData><Data Name="LogonType">{kind}</Data></EventData></Event>"#
         )
+    }
+
+    #[test]
+    fn rejection_metadata_is_bounded_and_not_acceptance() {
+        let xml = fixture(4624, "").replace("<EventRecordID>", "<Version>2</Version><EventRecordID>");
+        assert_eq!(rejection_metadata(&xml), (0, 2));
+        assert_eq!(parse_event(&xml), Err(ParseError::MissingField));
+        assert_eq!(rejection_metadata(&xml.replace("4624", "99999")), (10, 4));
+        assert_eq!(rejection_metadata(&xml.replace("Security</Channel>", "Other</Channel>")), (10, 4));
+        assert_eq!(rejection_metadata("<broken"), (10, 4));
+        assert_eq!(rejection_metadata(&xml.replace("<Version>2", "<Version>99")), (0, 3));
+        assert_eq!(rejection_metadata(&xml.replace("<Version>2", "<Version>private")), (0, 4));
     }
 
     #[test]

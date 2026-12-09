@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 use std::{io, ptr};
-use trivzor_core::{MAX_XML_BYTES, Observation, parse_event};
+use trivzor_core::{DIAGNOSTIC_EVENT_IDS, DIAGNOSTIC_VERSIONS, MAX_XML_BYTES, Observation, ParseError, parse_event, rejection_metadata};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS};
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
@@ -86,11 +86,51 @@ pub(crate) unsafe fn render_raw(event: EVT_HANDLE) -> io::Result<String> {
 const SCAN_LIMIT: usize = 128;
 const STARTUP_HISTORY_LIMIT: usize = 24;
 
+const REASON_LABELS: [&str; 6] = ["render-native", "render-invalid", "oversize", "invalid-xml", "invalid-source", "missing-field"];
+
+fn parse_reason(error: ParseError) -> usize {
+    match error {
+        ParseError::Oversize => 2,
+        ParseError::InvalidXml => 3,
+        ParseError::InvalidSource => 4,
+        ParseError::MissingField => 5,
+    }
+}
+
 struct SampleStats {
     examined: usize,
     observed: usize,
+    ignored: usize,
     rejected: usize,
+    reasons: [usize; 6],
+    metadata: [[[usize; 6]; 5]; 11],
     deadline_reached: bool,
+}
+
+impl SampleStats {
+    fn reject(&mut self, reason: usize, event: usize, version: usize) {
+        self.rejected += 1;
+        self.reasons[reason] += 1;
+        self.metadata[event][version][reason] += 1;
+    }
+
+    fn reason_summary(&self) -> String {
+        REASON_LABELS.iter().zip(self.reasons).map(|(label, count)| format!("{label}={count}")).collect::<Vec<_>>().join(" ")
+    }
+
+    fn print_rejection_details(&self) {
+        println!("rejection reasons: {}", self.reason_summary());
+        for (event, versions) in self.metadata.iter().enumerate() {
+            for (version, reasons) in versions.iter().enumerate() {
+                for (reason, count) in reasons.iter().enumerate() {
+                    if *count != 0 {
+                        let id = DIAGNOSTIC_EVENT_IDS.get(event).map_or_else(|| "unknown".to_owned(), u32::to_string);
+                        println!("rejected event={id} version={} reason={} count={count}", DIAGNOSTIC_VERSIONS[version], REASON_LABELS[reason]);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn scan(
@@ -115,7 +155,10 @@ fn scan(
     let mut stats = SampleStats {
         examined: 0,
         observed: 0,
+        ignored: 0,
         rejected: 0,
+        reasons: [0; 6],
+        metadata: [[[0; 6]; 5]; 11],
         deadline_reached: false,
     };
     while stats.examined < SCAN_LIMIT {
@@ -150,8 +193,9 @@ fn scan(
         stats.examined += 1;
         let xml = match render(&event) {
             Ok(xml) => xml,
-            Err(_) => {
-                stats.rejected += 1;
+            Err(error) => {
+                let reason = usize::from(error.raw_os_error().is_none());
+                stats.reject(reason, DIAGNOSTIC_EVENT_IDS.len(), 4);
                 continue;
             }
         };
@@ -160,8 +204,11 @@ fn scan(
                 stats.observed += 1;
                 observe(item);
             }
-            Ok(None) => {}
-            Err(_) => stats.rejected += 1,
+            Ok(None) => stats.ignored += 1,
+            Err(error) => {
+                let (event, version) = rejection_metadata(&xml);
+                stats.reject(parse_reason(error), event, version);
+            }
         }
     }
     Ok(stats)
@@ -202,6 +249,7 @@ pub(crate) fn startup_history_display() -> String {
     if stats.deadline_reached || stats.rejected != 0 {
         text.push_str("Incomplete sample: time bound or undecodable records.\r\n");
     }
+    let _ = write!(text, "Ignored: {} | {}\r\n", stats.ignored, stats.reason_summary());
     if stats.examined == SCAN_LIMIT || stats.observed > retained {
         text.push_str("Bounded sample: older matching records may not be displayed.\r\n");
     }
@@ -234,6 +282,8 @@ pub fn run(quiet: bool) -> io::Result<()> {
     if stats.examined == SCAN_LIMIT {
         println!("Snapshot limit reached; older matching events not examined.");
     }
+    println!("ignored={}", stats.ignored);
+    stats.print_rejection_details();
     println!("Absence of observations is not proof of absence of activity.");
     if stats.rejected != 0 {
         return Err(io::Error::other("one or more records could not be decoded"));

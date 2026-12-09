@@ -275,6 +275,8 @@ struct ActivityView {
     recovery: Recovery,
     examined: u64,
     observed: u64,
+    rejected: u64,
+    last_rejection: Option<trivzor_core::ParseError>,
     recent: VecDeque<Observation>,
 }
 
@@ -291,8 +293,16 @@ impl ActivityView {
             recovery: Recovery::default(),
             examined: 0,
             observed: 0,
+            rejected: 0,
+            last_rejection: None,
             recent: VecDeque::with_capacity(HISTORY_LIMIT),
         }
+    }
+
+    fn reject(&mut self, error: trivzor_core::ParseError) {
+        self.examined = self.examined.saturating_add(1);
+        self.rejected = self.rejected.saturating_add(1);
+        self.last_rejection = Some(error);
     }
 
     fn observe(&mut self, item: Observation) {
@@ -386,6 +396,9 @@ impl ActivityView {
             self.recent.len(),
             HISTORY_LIMIT
         );
+        if let Some(reason) = self.last_rejection {
+            text.push_str(&format!("Live rejected: {} | last reason: {reason:?}. Coverage incomplete.\r\n", self.rejected));
+        }
         for item in self.recent.iter().rev() {
             crate::snapshot::append_ui_observation(&mut text, item);
         }
@@ -596,6 +609,7 @@ pub(crate) fn run() -> io::Result<()> {
                     Ok(Read::Ignored) => {
                         view.examined = view.examined.saturating_add(1);
                     }
+                    Ok(Read::Rejected(error)) => view.reject(error),
                     Ok(Read::Observed(item)) => {
                         session_hint |= session_audit_hint(&item.activity);
                         view.observe(item);
@@ -834,6 +848,16 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn live_rejection_remains_visible_without_counting_activity() {
+        let mut view = ActivityView::new("Test: subscription open".into());
+        view.reject(trivzor_core::ParseError::InvalidSource);
+        assert_eq!(view.examined, 1);
+        assert_eq!(view.observed, 0);
+        assert!(view.text().contains("Live rejected: 1"));
+        assert!(view.text().contains("Coverage incomplete"));
     }
 
     #[test]
