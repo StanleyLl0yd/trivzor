@@ -321,17 +321,18 @@ mod tests {
         // name-only match, another logger, or a session with unknown mode.
         let observed = query_owned(&FIXTURE_GUID).expect("read-only orphan query");
         let handle = observed.expect("empty session survived controller exit");
-        let mut owned = Session { handle, active: true };
         let rejected_wrong_identity = query_owned(&WRONG_GUID).is_err();
-        let same_identity = query_owned(&FIXTURE_GUID)
-            .ok()
-            .flatten()
-            .is_some_and(|handle| handle.Value == owned.handle.Value);
-        // Stop by the exact verified controller handle, not by name.
+        let rechecked = query_owned(&FIXTURE_GUID)
+            .expect("revalidate owned fixture")
+            .expect("owned fixture disappeared; no stop authorized");
+        assert_eq!(rechecked.Value, handle.Value, "fixture handle changed; no stop authorized");
+        // Construct the stopping guard only AFTER revalidation. A mismatch
+        // must never trigger implicit cleanup through Drop.
+        let mut owned = Session { handle: rechecked, active: true };
         let stopped = owned.stop();
         let absent = query_owned(&FIXTURE_GUID).expect("post-stop read-only query").is_none();
         assert!(exited.expect("owned child exit status").success());
-        assert!(rejected_wrong_identity && same_identity);
+        assert!(rejected_wrong_identity);
         assert!(stopped.is_ok() && absent);
         println!("Owned empty ETW session survived child exit; wrong identity rejected; exact queried handle stopped and absence independently queried. No provider enabled.");
     }
