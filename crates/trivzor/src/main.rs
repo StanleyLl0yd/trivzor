@@ -27,6 +27,8 @@ mod source_health;
 #[cfg(windows)]
 mod subscription;
 #[cfg(windows)]
+mod terminal_history;
+#[cfg(windows)]
 mod ui;
 
 #[cfg(all(windows, feature = "gui-subsystem"))]
@@ -91,6 +93,7 @@ fn main() -> std::process::ExitCode {
     let desktop = args.is_empty() || args == ["ui"];
     let health = args == ["health"];
     let sessions = args == ["sessions"];
+    let terminal_history = args == ["sessions-history"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
     #[cfg(all(windows, feature = "ci-privacy-probe"))]
     if args.first().is_some_and(|arg| arg == "privacy") {
@@ -121,12 +124,12 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && !health && !sessions && seconds.is_none() {
+    if !desktop && !snapshot && !health && !sessions && !terminal_history && seconds.is_none() {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -140,6 +143,8 @@ fn main() -> std::process::ExitCode {
             health::run()
         } else if sessions {
             sessions::run()
+        } else if terminal_history {
+            terminal_history::run()
         } else if let Some(seconds) = seconds {
             subscription::run(seconds, quiet)
         } else {

@@ -35,3 +35,5 @@ History usability slice: show validated UTC log-record times on existing bounded
 Next M0 coverage-health slice: show independently sampled EventLog service state and Security channel enabled configuration in startup coverage and CLI health, alongside audit prerequisites. Require exact native read-only oracle comparison and explicit unknown/unavailable paths; no system changes or coverage assertion.
 
 #32 and #33 integrated: native current-DPI font metrics and validated real local 4625 UTC log-record time with snapshot/live equality passed on the combined tree (CI 48360464071); exact-main Windows/core/RustSec also passed (48361352600). Cross-monitor and client visual acceptance remain open. No new remote-origin or privacy sensing claim.
+
+#34 integrated with native query/oracle and package evidence (48362427921). Next M0 RDP evidence slice: independent bounded Terminal Services Operational record sample in History and CLI, without payload or remote attribution; verify native exact identity and counts before integration. Positive RDP actions and continuous delivery still require authorized Windows clients.
