@@ -41,6 +41,14 @@ const NAV_START: i32 = 10;
 // Standard EDIT control message (Winuser.h); not exposed by our bindings.
 const EDIT_SET_MARGINS: u32 = 0x00d3;
 const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
+const NAV_LABELS_RU: [&str; 4] = ["Обзор", "Активность", "История", "Покрытие и состояние"];
+
+fn nav_label(index: usize) -> &'static str {
+    match crate::localization::current() {
+        crate::localization::Language::English => NAV_LABELS[index],
+        crate::localization::Language::Russian => NAV_LABELS_RU[index],
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -62,7 +70,7 @@ impl Page {
     }
 
     fn label(self) -> &'static str {
-        NAV_LABELS[self as usize]
+        nav_label(self as usize)
     }
 }
 // RT_GROUP_ICON resource ID shared with build.rs.
@@ -109,9 +117,9 @@ impl Theme {
 
     fn label(self) -> &'static str {
         match self {
-            Self::System => "Theme: System",
-            Self::Light => "Theme: Light",
-            Self::Dark => "Theme: Dark",
+            Self::System => crate::tr!("Theme: System", "Тема: системная"),
+            Self::Light => crate::tr!("Theme: Light", "Тема: светлая"),
+            Self::Dark => crate::tr!("Theme: Dark", "Тема: тёмная"),
         }
     }
 }
@@ -219,7 +227,7 @@ impl Appearance {
 
     fn label(&self) -> String {
         if self.choice != Theme::System && self.palette.is_none() {
-            format!("{} (system fallback)", self.choice.label())
+            crate::trf!("{} (system fallback)", "{} (системные цвета)", self.choice.label())
         } else {
             self.choice.label().to_owned()
         }
@@ -310,9 +318,9 @@ enum Elevation {
 impl Elevation {
     fn label(self) -> &'static str {
         match self {
-            Self::Standard => "Standard (not elevated)",
-            Self::Elevated => "Elevated (administrator)",
-            Self::Unknown => "Elevation unknown",
+            Self::Standard => crate::tr!("Standard (not elevated)", "Обычный запуск"),
+            Self::Elevated => crate::tr!("Elevated (administrator)", "Администратор"),
+            Self::Unknown => crate::tr!("Elevation unknown", "Права неизвестны"),
         }
     }
 
@@ -360,12 +368,11 @@ fn caption_text(text: &str) -> String {
 
 fn footer_text(elevation: Elevation, tray_available: bool) -> String {
     let tray = if tray_available {
-        "Tray registered"
+        crate::tr!("Tray registered", "Трей зарегистрирован")
     } else {
-        "Tray unavailable"
+        crate::tr!("Tray unavailable", "Трей недоступен")
     };
-    format!(
-        "Portable | {} | No service | {tray} | v{}",
+    crate::trf!("Portable | {} | No service | {tray} | v{}", "Portable | {} | Нет службы | {tray} | v{}",
         elevation.label(),
         env!("CARGO_PKG_VERSION")
     )
@@ -650,9 +657,9 @@ impl Tray {
 
     fn set_tooltip(&mut self, available: bool) {
         let text = if available {
-            "Trivzor | Portable | Coverage unknown | Open window to review or exit"
+            crate::tr!("Trivzor | Portable | Coverage unknown | Open window to review or exit", "Trivzor | Portable | Покрытие неизвестно | Откройте окно для просмотра или выхода")
         } else {
-            "Trivzor | Portable | Security subscription unavailable | Coverage incomplete"
+            crate::tr!("Trivzor | Portable | Security subscription unavailable | Coverage incomplete", "Trivzor | Portable | Подписка Security недоступна | Покрытие неполное")
         };
         self.data.szTip.fill(0);
         for (target, unit) in self
@@ -763,7 +770,7 @@ impl Window {
             elevation: Elevation::current(),
             tray: None,
         };
-        let title = wide("Trivzor | Activity and coverage (M0)");
+        let title = wide(crate::tr!("Trivzor | Activity and coverage (M0)", "Trivzor | Активность и покрытие (M0)"));
         // SAFETY: registered class, live title, valid module, no creation parameter.
         window.top = unsafe {
             CreateWindowExW(
@@ -784,7 +791,8 @@ impl Window {
         if window.top.is_null() {
             return Err(io::Error::last_os_error());
         }
-        for (index, label) in NAV_LABELS.iter().enumerate() {
+        for index in 0..NAV_LABELS.len() {
+            let label = nav_label(index);
             child_control(
                 window.top,
                 instance,
@@ -813,7 +821,7 @@ impl Window {
             window.top,
             instance,
             "STATIC",
-            "trivzor | Overview",
+            crate::tr!("trivzor | Overview", "trivzor | Обзор"),
             HEADING_ID,
             0,
             0,
@@ -830,7 +838,7 @@ impl Window {
             window.top,
             instance,
             "STATIC",
-            "Coverage unknown",
+            crate::tr!("Coverage unknown", "Покрытие неизвестно"),
             STATUS_ID,
             0,
             0,
@@ -839,7 +847,7 @@ impl Window {
             window.top,
             instance,
             "STATIC",
-            "Live observations: 0",
+            crate::tr!("Live observations: 0", "Текущие наблюдения: 0"),
             METRIC_ID,
             0,
             0,
@@ -958,22 +966,22 @@ impl Window {
         )?;
         set_child_text(
             status,
-            &format!("Coverage unknown / incomplete\r\n{}", view.status),
+            &crate::trf!("Coverage unknown / incomplete\r\n{}", "Покрытие неизвестно / неполное\r\n{}", view.status),
         )?;
         set_child_text(
             metric,
-            &format!(
-                "Live observations: {}    Rejected: {}    Interruptions: {}",
+            &crate::trf!("Live observations: {}    Rejected: {}    Interruptions: {}", "Текущие наблюдения: {}    Отклонено: {}    Прерывания: {}",
                 view.observed, view.rejected, view.recovery.interruptions
             ),
         )?;
-        for (index, label) in NAV_LABELS.iter().enumerate() {
+        for index in 0..NAV_LABELS.len() {
+            let label = nav_label(index);
             // SAFETY: owned native navigation button.
             let button = unsafe { GetDlgItem(self.top, NAV_START + index as i32) };
             let title = if index == page as usize {
                 format!("> {label}")
             } else {
-                (*label).to_owned()
+                label.to_owned()
             };
             set_child_text(button, &caption_text(&title))?;
         }
@@ -1050,10 +1058,10 @@ impl ActivityView {
     fn new(status: String) -> Self {
         Self {
             status,
-            audit_status: "System audit policy: checking startup snapshot...".into(),
-            session_status: "RDP sessions: checking local sample...".into(),
-            session_notification_status: "WTS refresh notifications: not registered.".into(),
-            startup_history: "Reading recent available Security records...".into(),
+            audit_status: crate::tr!("System audit policy: checking startup snapshot...", "Политика аудита: проверка при запуске…").into(),
+            session_status: crate::tr!("RDP sessions: checking local sample...", "RDP-сеансы: проверка локальных данных…").into(),
+            session_notification_status: crate::tr!("WTS refresh notifications: not registered.", "Уведомления WTS: не зарегистрированы.").into(),
+            startup_history: crate::tr!("Reading recent available Security records...", "Чтение последних доступных записей Security…").into(),
             tray_available: false,
             health_events: [0; 4],
             audit_stale: false,
@@ -1102,12 +1110,10 @@ impl ActivityView {
             self.recovery.schedule(now)
         };
         self.status = match delay {
-            Some(delay) => format!(
-                "Security subscription unavailable: {error}. Retry scheduled after {} s.",
+            Some(delay) => crate::trf!("Security subscription unavailable: {error}. Retry scheduled after {} s.", "Подписка Security недоступна: {error}. Повторная попытка через {} с.",
                 delay.as_secs()
             ),
-            None => format!(
-                "Security subscription unavailable: {error}. Automatic recovery stopped; reopen Trivzor when conditions permit."
+            None => crate::trf!("Security subscription unavailable: {error}. Automatic recovery stopped; reopen Trivzor when conditions permit.", "Подписка Security недоступна: {error}. Автовосстановление остановлено; перезапустите Trivzor, когда это будет возможно."
             ),
         };
     }
@@ -1128,7 +1134,7 @@ impl ActivityView {
             Ok(value) => {
                 *sensor = Some(value);
                 self.status =
-                    "Security subscription reopened; future events only. Previous coverage gaps remain."
+                    crate::tr!("Security subscription reopened; future events only. Previous coverage gaps remain.", "Подписка Security восстановлена; только новые события. Прежние пробелы в покрытии сохраняются.")
                         .into();
             }
             Err(error) => self.schedule_recovery(Instant::now(), &error),
@@ -1137,17 +1143,16 @@ impl ActivityView {
     }
 
     fn coverage_text(&self) -> String {
-        format!(
-            "{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}",
+        crate::trf!("{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}", "{}\r\nПокрытие: неизвестно. Действующая политика аудита и потери событий не проверены.\r\nУдалённый источник, захват экрана и перехват клавиатуры не подтверждены.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\nПрерывания подписки: {} | Попытки восстановления: {} / {}\r\nПовторная подписка не восстанавливает пропущенные события.\r\n\r\n{}\r\n{}\r\nСобытия состояния мониторинга: изменения политики={} очистка журнала={} потери аудита={} остановка службы={} (не обязательно вредоносные действия)\r\n\r\n{}\r\n{}\r\nОтклонено новых записей: {}",
             self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
             RETRY_DELAYS.len(),
             self.audit_status,
             if self.audit_stale {
-                "Attention: monitoring-health record or subscription interruption; startup policy snapshot may be stale."
+                crate::tr!("Attention: monitoring-health record or subscription interruption; startup policy snapshot may be stale.", "Внимание: событие состояния мониторинга или прерывание подписки; начальная проверка политики могла устареть.")
             } else {
-                "Startup policy snapshot is not continuous verification."
+                crate::tr!("Startup policy snapshot is not continuous verification.", "Проверка политики при запуске не является непрерывным контролем.")
             },
             self.health_events[0],
             self.health_events[1],
@@ -1160,16 +1165,14 @@ impl ActivityView {
     }
 
     fn activity_text(&self) -> String {
-        let mut text = format!(
-            "LIVE ACTIVITY (this run)\r\nExamined: {}   Observations: {}   Recent: {} / {}\r\nFuture events only. No persistent history or active response.\r\n\r\n",
+        let mut text = crate::trf!("LIVE ACTIVITY (this run)\r\nExamined: {}   Observations: {}   Recent: {} / {}\r\nFuture events only. No persistent history or active response.\r\n\r\n", "ТЕКУЩАЯ АКТИВНОСТЬ (этот запуск)\r\nПроверено: {}   Наблюдений: {}   Последние: {} / {}\r\nТолько новые события. Без сохранения истории и активного реагирования.\r\n\r\n",
             self.examined,
             self.observed,
             self.recent.len(),
             HISTORY_LIMIT
         );
         if let Some(reason) = self.last_rejection {
-            text.push_str(&format!(
-                "Live rejected: {} | last reason: {reason:?}. Coverage incomplete.\r\n",
+            text.push_str(&crate::trf!("Live rejected: {} | last reason: {reason:?}. Coverage incomplete.\r\n", "Отклонено новых записей: {} | последняя причина: {reason:?}. Покрытие неполное.\r\n",
                 self.rejected
             ));
         }
@@ -1180,8 +1183,7 @@ impl ActivityView {
     }
 
     fn history_text(&self) -> String {
-        format!(
-            "STARTUP HISTORY (separate bounded sample)\r\nMay overlap live activity. Not added to live counts or used as recovery.\r\n\r\n{}",
+        crate::trf!("STARTUP HISTORY (separate bounded sample)\r\nMay overlap live activity. Not added to live counts or used as recovery.\r\n\r\n{}", "ИСТОРИЯ ПРИ ЗАПУСКЕ (отдельная ограниченная выборка)\r\nМожет пересекаться с текущей активностью. Не входит в текущие счётчики и не восстанавливает пропущенные события.\r\n\r\n{}",
             self.startup_history
         )
     }
@@ -1192,8 +1194,7 @@ impl ActivityView {
             Page::History => self.history_text(),
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
-                let mut text = format!(
-                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                let mut text = crate::trf!("MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n", "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
                     self.health_events[0],
                     self.health_events[1],
                     self.health_events[2],
@@ -1201,12 +1202,12 @@ impl ActivityView {
                     self.session_status
                 );
                 if self.recent.is_empty() {
-                    text.push_str("No live observations yet; coverage is not established.\r\n");
+                    text.push_str(crate::tr!("No live observations yet; coverage is not established.\r\n", "Новых наблюдений пока нет; покрытие не подтверждено.\r\n"));
                 }
                 for item in self.recent.iter().rev().take(4) {
                     crate::snapshot::append_ui_observation(&mut text, item);
                 }
-                text.push_str("\r\nUse Activity, History or Coverage & Health for details.");
+                text.push_str(crate::tr!("\r\nUse Activity, History or Coverage & Health for details.", "\r\nПодробности — в разделах «Активность», «История» и «Покрытие и состояние»."));
                 text
             }
         }
@@ -1240,9 +1241,9 @@ fn audit_display() -> String {
 fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Option<String> {
     match receiver.try_recv() {
         Ok(status) => Some(status),
-        Err(TryRecvError::Disconnected) => Some(format!("{label}: unavailable (worker ended).")),
+        Err(TryRecvError::Disconnected) => Some(crate::trf!("{label}: unavailable (worker ended).", "{label}: недоступно (проверка завершилась).")),
         Err(TryRecvError::Empty) if Instant::now() >= deadline => {
-            Some(format!("{label}: unavailable (startup query timed out)."))
+            Some(crate::trf!("{label}: unavailable (startup query timed out).", "{label}: недоступно (превышено время ожидания)."))
         }
         Err(TryRecvError::Empty) => None,
     }
@@ -1285,7 +1286,7 @@ impl SessionRefresh {
                 Ok(value) => {
                     self.receiver = None;
                     *status = if self.pending {
-                        "RDP sessions: change hint received; refreshed sample pending.".into()
+                        crate::tr!("RDP sessions: change hint received; refreshed sample pending.", "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных.").into()
                     } else {
                         value
                     };
@@ -1293,7 +1294,7 @@ impl SessionRefresh {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.receiver = None;
-                    *status = "RDP sessions: unavailable (worker ended).".into();
+                    *status = crate::tr!("RDP sessions: unavailable (worker ended).", "RDP-сеансы недоступны: фоновая проверка завершилась.").into();
                     changed = true;
                 }
                 Err(TryRecvError::Empty) if now >= self.deadline => {
@@ -1301,7 +1302,7 @@ impl SessionRefresh {
                     self.pending = false;
                     self.disabled = true;
                     *status =
-                        "RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown."
+                        crate::tr!("RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown.", "RDP-сеансы: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.")
                             .into();
                     return true;
                 }
@@ -1315,11 +1316,11 @@ impl SessionRefresh {
             match start_check(crate::sessions::sample_display) {
                 Ok(receiver) => {
                     self.receiver = Some(receiver);
-                    *status = "RDP sessions: checking local sample...".into();
+                    *status = crate::tr!("RDP sessions: checking local sample...", "RDP-сеансы: проверка локальных данных…").into();
                 }
                 Err(_) => {
                     self.disabled = true;
-                    *status = "RDP sessions: unavailable (worker start failed).".into();
+                    *status = crate::tr!("RDP sessions: unavailable (worker start failed).", "RDP-сеансы недоступны: не удалось запустить проверку.").into();
                 }
             }
             changed = true;
@@ -1344,30 +1345,29 @@ fn session_audit_hint(activity: &Activity) -> bool {
 pub(crate) fn run() -> io::Result<()> {
     let mut window = Window::new()?;
     let (mut subscription, status) = match Subscription::open() {
-        Ok(value) => (Some(value), "Security subscription open.".to_owned()),
-        Err(error) => (None, format!("Security subscription unavailable: {error}")),
+        Ok(value) => (Some(value), crate::tr!("Security subscription open.", "Подписка Security открыта.").to_owned()),
+        Err(error) => (None, crate::trf!("Security subscription unavailable: {error}", "Подписка Security недоступна: {error}")),
     };
     let mut view = ActivityView::new(status);
     let mut history = match start_check(crate::snapshot::startup_history_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
-            view.startup_history = "Startup history unavailable (worker start failed).".into();
+            view.startup_history = crate::tr!("Startup history unavailable (worker start failed).", "История при запуске недоступна: не удалось запустить проверку.").into();
             None
         }
     };
     let mut audit = match start_check(audit_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
-            view.audit_status = "System audit policy: unavailable (worker start failed).".into();
+            view.audit_status = crate::tr!("System audit policy: unavailable (worker start failed).", "Политика аудита недоступна: не удалось запустить проверку.").into();
             None
         }
     };
     view.session_notification_status = match window.register_session_notifications() {
         Ok(()) => {
-            "WTS refresh notifications registered; delivery and visibility unverified.".into()
+            crate::tr!("WTS refresh notifications registered; delivery and visibility unverified.", "Уведомления WTS зарегистрированы; доставка и видимость не подтверждены.").into()
         }
-        Err(error) => format!(
-            "WTS refresh notifications unavailable ({error}); refresh on relevant audit records only."
+        Err(error) => crate::trf!("WTS refresh notifications unavailable ({error}); refresh on relevant audit records only.", "Уведомления WTS недоступны ({error}); обновление только по соответствующим событиям аудита."
         ),
     };
     let mut sessions = SessionRefresh::new(Instant::now());
@@ -1403,7 +1403,7 @@ pub(crate) fn run() -> io::Result<()> {
         let mut dirty = false;
         if let Some(status) = audit
             .as_ref()
-            .and_then(|receiver| poll_check(receiver, audit_deadline, "System audit policy"))
+            .and_then(|receiver| poll_check(receiver, audit_deadline, crate::tr!("System audit policy", "Политика аудита")))
         {
             view.audit_status = status;
             audit = None;
@@ -1411,7 +1411,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         if let Some(status) = history
             .as_ref()
-            .and_then(|receiver| poll_check(receiver, audit_deadline, "Startup history"))
+            .and_then(|receiver| poll_check(receiver, audit_deadline, crate::tr!("Startup history", "История при запуске")))
         {
             view.startup_history = status;
             history = None;
@@ -1449,7 +1449,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         if session_hint && sessions.hint() {
             view.session_status =
-                "RDP sessions: change hint received; refreshed sample pending.".into();
+                crate::tr!("RDP sessions: change hint received; refreshed sample pending.", "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных.").into();
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
