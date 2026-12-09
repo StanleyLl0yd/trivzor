@@ -40,7 +40,10 @@ impl Sample {
     fn display(self) -> String {
         let value = match self {
             Self::Complete(count) => count.to_string(),
-            Self::Partial(count) => crate::trf!("at least {count} (partial; more entries may exist)", "не менее {count} (неполная выборка; возможны другие записи)"),
+            Self::Partial(count) => crate::trf!(
+                "at least {count} (partial; more entries may exist)",
+                "не менее {count} (неполная выборка; возможны другие записи)"
+            ),
         };
         crate::trf!(
             "SMB server session entries (sampled state): {value}\r\nLast local sample; may include loopback and idle sessions. Not file activity, client identity or verified coverage.",
@@ -55,7 +58,17 @@ fn snapshot() -> io::Result<Sample> {
     // returns client-name entries but we never dereference the buffer. One
     // preferred-size request; writable outputs; no pagination/resume state.
     let status = unsafe {
-        NetSessionEnum(ptr::null(), ptr::null(), ptr::null(), 0, &mut raw, PREFERRED_BYTES, &mut entries, &mut total_hint, ptr::null_mut())
+        NetSessionEnum(
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            &mut raw,
+            PREFERRED_BYTES,
+            &mut entries,
+            &mut total_hint,
+            ptr::null_mut(),
+        )
     };
     let buffer = Buffer(raw);
     // totalentries is only a hint, never a count of returned records.
@@ -66,7 +79,10 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
     let sample = snapshot();
     crate::localization::Localized::render(|| match &sample {
         Ok(value) => value.display(),
-        Err(error) => crate::trf!("SMB server session entries (sampled state): unavailable ({error}). Coverage unknown.", "Сеансы SMB-сервера: данные недоступны ({error}). Покрытие неизвестно."),
+        Err(error) => crate::trf!(
+            "SMB server session entries (sampled state): unavailable ({error}). Coverage unknown.",
+            "Сеансы SMB-сервера: данные недоступны ({error}). Покрытие неизвестно."
+        ),
     })
 }
 
@@ -74,7 +90,10 @@ pub(crate) fn run() -> io::Result<()> {
     let sample = snapshot()?;
     println!("{}", sample.display());
     if matches!(sample, Sample::Partial(_)) {
-        return Err(io::Error::other(crate::tr!("SMB server session sample incomplete", "Выборка сеансов SMB-сервера неполная")));
+        return Err(io::Error::other(crate::tr!(
+            "SMB server session sample incomplete",
+            "Выборка сеансов SMB-сервера неполная"
+        )));
     }
     Ok(())
 }
@@ -85,12 +104,29 @@ mod tests {
 
     #[test]
     fn exact_zero_partial_and_unavailable_remain_distinct() {
-        assert_eq!(Sample::from_response(0, 0, false).unwrap(), Sample::Complete(0));
-        assert_eq!(Sample::from_response(0, 2, true).unwrap(), Sample::Complete(2));
-        assert_eq!(Sample::from_response(ERROR_MORE_DATA, 0, false).unwrap(), Sample::Partial(0));
-        assert_eq!(Sample::from_response(ERROR_MORE_DATA, 3, true).unwrap(), Sample::Partial(3));
+        assert_eq!(
+            Sample::from_response(0, 0, false).unwrap(),
+            Sample::Complete(0)
+        );
+        assert_eq!(
+            Sample::from_response(0, 2, true).unwrap(),
+            Sample::Complete(2)
+        );
+        assert_eq!(
+            Sample::from_response(ERROR_MORE_DATA, 0, false).unwrap(),
+            Sample::Partial(0)
+        );
+        assert_eq!(
+            Sample::from_response(ERROR_MORE_DATA, 3, true).unwrap(),
+            Sample::Partial(3)
+        );
         assert!(Sample::from_response(0, 1, false).is_err());
-        assert_eq!(Sample::from_response(5, 0, false).unwrap_err().raw_os_error(), Some(5));
+        assert_eq!(
+            Sample::from_response(5, 0, false)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(5)
+        );
         assert!(Sample::Complete(0).display().contains("state): 0"));
         assert!(Sample::Partial(0).display().contains("partial"));
     }

@@ -1589,11 +1589,19 @@ impl SessionKind {
     }
 
     fn checking(self) -> Localized {
-        crate::localized!("{}: checking local sample...", "{}: проверка локальных данных…", self.label())
+        crate::localized!(
+            "{}: checking local sample...",
+            "{}: проверка локальных данных…",
+            self.label()
+        )
     }
 
     fn pending(self) -> Localized {
-        crate::localized!("{}: change hint received; refreshed sample pending.", "{}: получено уведомление об изменении; ожидается обновление данных.", self.label())
+        crate::localized!(
+            "{}: change hint received; refreshed sample pending.",
+            "{}: получено уведомление об изменении; ожидается обновление данных.",
+            self.label()
+        )
     }
 }
 
@@ -1641,14 +1649,22 @@ impl SessionRefresh {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.receiver = None;
-                    *status = crate::localized!("{}: unavailable (worker ended).", "{}: недоступно (фоновая проверка завершилась).", self.kind.label());
+                    *status = crate::localized!(
+                        "{}: unavailable (worker ended).",
+                        "{}: недоступно (фоновая проверка завершилась).",
+                        self.kind.label()
+                    );
                     changed = true;
                 }
                 Err(TryRecvError::Empty) if now >= self.deadline => {
                     self.receiver = None;
                     self.pending = false;
                     self.disabled = true;
-                    *status = crate::localized!("{}: query timed out; refresh stopped until relaunch. Coverage unknown.", "{}: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.", self.kind.label());
+                    *status = crate::localized!(
+                        "{}: query timed out; refresh stopped until relaunch. Coverage unknown.",
+                        "{}: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.",
+                        self.kind.label()
+                    );
                     return true;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -1665,7 +1681,11 @@ impl SessionRefresh {
                 }
                 Err(_) => {
                     self.disabled = true;
-                    *status = crate::localized!("{}: unavailable (worker start failed).", "{}: недоступно (не удалось запустить проверку).", self.kind.label());
+                    *status = crate::localized!(
+                        "{}: unavailable (worker start failed).",
+                        "{}: недоступно (не удалось запустить проверку).",
+                        self.kind.label()
+                    );
                 }
             }
             changed = true;
@@ -1688,7 +1708,10 @@ fn session_audit_hint(activity: &Activity) -> bool {
 }
 
 fn smb_audit_hint(activity: &Activity) -> bool {
-    matches!(activity, Activity::ShareAuditEvent | Activity::ShareAccessCheck)
+    matches!(
+        activity,
+        Activity::ShareAuditEvent | Activity::ShareAccessCheck
+    )
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -2155,8 +2178,14 @@ mod tests {
         assert!(view.smb_status.contains("SMB server sessions"));
         assert!(view.smb_status.contains("pending"));
         assert!(!rdp.needs_wake());
-        assert!(view.page_text(Page::Overview).contains("SMB server sessions"));
-        assert!(view.page_text(Page::Coverage).contains("SMB server sessions"));
+        assert!(
+            view.page_text(Page::Overview)
+                .contains("SMB server sessions")
+        );
+        assert!(
+            view.page_text(Page::Coverage)
+                .contains("SMB server sessions")
+        );
         assert_eq!(view.observed, 0);
     }
 
