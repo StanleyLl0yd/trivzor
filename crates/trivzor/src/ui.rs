@@ -13,7 +13,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_WINDOW, CreateFontW, DEFAULT_GUI_FONT, DeleteObject, GetStockObject, HFONT,
 };
-use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
@@ -700,7 +702,10 @@ impl Window {
                 GetDlgItem(self.top, METRIC_ID),
             )
         };
-        set_child_text(heading, &caption_text(&format!("trivzor | {}", page.label())))?;
+        set_child_text(
+            heading,
+            &caption_text(&format!("trivzor | {}", page.label())),
+        )?;
         set_child_text(
             status,
             &format!("Coverage unknown / incomplete\r\n{}", view.status),
@@ -1433,7 +1438,11 @@ mod tests {
         assert_eq!(Elevation::from_query(true, 0, 1), Elevation::Unknown);
         assert_eq!(caption_text("Coverage & Health"), "Coverage && Health");
         let window = Window::new().expect("native elevation fixture");
-        assert_ne!(window.elevation, Elevation::Unknown, "hosted process token query");
+        assert_ne!(
+            window.elevation,
+            Elevation::Unknown,
+            "hosted process token query"
+        );
         let view = ActivityView::new("Test: coverage unknown".into());
         for page in [Page::Overview, Page::Coverage] {
             window.render(&view, page).expect("native page");
@@ -1447,7 +1456,10 @@ mod tests {
                     buffer.len() as i32,
                 )
             };
-            assert_eq!(String::from_utf16(&buffer[..length as usize]).unwrap(), expected);
+            assert_eq!(
+                String::from_utf16(&buffer[..length as usize]).unwrap(),
+                expected
+            );
         }
         for state in [Elevation::Standard, Elevation::Elevated, Elevation::Unknown] {
             let footer = footer_text(state, false);
