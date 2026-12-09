@@ -36,6 +36,8 @@ const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
 const METRIC_ID: i32 = 5;
 const NAV_START: i32 = 10;
+// Standard EDIT control message (Winuser.h); not exposed by our bindings.
+const EDIT_SET_MARGINS: u32 = 0x00d3;
 const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -636,7 +638,7 @@ impl Window {
         }
         // SAFETY: same-thread edit; set symmetric eight-pixel text margins.
         unsafe {
-            SendMessageW(window.content, EM_SETMARGINS, 3, 8 | (8 << 16));
+            SendMessageW(window.content, EDIT_SET_MARGINS, 3, 8 | (8 << 16));
         }
         resize(window.top);
         Ok(window)
