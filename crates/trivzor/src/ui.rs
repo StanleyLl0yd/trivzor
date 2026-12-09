@@ -182,6 +182,13 @@ unsafe extern "system" fn window_proc(
             resize(top);
             0
         }
+        WM_GETMINMAXINFO if lparam != 0 => {
+            // SAFETY: for this system message Windows supplies writable MINMAXINFO.
+            let limits = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+            limits.ptMinTrackSize.x = limits.ptMinTrackSize.x.max(680);
+            limits.ptMinTrackSize.y = limits.ptMinTrackSize.y.max(460);
+            0
+        }
         WM_COMMAND => {
             let id = (wparam & 0xffff) as i32;
             // Accept only a button notification from our own child.
@@ -538,7 +545,8 @@ impl ActivityView {
 
     fn coverage_text(&self) -> String {
         format!(
-            "Coverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}",
+            "{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}",
+            self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
             RETRY_DELAYS.len(),
@@ -607,7 +615,7 @@ impl ActivityView {
 
     #[cfg(test)]
     fn text(&self) -> String {
-        format!("{}\r\n{}\r\n{}\r\n{}", self.status, self.coverage_text(), self.activity_text(), self.history_text())
+        format!("{}\r\n{}\r\n{}", self.coverage_text(), self.activity_text(), self.history_text())
     }
 }
 
