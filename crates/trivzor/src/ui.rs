@@ -2,7 +2,6 @@ use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription, permission_failure};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::fmt::Write as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use std::{io, ptr};
@@ -270,6 +269,7 @@ struct ActivityView {
     audit_status: String,
     session_status: String,
     session_notification_status: String,
+    startup_history: String,
     health_events: [u64; 4],
     audit_stale: bool,
     recovery: Recovery,
@@ -285,6 +285,7 @@ impl ActivityView {
             audit_status: "System audit policy: checking startup snapshot...".into(),
             session_status: "RDP sessions: checking local sample...".into(),
             session_notification_status: "WTS refresh notifications: not registered.".into(),
+            startup_history: "Reading recent available Security records...".into(),
             health_events: [0; 4],
             audit_stale: false,
             recovery: Recovery::default(),
@@ -360,7 +361,7 @@ impl ActivityView {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n{}\r\n\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
+            "TRIVZOR  |  ACTIVITY AND COVERAGE\r\n\r\n             {}\r\n             Coverage: unknown. Effective audit policy and event loss are not verified.\r\n             Remote origin, screen capture and keyboard interception: unverified.\r\n             No observations does not mean no activity.\r\n             Subscription interruptions: {} | Automatic reopen attempts: {} / {}\r\n             A reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\n{}\r\n\r\n             LIVE ACTIVITY (this run)\r\n             Examined: {}   Observations: {}   Recent: {} / {}\r\n             Future events only. No persistent history or active response.\r\n\r\n",
             self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
@@ -386,17 +387,11 @@ impl ActivityView {
             HISTORY_LIMIT
         );
         for item in self.recent.iter().rev() {
-            let _ = write!(
-                text,
-                "#{}  Event {}  {:?}\r\n  Audit: {:?} | Endpoint: {:?} | Source: {:?}\r\n",
-                item.record_id,
-                item.event_id,
-                item.activity,
-                item.audit_outcome,
-                item.endpoint_hint,
-                item.source_hint
-            );
+            crate::snapshot::append_ui_observation(&mut text, item);
         }
+        text.push_str("\r\nSTARTUP HISTORY (separate bounded sample)\r\n");
+        text.push_str("May overlap live activity. Not added to live counts or used as recovery.\r\n");
+        text.push_str(&self.startup_history);
         text
     }
 }
@@ -526,6 +521,13 @@ pub(crate) fn run() -> io::Result<()> {
         Err(error) => (None, format!("Security subscription unavailable: {error}")),
     };
     let mut view = ActivityView::new(status);
+    let mut history = match start_check(crate::snapshot::startup_history_display) {
+        Ok(receiver) => Some(receiver),
+        Err(_) => {
+            view.startup_history = "Startup history unavailable (worker start failed).".into();
+            None
+        }
+    };
     let mut audit = match start_check(audit_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
@@ -573,6 +575,14 @@ pub(crate) fn run() -> io::Result<()> {
         {
             view.audit_status = status;
             audit = None;
+            dirty = true;
+        }
+        if let Some(status) = history
+            .as_ref()
+            .and_then(|receiver| poll_check(receiver, audit_deadline, "Startup history"))
+        {
+            view.startup_history = status;
+            history = None;
             dirty = true;
         }
         let mut session_hint = SESSION_HINT.replace(false);
@@ -625,7 +635,7 @@ pub(crate) fn run() -> io::Result<()> {
         // SAFETY: zero or one live borrowed signal, current thread message queue.
         // A low-frequency health check catches signaling failures; messages and
         // the subscription signal normally wake the UI immediately.
-        let base_timeout = if count == 0 && audit.is_none() && !sessions.needs_wake() {
+        let base_timeout = if count == 0 && audit.is_none() && history.is_none() && !sessions.needs_wake() {
             INFINITE
         } else {
             2000
@@ -698,7 +708,20 @@ pub(crate) fn assert_live_observation(item: Observation) {
     assert!(view.audit_status.contains("File Share:"));
     assert!(view.audit_status.contains("Detailed File Share:"));
     view.observe(item);
+    let history = start_check(crate::snapshot::startup_history_display)
+        .expect("native startup history worker")
+        .recv_timeout(Duration::from_secs(10))
+        .expect("bounded native startup history");
+    assert!(!history.contains("unavailable"), "startup history query failed");
+    if history.contains(&format!("#{id}  Event 4625")) {
+        println!("Startup history contains controlled native 4625; live counts remain separate.");
+    } else {
+        println!("Startup history controlled record INCONCLUSIVE: outside displayed sample.");
+    }
+    view.startup_history = history;
+    assert_eq!(view.observed, 1);
     let text = view.text();
+    assert!(text.contains("STARTUP HISTORY (separate bounded sample)"));
     assert!(text.contains(&format!("#{id}  Event 4625")));
     window.set_text(&text).expect("native live observation");
     // SAFETY: live same-thread child, read text length only.
@@ -805,6 +828,20 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn startup_history_is_independent_of_live_observations() {
+        let mut view = ActivityView::new("Test: coverage unknown".into());
+        view.startup_history = "Examined: 128 | Observations: 24 | Rejected: 1".into();
+        assert_eq!(view.observed, 0);
+        assert_eq!(view.examined, 0);
+        assert!(view.recent.is_empty());
+        assert_eq!(view.health_events, [0; 4]);
+        let text = view.text();
+        assert!(text.contains("LIVE ACTIVITY (this run)"));
+        assert!(text.contains("STARTUP HISTORY (separate bounded sample)"));
+        assert!(text.contains("Not added to live counts or used as recovery."));
     }
 
     #[test]

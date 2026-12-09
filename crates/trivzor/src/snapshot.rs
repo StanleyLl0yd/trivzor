@@ -1,5 +1,7 @@
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 use std::{io, ptr};
-use trivzor_core::{MAX_XML_BYTES, parse_event};
+use trivzor_core::{MAX_XML_BYTES, Observation, parse_event};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS};
 use windows_sys::Win32::System::EventLog::{
     EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection,
@@ -81,8 +83,20 @@ pub(crate) unsafe fn render_raw(event: EVT_HANDLE) -> io::Result<String> {
     String::from_utf16(&buffer[..used - 1]).map_err(io::Error::other)
 }
 
-pub fn run(quiet: bool) -> io::Result<()> {
-    const LIMIT: usize = 128;
+const SCAN_LIMIT: usize = 128;
+const STARTUP_HISTORY_LIMIT: usize = 24;
+
+struct SampleStats {
+    examined: usize,
+    observed: usize,
+    rejected: usize,
+    deadline_reached: bool,
+}
+
+fn scan(
+    deadline: Option<Instant>,
+    mut observe: impl FnMut(Observation),
+) -> io::Result<SampleStats> {
     let channel = wide("Security");
     let filter = wide(FILTER);
     // SAFETY: null session means local; UTF-16 strings remain alive across the call.
@@ -98,14 +112,27 @@ pub fn run(quiet: bool) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let query = Handle(raw);
-    println!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.");
-    let mut examined = 0;
-    let mut observed = 0;
-    let mut rejected = 0;
-    while examined < LIMIT {
+    let mut stats = SampleStats {
+        examined: 0,
+        observed: 0,
+        rejected: 0,
+        deadline_reached: false,
+    };
+    while stats.examined < SCAN_LIMIT {
+        let timeout = match deadline {
+            Some(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    stats.deadline_reached = true;
+                    break;
+                }
+                remaining.as_millis().clamp(1, 1000) as u32
+            }
+            None => 1000,
+        };
         let (mut raw_event, mut returned) = (0, 0);
         // SAFETY: query is live; array length one and writable count; bounded timeout.
-        let ok = unsafe { EvtNext(query.0, 1, &mut raw_event, 1000, 0, &mut returned) };
+        let ok = unsafe { EvtNext(query.0, 1, &mut raw_event, timeout, 0, &mut returned) };
         if ok == 0 {
             let err = io::Error::last_os_error();
             if err.raw_os_error() == Some(ERROR_NO_MORE_ITEMS as i32) {
@@ -120,39 +147,95 @@ pub fn run(quiet: bool) -> io::Result<()> {
         if returned != 1 {
             return Err(io::Error::other("unexpected event count"));
         }
-        examined += 1;
+        stats.examined += 1;
         let xml = match render(&event) {
             Ok(xml) => xml,
             Err(_) => {
-                rejected += 1;
+                stats.rejected += 1;
                 continue;
             }
         };
         match parse_event(&xml) {
             Ok(Some(item)) => {
-                observed += 1;
-                if !quiet {
-                    println!(
-                        "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
-                        item.record_id,
-                        item.event_id,
-                        item.activity,
-                        item.audit_outcome,
-                        item.endpoint_hint,
-                        item.source_hint
-                    );
-                }
+                stats.observed += 1;
+                observe(item);
             }
             Ok(None) => {}
-            Err(_) => rejected += 1,
+            Err(_) => stats.rejected += 1,
         }
     }
-    println!("examined={examined} observations={observed} rejected={rejected} limit={LIMIT}");
-    if examined == LIMIT {
+    Ok(stats)
+}
+
+pub(crate) fn append_ui_observation(text: &mut String, item: &Observation) {
+    let _ = write!(
+        text,
+        "#{}  Event {}  {:?}\r\n  Audit: {:?} | Endpoint: {:?} | Source: {:?}\r\n",
+        item.record_id,
+        item.event_id,
+        item.activity,
+        item.audit_outcome,
+        item.endpoint_hint,
+        item.source_hint
+    );
+}
+
+pub(crate) fn startup_history_display() -> String {
+    let mut entries = String::new();
+    let mut retained = 0;
+    // Keep this sample independent of the live subscription. It is not a
+    // replay or recovery operation and can overlap future observations.
+    let result = scan(Some(Instant::now() + Duration::from_secs(8)), |item| {
+        if retained < STARTUP_HISTORY_LIMIT {
+            append_ui_observation(&mut entries, &item);
+            retained += 1;
+        }
+    });
+    let stats = match result {
+        Ok(value) => value,
+        Err(error) => return format!("Startup history unavailable ({error}). Coverage unknown."),
+    };
+    let mut text = format!(
+        "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
+        stats.examined, stats.observed, stats.rejected, retained, STARTUP_HISTORY_LIMIT
+    );
+    if stats.deadline_reached || stats.rejected != 0 {
+        text.push_str("Incomplete sample: time bound or undecodable records.\r\n");
+    }
+    if stats.examined == SCAN_LIMIT || stats.observed > retained {
+        text.push_str("Bounded sample: older matching records may not be displayed.\r\n");
+    }
+    if retained == 0 {
+        text.push_str("No matching observations in sample; coverage unknown.\r\n");
+    }
+    text.push_str(&entries);
+    text
+}
+
+pub fn run(quiet: bool) -> io::Result<()> {
+    println!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.");
+    let stats = scan(None, |item| {
+        if !quiet {
+            println!(
+                "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
+                item.record_id,
+                item.event_id,
+                item.activity,
+                item.audit_outcome,
+                item.endpoint_hint,
+                item.source_hint
+            );
+        }
+    })?;
+    println!(
+        "examined={} observations={} rejected={} limit={SCAN_LIMIT}",
+        stats.examined, stats.observed, stats.rejected
+    );
+    if stats.examined == SCAN_LIMIT {
         println!("Snapshot limit reached; older matching events not examined.");
     }
     println!("Absence of observations is not proof of absence of activity.");
-    if rejected != 0 {
+    if stats.rejected != 0 {
         return Err(io::Error::other("one or more records could not be decoded"));
     }
     Ok(())
