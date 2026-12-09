@@ -23,11 +23,41 @@ struct Kind {
 }
 
 const KINDS: [Kind; 5] = [
-    Kind { provider: RCM, guid: RCM_GUID, id: 1149, en: "RCM authentication record", ru: "Запись аутентификации RCM" },
-    Kind { provider: LSM, guid: LSM_GUID, id: 21, en: "LSM session logon record", ru: "Запись входа в сеанс LSM" },
-    Kind { provider: LSM, guid: LSM_GUID, id: 23, en: "LSM session logoff record", ru: "Запись выхода из сеанса LSM" },
-    Kind { provider: LSM, guid: LSM_GUID, id: 24, en: "LSM session disconnect record", ru: "Запись отключения сеанса LSM" },
-    Kind { provider: LSM, guid: LSM_GUID, id: 25, en: "LSM session reconnect record", ru: "Запись повторного подключения LSM" },
+    Kind {
+        provider: RCM,
+        guid: RCM_GUID,
+        id: 1149,
+        en: "RCM authentication record",
+        ru: "Запись аутентификации RCM",
+    },
+    Kind {
+        provider: LSM,
+        guid: LSM_GUID,
+        id: 21,
+        en: "LSM session logon record",
+        ru: "Запись входа в сеанс LSM",
+    },
+    Kind {
+        provider: LSM,
+        guid: LSM_GUID,
+        id: 23,
+        en: "LSM session logoff record",
+        ru: "Запись выхода из сеанса LSM",
+    },
+    Kind {
+        provider: LSM,
+        guid: LSM_GUID,
+        id: 24,
+        en: "LSM session disconnect record",
+        ru: "Запись отключения сеанса LSM",
+    },
+    Kind {
+        provider: LSM,
+        guid: LSM_GUID,
+        id: 25,
+        en: "LSM session reconnect record",
+        ru: "Запись повторного подключения LSM",
+    },
 ];
 
 impl Kind {
@@ -64,7 +94,12 @@ fn sample_kind(kind: Kind, deadline: Instant) -> Count {
     let filter = wide(&kind.filter());
     // SAFETY: local read-only query; fixed channel/filter, live UTF-16 buffers.
     let raw = unsafe {
-        EvtQuery(0, channel.as_ptr(), filter.as_ptr(), EvtQueryChannelPath | EvtQueryReverseDirection)
+        EvtQuery(
+            0,
+            channel.as_ptr(),
+            filter.as_ptr(),
+            EvtQueryChannelPath | EvtQueryReverseDirection,
+        )
     };
     if raw == 0 {
         return Count::Unavailable(io::Error::last_os_error().raw_os_error());
@@ -109,17 +144,30 @@ fn line(kind: Kind, count: Count) -> String {
     let value = match count {
         Count::Exhausted(n) => n.to_string(),
         Count::Bounded => format!("{LIMIT}+"),
-        Count::Unavailable(Some(code)) => crate::trf!("unavailable (Win32 {code})", "недоступно (Win32 {code})"),
-        Count::Unavailable(None) => crate::tr!("unknown (invalid response)", "неизвестно (некорректный ответ)").into(),
-        Count::TimedOut => crate::tr!("unknown (sample deadline)", "неизвестно (лимит времени выборки)").into(),
+        Count::Unavailable(Some(code)) => {
+            crate::trf!("unavailable (Win32 {code})", "недоступно (Win32 {code})")
+        }
+        Count::Unavailable(None) => crate::tr!(
+            "unknown (invalid response)",
+            "неизвестно (некорректный ответ)"
+        )
+        .into(),
+        Count::TimedOut => crate::tr!(
+            "unknown (sample deadline)",
+            "неизвестно (лимит времени выборки)"
+        )
+        .into(),
     };
     format!("{label} ({}): {value}", kind.id)
 }
 
 fn display(counts: &[Count; 5]) -> String {
-    let rows = KINDS.into_iter().zip(counts.iter().copied())
+    let rows = KINDS
+        .into_iter()
+        .zip(counts.iter().copied())
         .map(|(kind, count)| line(kind, count))
-        .collect::<Vec<_>>().join("\r\n");
+        .collect::<Vec<_>>()
+        .join("\r\n");
     crate::trf!(
         "Terminal Services records (startup sample, v0 only, up to 8 per kind; no time window)\r\n{rows}\r\nThese are matching records, not unique sessions, remote origin, successful desktop access or verified coverage. Zero does not establish absence of activity.",
         "Записи Terminal Services (выборка при запуске, только v0, до 8 на вид; без временного окна)\r\n{rows}\r\nЭто подходящие записи, а не уникальные сеансы, удалённый источник, успешный доступ к рабочему столу или подтверждённое покрытие. Ноль не доказывает отсутствие активности."
@@ -134,8 +182,14 @@ pub(crate) fn startup_display() -> crate::localization::Localized {
 pub(crate) fn run() -> io::Result<()> {
     let counts = sample();
     println!("{}", display(&counts));
-    if counts.iter().any(|count| matches!(count, Count::Unavailable(_) | Count::TimedOut)) {
-        return Err(io::Error::other(crate::tr!("Terminal Services sample incomplete", "Выборка Terminal Services неполная")));
+    if counts
+        .iter()
+        .any(|count| matches!(count, Count::Unavailable(_) | Count::TimedOut))
+    {
+        return Err(io::Error::other(crate::tr!(
+            "Terminal Services sample incomplete",
+            "Выборка Terminal Services неполная"
+        )));
     }
     Ok(())
 }

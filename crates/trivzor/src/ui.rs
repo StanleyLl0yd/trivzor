@@ -1783,7 +1783,11 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         if let Some(status) = terminal_history.as_ref().and_then(|receiver| {
-            poll_check(receiver, audit_deadline, ("Terminal Services sample", "Выборка Terminal Services"))
+            poll_check(
+                receiver,
+                audit_deadline,
+                ("Terminal Services sample", "Выборка Terminal Services"),
+            )
         }) {
             view.terminal_history = status;
             terminal_history = None;
