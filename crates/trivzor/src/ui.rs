@@ -280,7 +280,11 @@ fn paint_control(top: HWND, child: HWND, dc: HDC) -> Option<LRESULT> {
         let themes = themes.borrow();
         let palette = themes.get(&(top as usize))?.palette.as_ref()?;
         let panel = matches!(id, STATUS_ID | METRIC_ID | CONTENT_ID);
-        let background = if panel { palette.colors.panel } else { palette.colors.canvas };
+        let background = if panel {
+            palette.colors.panel
+        } else {
+            palette.colors.canvas
+        };
         let foreground = if id == HEADING_ID {
             palette.colors.accent
         } else {
@@ -792,7 +796,9 @@ impl Window {
             )?;
         }
         THEMES.with(|themes| {
-            themes.borrow_mut().insert(window.top as usize, Appearance::default());
+            themes
+                .borrow_mut()
+                .insert(window.top as usize, Appearance::default());
         });
         child_control(
             window.top,
