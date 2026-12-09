@@ -50,12 +50,24 @@ impl Policy {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Success => "success enabled; failure not enabled",
-            Self::Failure => "failure enabled; success not enabled",
-            Self::SuccessAndFailure => "success and failure enabled",
-            Self::Disabled => "no auditing configured",
-            Self::ZeroFlags => "zero flags; effective policy unknown",
-            Self::Unknown(_) => "unknown flags",
+            Self::Success => crate::tr!(
+                "success enabled; failure not enabled",
+                "аудит успеха включён; отказов — нет"
+            ),
+            Self::Failure => crate::tr!(
+                "failure enabled; success not enabled",
+                "аудит отказов включён; успеха — нет"
+            ),
+            Self::SuccessAndFailure => crate::tr!(
+                "success and failure enabled",
+                "аудит успеха и отказов включён"
+            ),
+            Self::Disabled => crate::tr!("no auditing configured", "аудит не настроен"),
+            Self::ZeroFlags => crate::tr!(
+                "zero flags; effective policy unknown",
+                "нулевые флаги; действующая политика неизвестна"
+            ),
+            Self::Unknown(_) => crate::tr!("unknown flags", "неизвестные флаги"),
         }
     }
 }
@@ -97,56 +109,96 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
 }
 
 pub(crate) struct Snapshot {
-    lines: [String; 4],
+    policies: [Result<Policy, Option<i32>>; 4],
     incomplete: bool,
 }
 
 impl Snapshot {
     pub(crate) fn display(&self) -> String {
-        format!(
+        crate::trf!(
             "System audit policy (startup snapshot):\r\n{}\r\n{}",
-            self.lines.join("\r\n"),
+            "Системная политика аудита (при запуске):\r\n{}\r\n{}",
+            self.lines().join("\r\n"),
             if self.incomplete {
-                "Some policy responses unavailable or unknown."
+                crate::tr!(
+                    "Some policy responses unavailable or unknown.",
+                    "Часть данных политики недоступна или неизвестна."
+                )
             } else {
-                "Policy response read; effective policy and delivery unknown."
+                crate::tr!(
+                    "Policy response read; effective policy and delivery unknown.",
+                    "Политика прочитана; действующая политика и доставка событий неизвестны."
+                )
             }
         )
     }
 }
 
-pub(crate) fn snapshot() -> Snapshot {
-    let mut incomplete = false;
-    let lines = SUBCATEGORIES.map(|(name, subcategory)| match query(&subcategory) {
-        Ok(Policy::Unknown(flags)) => {
-            incomplete = true;
-            format!("{name}: unknown flags ({flags:#010x})")
-        }
-        Ok(policy) => format!("{name}: {}", policy.label()),
-        Err(error) => {
-            incomplete = true;
-            match error.raw_os_error() {
-                Some(code) => format!("{name}: unavailable (Win32 {code})"),
-                None => format!("{name}: unknown (invalid policy response)"),
+impl Snapshot {
+    fn lines(&self) -> [String; 4] {
+        let russian = [
+            "Вход в систему",
+            "Другие события входа и выхода",
+            "Общий файловый ресурс",
+            "Подробный аудит общего ресурса",
+        ];
+        std::array::from_fn(|index| {
+            let name = crate::localization::current().text(SUBCATEGORIES[index].0, russian[index]);
+            match self.policies[index] {
+                Ok(Policy::Unknown(flags)) => crate::trf!(
+                    "{name}: unknown flags ({flags:#010x})",
+                    "{name}: неизвестные флаги ({flags:#010x})"
+                ),
+                Ok(policy) => format!("{name}: {}", policy.label()),
+                Err(Some(code)) => crate::trf!(
+                    "{name}: unavailable (Win32 {code})",
+                    "{name}: недоступно (Win32 {code})"
+                ),
+                Err(None) => crate::trf!(
+                    "{name}: unknown (invalid policy response)",
+                    "{name}: неизвестно (некорректный ответ политики)"
+                ),
             }
-        }
-    });
-    Snapshot { lines, incomplete }
+        })
+    }
+}
+
+pub(crate) fn snapshot() -> Snapshot {
+    let policies = SUBCATEGORIES
+        .map(|(_, subcategory)| query(&subcategory).map_err(|error| error.raw_os_error()));
+    let incomplete = policies
+        .iter()
+        .any(|result| matches!(result, Err(_) | Ok(Policy::Unknown(_))));
+    Snapshot {
+        policies,
+        incomplete,
+    }
 }
 
 pub(crate) fn run() -> io::Result<()> {
     println!(
-        "M0 system audit policy snapshot; effective per-user policy and event delivery unknown."
+        "{}",
+        crate::tr!(
+            "M0 system audit policy snapshot; effective per-user policy and event delivery unknown.",
+            "M0: снимок системной политики аудита; действующая политика пользователя и доставка событий неизвестны."
+        )
     );
     let snapshot = snapshot();
-    for line in &snapshot.lines {
+    for line in snapshot.lines() {
         println!("{line}");
     }
-    println!("Policy availability is not detection coverage. No settings changed.");
+    println!(
+        "{}",
+        crate::tr!(
+            "Policy availability is not detection coverage. No settings changed.",
+            "Доступность политики не означает подтверждённое покрытие. Настройки не изменены."
+        )
+    );
     if snapshot.incomplete {
-        return Err(io::Error::other(
+        return Err(io::Error::other(crate::tr!(
             "system audit policy incomplete or unknown",
-        ));
+            "Данные системной политики аудита неполны или неизвестны"
+        )));
     }
     Ok(())
 }

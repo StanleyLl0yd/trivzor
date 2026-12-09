@@ -35,3 +35,7 @@ The tray icon is yellow with an exclamation badge because coverage is incomplete
 The bottom status strip reports Standard (not elevated), Elevated (administrator), or Elevation unknown for the actual process. This does not guarantee permission to read Security. Both ordinary and administrator launches were functionally accepted; the improved privilege label and typography require client visual acceptance.
 
 В нижней строке отображается фактический статус токена процесса: обычный запуск (без повышения), повышенные права или неизвестно. Это не гарантия доступа к журналу Security.
+
+Language defaults to the current Windows display UI language: Russian on Russian Windows, English otherwise. For an explicit temporary override, launch with --lang=en, --lang=ru or --lang=system as the first argument (GUI or CLI). The launch override is temporary. Explicit choices using the language and theme buttons are saved for the current Windows user; the interface changes immediately without stopping monitoring. Technical identifiers and counts-only keys stay stable.
+
+Язык по умолчанию соответствует языку интерфейса Windows: русский для русскоязычной системы, английский для остальных. Для разового выбора языка укажите первым аргументом --lang=en, --lang=ru или --lang=system. Параметр запуска действует только на этот запуск. Кнопки языка и темы сохраняют выбор текущего пользователя и применяют его сразу, без перезапуска мониторинга. Технические идентификаторы и ключи режима --counts-only не переводятся.

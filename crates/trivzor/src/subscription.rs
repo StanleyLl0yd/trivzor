@@ -289,7 +289,13 @@ impl Subscription {
 
 pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
     let subscription = Subscription::open()?;
-    println!("M0 live subscription; future matching events only; audit and loss coverage unknown.");
+    println!(
+        "{}",
+        crate::tr!(
+            "M0 live subscription; future matching events only; audit and loss coverage unknown.",
+            "M0: текущая подписка; только новые подходящие события. Покрытие аудита и потери неизвестны."
+        )
+    );
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut examined = 0u64;
     let mut observed = 0u64;
@@ -305,7 +311,13 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
             Read::Observed(item) => {
                 examined = examined.saturating_add(1);
                 observed = observed.saturating_add(1);
-                if !quiet {
+                if !quiet
+                    && crate::localization::current() == crate::localization::Language::Russian
+                {
+                    let mut text = String::new();
+                    crate::snapshot::append_ui_observation(&mut text, &item);
+                    print!("{text}");
+                } else if !quiet {
                     println!(
                         "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
                         item.record_id,
@@ -320,13 +332,20 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
         }
     }
     let pending = subscription.finish()?;
-    println!(
-        "live interval ended; examined={examined} observations={observed}; rejected={rejected}; pending at cutoff={pending}; coverage unknown"
-    );
+    if !quiet && crate::localization::current() == crate::localization::Language::Russian {
+        println!(
+            "Интервал завершён; проверено: {examined}; наблюдений: {observed}; отклонено: {rejected}; осталось необработанных: {pending}; покрытие неизвестно"
+        );
+    } else {
+        println!(
+            "live interval ended; examined={examined} observations={observed}; rejected={rejected}; pending at cutoff={pending}; coverage unknown"
+        );
+    }
     if pending != 0 || rejected != 0 {
-        return Err(io::Error::other(
+        return Err(io::Error::other(crate::tr!(
             "interval incomplete: rejected or unprocessed records",
-        ));
+            "Интервал неполный: есть отклонённые или необработанные записи"
+        )));
     }
     Ok(())
 }

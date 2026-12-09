@@ -139,9 +139,14 @@ impl Snapshot {
     }
 
     fn display(&self) -> String {
-        format!(
+        crate::trf!(
             "RDP sessions (sampled state): active RDP={} | disconnected RDP protocol={} | active console={} | other={} | unknown={}\r\nVisible sessions only; last sample, not continuous or complete coverage.",
-            self.active_rdp, self.disconnected_rdp, self.active_console, self.other, self.unknown
+            "RDP-сеансы (последняя выборка): активные RDP={} | отключённые RDP={} | активная консоль={} | другие={} | неизвестные={}\r\nТолько видимые сеансы; выборка не является непрерывным или полным покрытием.",
+            self.active_rdp,
+            self.disconnected_rdp,
+            self.active_console,
+            self.other,
+            self.unknown
         )
     }
 }
@@ -181,28 +186,46 @@ fn snapshot() -> io::Result<Snapshot> {
     Ok(result)
 }
 
-pub(crate) fn sample_display() -> String {
-    match snapshot() {
+pub(crate) fn sample_display() -> crate::localization::Localized {
+    let sample = snapshot();
+    crate::localization::Localized::render(|| match &sample {
         Ok(value) => value.display(),
         Err(error) => {
-            format!("RDP sessions (sampled state): unavailable ({error}). Coverage unknown.")
+            crate::trf!(
+                "RDP sessions (sampled state): unavailable ({error}). Coverage unknown.",
+                "RDP-сеансы: данные недоступны ({error}). Покрытие неизвестно."
+            )
         }
-    }
+    })
 }
 
 pub(crate) fn run() -> io::Result<()> {
     println!(
-        "M0 local WTS session snapshot; not continuous monitoring or remote-host attribution."
+        "{}",
+        crate::tr!(
+            "M0 local WTS session snapshot; not continuous monitoring or remote-host attribution.",
+            "M0: локальная выборка сеансов WTS; не непрерывный мониторинг и не определение удалённого узла."
+        )
     );
     let result = snapshot()?;
-    println!("{}", result.counts());
+    if crate::localization::current() == crate::localization::Language::Russian {
+        println!("{}", result.display());
+        println!("Проверено: {} | Лимит: {LIMIT}", result.examined);
+    } else {
+        println!("{}", result.counts());
+    }
     println!(
-        "Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained."
+        "{}",
+        crate::tr!(
+            "Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained.",
+            "Только видимые сеансы, протокол и состояние на момент выборки; покрытие неизвестно. Данные пользователя и клиента не сохраняются."
+        )
     );
     if result.unknown != 0 {
-        return Err(io::Error::other(
+        return Err(io::Error::other(crate::tr!(
             "one or more session classifications unknown",
-        ));
+            "Не удалось классифицировать один или несколько сеансов"
+        )));
     }
     Ok(())
 }

@@ -235,59 +235,150 @@ fn scan(
     Ok(stats)
 }
 
-pub(crate) fn append_ui_observation(text: &mut String, item: &Observation) {
-    let _ = write!(
-        text,
-        "#{}  Event {}  {:?}\r\n  Audit: {:?} | Endpoint: {:?} | Source: {:?}\r\n",
-        item.record_id,
-        item.event_id,
-        item.activity,
-        item.audit_outcome,
-        item.endpoint_hint,
-        item.source_hint
-    );
+fn activity_label(
+    language: crate::localization::Language,
+    value: &trivzor_core::Activity,
+) -> &'static str {
+    use trivzor_core::Activity::*;
+    let (en, ru) = match value {
+        NetworkLogonSucceeded => ("NetworkLogonSucceeded", "Успешный сетевой вход"),
+        NetworkLogonFailed => ("NetworkLogonFailed", "Неудачный сетевой вход"),
+        RemoteInteractiveLogonSucceeded => (
+            "RemoteInteractiveLogonSucceeded",
+            "Успешный удалённый интерактивный вход",
+        ),
+        RemoteInteractiveLogonFailed => (
+            "RemoteInteractiveLogonFailed",
+            "Неудачный удалённый интерактивный вход",
+        ),
+        ShareAuditEvent => ("ShareAuditEvent", "Событие аудита общего ресурса"),
+        ShareAccessCheck => ("ShareAccessCheck", "Проверка доступа к общему ресурсу"),
+        SessionReconnected => ("SessionReconnected", "Повторное подключение сеанса"),
+        SessionDisconnected => ("SessionDisconnected", "Отключение сеанса"),
+        AuditPolicyChanged => ("AuditPolicyChanged", "Изменение политики аудита"),
+        AuditLogCleared => ("AuditLogCleared", "Очистка журнала аудита"),
+        AuditEventsDropped => ("AuditEventsDropped", "Потеря событий аудита"),
+        EventLogShutdown => ("EventLogShutdown", "Остановка службы журнала событий"),
+    };
+    language.text(en, ru)
 }
 
-pub(crate) fn startup_history_display() -> String {
-    let mut entries = String::new();
-    let mut retained = 0;
+fn observation_text(language: crate::localization::Language, item: &Observation) -> String {
+    use trivzor_core::{AuditOutcome, EndpointHint, SourceHint};
+    let activity = activity_label(language, &item.activity);
+    let audit = match item.audit_outcome {
+        AuditOutcome::Success => language.text("Success", "Успех"),
+        AuditOutcome::Failure => language.text("Failure", "Отказ"),
+        AuditOutcome::Unknown => language.text("Unknown", "Неизвестно"),
+    };
+    let endpoint = match item.endpoint_hint {
+        EndpointHint::RemoteRegistryPipe => {
+            language.text("RemoteRegistryPipe", "Канал Remote Registry")
+        }
+        EndpointHint::LegacyEventLogPipe => language.text("LegacyEventLogPipe", "Канал Event Log"),
+        EndpointHint::None => language.text("None", "Нет данных"),
+    };
+    let source = match item.source_hint {
+        SourceHint::Loopback => language.text("Loopback", "Loopback"),
+        SourceHint::NonLoopbackAddress => language.text("NonLoopbackAddress", "Адрес вне loopback"),
+        SourceHint::Unknown => language.text("Unknown", "Неизвестно"),
+    };
+    format!(
+        "#{}  {} {}  {}\r\n  {}: {} | {}: {} | {}: {}\r\n",
+        item.record_id,
+        language.text("Event", "Событие"),
+        item.event_id,
+        activity,
+        language.text("Audit", "Аудит"),
+        audit,
+        language.text("Endpoint", "Конечная точка"),
+        endpoint,
+        language.text("Source", "Признак источника"),
+        source,
+    )
+}
+
+pub(crate) fn append_ui_observation(text: &mut String, item: &Observation) {
+    text.push_str(&observation_text(crate::localization::current(), item));
+}
+
+pub(crate) fn startup_history_display() -> crate::localization::Localized {
+    let mut entries = Vec::with_capacity(STARTUP_HISTORY_LIMIT);
     // Keep this sample independent of the live subscription. It is not a
     // replay or recovery operation and can overlap future observations.
     let result = scan(Some(Instant::now() + Duration::from_secs(8)), |item| {
-        if retained < STARTUP_HISTORY_LIMIT {
-            append_ui_observation(&mut entries, &item);
-            retained += 1;
+        if entries.len() < STARTUP_HISTORY_LIMIT {
+            entries.push(item);
         }
     });
     let stats = match result {
         Ok(value) => value,
-        Err(error) => return format!("Startup history unavailable ({error}). Coverage unknown."),
+        Err(error) => {
+            return crate::localized!(
+                "Startup history unavailable ({error}). Coverage unknown.",
+                "История при запуске недоступна ({error}). Покрытие неизвестно."
+            );
+        }
     };
-    let mut text = format!(
-        "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
-        stats.examined, stats.observed, stats.rejected, retained, STARTUP_HISTORY_LIMIT
-    );
-    if stats.deadline_reached || stats.rejected != 0 {
-        text.push_str("Incomplete sample: time bound or undecodable records.\r\n");
-    }
-    let _ = write!(text, "Ignored: {}\r\n", stats.ignored);
-    if stats.rejected != 0 {
-        stats.append_rejection_details(&mut text);
-    }
-    if stats.examined == SCAN_LIMIT || stats.observed > retained {
-        text.push_str("Bounded sample: older matching records may not be displayed.\r\n");
-    }
-    if retained == 0 {
-        text.push_str("No matching observations in sample; coverage unknown.\r\n");
-    }
-    text.push_str(&entries);
-    text
+    let retained = entries.len();
+    crate::localization::Localized::render(|| {
+        let mut text = crate::trf!(
+            "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
+            "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
+            stats.examined,
+            stats.observed,
+            stats.rejected,
+            retained,
+            STARTUP_HISTORY_LIMIT
+        );
+        if stats.deadline_reached || stats.rejected != 0 {
+            text.push_str(crate::tr!(
+                "Incomplete sample: time bound or undecodable records.\r\n",
+                "Неполная выборка: достигнут лимит времени или есть нераспознанные записи.\r\n"
+            ));
+        }
+        text.push_str(&crate::trf!(
+            "Ignored: {}\r\n",
+            "Пропущено: {}\r\n",
+            stats.ignored
+        ));
+        if stats.rejected != 0 {
+            stats.append_rejection_details(&mut text);
+        }
+        if stats.examined == SCAN_LIMIT || stats.observed > retained {
+            text.push_str(crate::tr!(
+                "Bounded sample: older matching records may not be displayed.\r\n",
+                "Ограниченная выборка: более ранние подходящие записи могут не отображаться.\r\n"
+            ));
+        }
+        if retained == 0 {
+            text.push_str(crate::tr!(
+                "No matching observations in sample; coverage unknown.\r\n",
+                "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"
+            ));
+        }
+        for item in &entries {
+            append_ui_observation(&mut text, item);
+        }
+        text
+    })
 }
 
 pub fn run(quiet: bool) -> io::Result<()> {
-    println!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.");
+    println!(
+        "{}",
+        crate::tr!(
+            "M0 read-only snapshot; not continuous monitoring; audit coverage unknown.",
+            "M0: выборка только для чтения; не непрерывный мониторинг. Покрытие аудита неизвестно."
+        )
+    );
     let stats = scan(None, |item| {
-        if !quiet {
+        if !quiet && crate::localization::current() == crate::localization::Language::Russian {
+            print!(
+                "{}",
+                observation_text(crate::localization::current(), &item)
+            );
+        } else if !quiet {
             println!(
                 "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
                 item.record_id,
@@ -299,20 +390,48 @@ pub fn run(quiet: bool) -> io::Result<()> {
             );
         }
     })?;
-    println!(
-        "examined={} observations={} rejected={} limit={SCAN_LIMIT}",
-        stats.examined, stats.observed, stats.rejected
-    );
-    if stats.examined == SCAN_LIMIT {
-        println!("Snapshot limit reached; older matching events not examined.");
+    let russian_human =
+        !quiet && crate::localization::current() == crate::localization::Language::Russian;
+    if russian_human {
+        println!(
+            "Проверено: {} | Наблюдений: {} | Отклонено: {} | Лимит: {SCAN_LIMIT}",
+            stats.examined, stats.observed, stats.rejected
+        );
+    } else {
+        println!(
+            "examined={} observations={} rejected={} limit={SCAN_LIMIT}",
+            stats.examined, stats.observed, stats.rejected
+        );
     }
-    println!("ignored={}", stats.ignored);
+    if stats.examined == SCAN_LIMIT {
+        println!(
+            "{}",
+            crate::tr!(
+                "Snapshot limit reached; older matching events not examined.",
+                "Достигнут лимит выборки; более ранние подходящие записи не проверены."
+            )
+        );
+    }
+    if russian_human {
+        println!("Пропущено: {}", stats.ignored);
+    } else {
+        println!("ignored={}", stats.ignored);
+    }
     let mut details = String::new();
     stats.append_rejection_details(&mut details);
     print!("{details}");
-    println!("Absence of observations is not proof of absence of activity.");
+    println!(
+        "{}",
+        crate::tr!(
+            "Absence of observations is not proof of absence of activity.",
+            "Отсутствие наблюдений не доказывает отсутствие активности."
+        )
+    );
     if stats.rejected != 0 {
-        return Err(io::Error::other("one or more records could not be decoded"));
+        return Err(io::Error::other(crate::tr!(
+            "one or more records could not be decoded",
+            "не удалось распознать одну или несколько записей"
+        )));
     }
     Ok(())
 }
@@ -321,6 +440,24 @@ pub fn run(quiet: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn localized_observation_retains_ids_and_distinguishes_hints() {
+        let item = Observation {
+            record_id: 42,
+            event_id: 4624,
+            activity: trivzor_core::Activity::NetworkLogonSucceeded,
+            audit_outcome: trivzor_core::AuditOutcome::Success,
+            endpoint_hint: trivzor_core::EndpointHint::None,
+            source_hint: trivzor_core::SourceHint::NonLoopbackAddress,
+        };
+        let english = observation_text(crate::localization::Language::English, &item);
+        let russian = observation_text(crate::localization::Language::Russian, &item);
+        assert!(english.contains("#42  Event 4624  NetworkLogonSucceeded"));
+        assert!(russian.contains("#42  Событие 4624  Успешный сетевой вход"));
+        assert!(russian.contains("Адрес вне loopback"));
+        assert!(!russian.contains("Удалённый хост"));
+    }
 
     #[test]
     fn rejection_diagnostics_are_fixed_aggregate_buckets() {

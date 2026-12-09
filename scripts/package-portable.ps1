@@ -153,8 +153,14 @@ try {
     Write-Output "Extracted GUI and CLI: Windows version metadata verified ($version)."
     $reported = & $unpackedCli --version
     if ($LASTEXITCODE -ne 0 -or $reported -ne "Trivzor $version") { throw 'Packaged version smoke failed' }
-    & $unpackedCli health
+    & $unpackedCli --lang=en health
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only health smoke failed' }
+    $localizedHealth = @(& $unpackedCli --lang=ru health)
+    if ($LASTEXITCODE -ne 0 -or ($localizedHealth -join "`n") -notmatch 'Снимок|снимок системной политики аудита' -or
+        ($localizedHealth -join "`n") -notmatch 'Вход в систему:') {
+        throw 'Packaged Russian health presentation failed'
+    }
+    Write-Output 'Extracted CLI: explicit Russian and English health presentation verified.'
     & $unpackedCli sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only
@@ -179,6 +185,8 @@ public static class TrivzorIconGate {
     }
     [DllImport("user32.dll", ExactSpelling = true)]
     public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    public static extern ushort GetUserDefaultUILanguage();
 }
 '@
     if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
@@ -194,37 +202,48 @@ public static class TrivzorIconGate {
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
     # This is a disposable CI process; forced cleanup is a failure, not PASS.
-    $process = Start-Process -FilePath $unpackedExe -WorkingDirectory $unpack -PassThru
-    try {
-        $deadline = [Diagnostics.Stopwatch]::StartNew()
-        $ready = $false
-        while ($deadline.Elapsed.TotalSeconds -lt 15) {
-            $process.Refresh()
-            if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
-            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
-                $process.MainWindowTitle -eq 'Trivzor | Activity and coverage (M0)') {
-                $ready = $true
-                break
+    $englishTitle = 'Trivzor | Activity and coverage (M0)'
+    $russianTitle = 'Trivzor | Активность и покрытие (M0)'
+    $defaultTitle = if (([TrivzorIconGate]::GetUserDefaultUILanguage() -band 0x3ff) -eq 0x19) { $russianTitle } else { $englishTitle }
+    foreach ($case in @(
+        @{ Argument = $null; Title = $defaultTitle },
+        @{ Argument = '--lang=ru'; Title = $russianTitle }
+    )) {
+        $launch = @{ FilePath = $unpackedExe; WorkingDirectory = $unpack; PassThru = $true }
+        if ($case.Argument) { $launch.ArgumentList = @($case.Argument) }
+        $process = Start-Process @launch
+        try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            $ready = $false
+            while ($deadline.Elapsed.TotalSeconds -lt 15) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
+                    $process.MainWindowTitle -eq $case.Title) {
+                    $ready = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
             }
-            Start-Sleep -Milliseconds 100
+            if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+            if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
+                [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
+                throw 'Packaged window lacks native large or small icon'
+            }
+            Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
+            if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
+            if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
+            if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
+            Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
+        } finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
+            }
+            $process.Dispose()
         }
-        if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
-        if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
-            [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
-            throw 'Packaged window lacks native large or small icon'
-        }
-        Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
-        if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
-        if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
-        if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
-        Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
-    } finally {
-        if (-not $process.HasExited) {
-            $process.Kill()
-            if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
-        }
-        $process.Dispose()
     }
+    Write-Output 'Extracted GUI: Windows UI-language default and explicit Russian launch verified.'
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
     Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
