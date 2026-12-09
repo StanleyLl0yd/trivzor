@@ -41,10 +41,72 @@ pub enum SourceHint {
     Unknown,
 }
 
+/// Validated UTC log-record time, truncated to seconds. Not action time,
+/// receipt time, a trusted clock, or an attribution/correlation guarantee.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoggedUtc([u8; 20]);
+
+impl LoggedUtc {
+    pub fn parse(value: &str) -> Option<Self> {
+        let bytes = value.as_bytes();
+        // Windows UTC rendering: YYYY-MM-DDTHH:MM:SS[.fraction]Z.
+        // Unsupported representations remain unknown. Never retain raw input.
+        if !(20..=30).contains(&bytes.len())
+            || bytes.last() != Some(&b'Z')
+            || bytes[4] != b'-'
+            || bytes[7] != b'-'
+            || bytes[10] != b'T'
+            || bytes[13] != b':'
+            || bytes[16] != b':'
+        {
+            return None;
+        }
+        if bytes.len() != 20
+            && (bytes.len() < 22
+                || bytes[19] != b'.'
+                || !bytes[20..bytes.len() - 1].iter().all(u8::is_ascii_digit))
+        {
+            return None;
+        }
+        let number = |start: usize, end: usize| {
+            bytes[start..end].iter().try_fold(0u32, |value, digit| {
+                digit.is_ascii_digit().then(|| value * 10 + u32::from(*digit - b'0'))
+            })
+        };
+        let year = number(0, 4)?;
+        let month = number(5, 7)?;
+        let day = number(8, 10)?;
+        let hour = number(11, 13)?;
+        let minute = number(14, 16)?;
+        let second = number(17, 19)?;
+        let leap = year.is_multiple_of(4)
+            && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let days = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap => 29,
+            2 => 28,
+            _ => return None,
+        };
+        if year == 0 || day == 0 || day > days || hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+        let mut canonical = [b'Z'; 20];
+        canonical[..19].copy_from_slice(&bytes[..19]);
+        Some(Self(canonical))
+    }
+
+    pub fn as_str(&self) -> &str {
+        // Only validated ASCII digits and fixed delimiters can enter this type.
+        std::str::from_utf8(&self.0).expect("validated UTC timestamp")
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Observation {
     pub record_id: u64,
     pub event_id: u32,
+    pub logged_utc: Option<LoggedUtc>,
     pub activity: Activity,
     pub audit_outcome: AuditOutcome,
     pub endpoint_hint: EndpointHint,
@@ -277,6 +339,10 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
     Ok(Some(Observation {
         record_id,
         event_id,
+        logged_utc: child(system, "TimeCreated")
+            .filter(|node| node.children().next().is_none())
+            .and_then(|node| node.attribute("SystemTime"))
+            .and_then(LoggedUtc::parse),
         activity,
         audit_outcome: audit_outcome(system),
         endpoint_hint: endpoint_hint(root, event_id),
@@ -318,6 +384,34 @@ mod tests {
             rejection_metadata(&xml.replace("<Version>2", "<Version>private")),
             (0, 4)
         );
+    }
+
+    #[test]
+    fn logged_time_is_optional_validated_and_not_attribution() {
+        let xml = fixture(4624, "3");
+        assert!(parse_event(&xml).unwrap().unwrap().logged_utc.is_none());
+        for stamp in ["2024-02-29T23:59:59Z", "2024-02-29T23:59:59.1234567Z"] {
+            let dated = xml.replace("</System>", &format!(r#"<TimeCreated SystemTime="{stamp}"/></System>"#));
+            let result = parse_event(&dated).unwrap().unwrap();
+            assert_eq!(result.logged_utc.unwrap().as_str(), "2024-02-29T23:59:59Z");
+            assert_eq!(result.activity, Activity::NetworkLogonSucceeded);
+            assert_eq!(result.source_hint, SourceHint::Unknown);
+            let duplicate = dated.replace("</System>", r#"<TimeCreated SystemTime="2024-01-01T00:00:00Z"/></System>"#);
+            assert!(parse_event(&duplicate).unwrap().unwrap().logged_utc.is_none());
+        }
+        for invalid in [
+            "2023-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2024-04-31T00:00:00Z",
+            "0000-01-01T00:00:00Z", "2024-01-00T00:00:00Z", "2024-13-01T00:00:00Z",
+            "2024-01-01T24:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:60Z",
+            "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00.1234567890Z",
+            "2024-01-01T00:00:00+01:00", "2024-01-01T00:00:00", "2024-01-01T00:00:00.privateZ",
+            "2024-01-01T00:00:00.éZ",
+        ] {
+            assert_eq!(LoggedUtc::parse(invalid), None);
+            let dated = xml.replace("</System>", &format!(r#"<TimeCreated SystemTime="{invalid}"/></System>"#));
+            assert!(parse_event(&dated).unwrap().unwrap().logged_utc.is_none());
+        }
+        assert!(LoggedUtc::parse("2000-02-29T00:00:00Z").is_some());
     }
 
     #[test]
