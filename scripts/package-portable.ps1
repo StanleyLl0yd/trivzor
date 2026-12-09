@@ -165,6 +165,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
     & $unpackedCli --lang=en sessions-watch 1
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services subscription smoke failed' }
+    & $unpackedCli --lang=en smb-sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged SMB server session sample smoke failed' }
     & $unpackedCli sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only

@@ -234,6 +234,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Terminal Services future-only subscription unavailable' }
           $lines | Write-Output
           if (@($lines | Where-Object { $_ -match '^.+ \((1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 5) { throw 'Terminal Services future-only status missing' }
+      - name: Read-only SMB server session sample and controlled loopback open
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./scripts/test-smb-session-sample.ps1 -CliPath .\target\debug\trivzor.exe
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh
