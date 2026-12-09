@@ -74,7 +74,7 @@ jobs:
       - name: Read-only system audit policy diagnostic
         shell: pwsh
         run: |
-          $lines = @(& .\target\debug\trivzor.exe health)
+          $lines = @(& .\target\debug\trivzor.exe --lang=en health)
           if ($LASTEXITCODE -ne 0) { throw 'System audit policy inspection unavailable or invalid' }
           $lines | Write-Output
           $categories = [ordered]@{

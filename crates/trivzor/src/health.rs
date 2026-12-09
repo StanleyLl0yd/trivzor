@@ -148,7 +148,7 @@ pub(crate) fn run() -> io::Result<()> {
     println!("{}", crate::tr!("Policy availability is not detection coverage. No settings changed.", "Доступность политики не означает подтверждённое покрытие. Настройки не изменены."));
     if snapshot.incomplete {
         return Err(io::Error::other(
-            "system audit policy incomplete or unknown",
+            crate::tr!("system audit policy incomplete or unknown", "Данные системной политики аудита неполны или неизвестны"),
         ));
     }
     Ok(())

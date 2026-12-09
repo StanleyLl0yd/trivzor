@@ -196,7 +196,7 @@ pub(crate) fn run() -> io::Result<()> {
     println!("{}", crate::tr!("Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained.", "Только видимые сеансы, протокол и состояние на момент выборки; покрытие неизвестно. Данные пользователя и клиента не сохраняются."));
     if result.unknown != 0 {
         return Err(io::Error::other(
-            "one or more session classifications unknown",
+            crate::tr!("one or more session classifications unknown", "Не удалось классифицировать один или несколько сеансов"),
         ));
     }
     Ok(())

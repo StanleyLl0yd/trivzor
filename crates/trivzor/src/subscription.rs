@@ -305,7 +305,11 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
             Read::Observed(item) => {
                 examined = examined.saturating_add(1);
                 observed = observed.saturating_add(1);
-                if !quiet {
+                if !quiet && crate::localization::current() == crate::localization::Language::Russian {
+                    let mut text = String::new();
+                    crate::snapshot::append_ui_observation(&mut text, &item);
+                    print!("{text}");
+                } else if !quiet {
                     println!(
                         "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
                         item.record_id,
@@ -325,7 +329,7 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
     );
     if pending != 0 || rejected != 0 {
         return Err(io::Error::other(
-            "interval incomplete: rejected or unprocessed records",
+            crate::tr!("interval incomplete: rejected or unprocessed records", "Интервал неполный: есть отклонённые или необработанные записи"),
         ));
     }
     Ok(())

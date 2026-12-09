@@ -22,6 +22,7 @@ use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcessToken};
+use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -227,7 +228,7 @@ impl Appearance {
 
     fn label(&self) -> String {
         if self.choice != Theme::System && self.palette.is_none() {
-            crate::trf!("{} (system fallback)", "{} (системные цвета)", self.choice.label())
+            crate::tr!("Theme: System (fallback)", "Тема: системная (резерв)").to_owned()
         } else {
             self.choice.label().to_owned()
         }

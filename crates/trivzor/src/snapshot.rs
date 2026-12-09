@@ -322,7 +322,9 @@ pub(crate) fn startup_history_display() -> String {
 pub fn run(quiet: bool) -> io::Result<()> {
     println!("{}", crate::tr!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.", "M0: выборка только для чтения; не непрерывный мониторинг. Покрытие аудита неизвестно."));
     let stats = scan(None, |item| {
-        if !quiet {
+        if !quiet && crate::localization::current() == crate::localization::Language::Russian {
+            print!("{}", observation_text(crate::localization::current(), &item));
+        } else if !quiet {
             println!(
                 "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
                 item.record_id,
@@ -347,7 +349,7 @@ pub fn run(quiet: bool) -> io::Result<()> {
     print!("{details}");
     println!("{}", crate::tr!("Absence of observations is not proof of absence of activity.", "Отсутствие наблюдений не доказывает отсутствие активности."));
     if stats.rejected != 0 {
-        return Err(io::Error::other("one or more records could not be decoded"));
+        return Err(io::Error::other(crate::tr!("one or more records could not be decoded", "не удалось распознать одну или несколько записей")));
     }
     Ok(())
 }
