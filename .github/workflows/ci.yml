@@ -252,6 +252,9 @@ jobs:
           } finally {
             Remove-Item Env:TRIVZOR_CI_DXGI_KEYWORD -ErrorAction SilentlyContinue
           }
+      - name: Hosted SCM service lifecycle fixture
+        shell: pwsh
+        run: ./scripts/test-service-fixture.ps1
       - name: Build and verify disposable portable test package
         if: runner.environment == 'github-hosted'
         shell: pwsh
