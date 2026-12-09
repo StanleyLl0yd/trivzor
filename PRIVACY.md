@@ -19,3 +19,5 @@ Bounded event-time candidate: retain only the validated UTC log-record timestamp
 Terminal Services history candidate counts only handles returned by exact fixed local channel/provider/version/event filters. No rendering of headers or payloads, user/address/session IDs, timestamps, record IDs or private content from these channels; only bounded category counts and unavailable states in memory and UI/CLI.
 
 Terminal Services live candidate handles only fixed-filter callback action and borrowed nonzero handle validity; no render, handle retention, raw record headers, payloads, usernames, addresses, timestamps, identifiers or session correlation. Only fixed per-kind counters/native status in memory and UI/CLI.
+
+Local SMB server-session candidate requests only NetSessionEnum level 0; returned client-name buffer is never dereferenced or retained, immediately freed even on partial result. Only returned entry count and sample status are displayed. No usernames, addresses, filenames, file content, session IDs, share enumeration, network connection or stored history in production.

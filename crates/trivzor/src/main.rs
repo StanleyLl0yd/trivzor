@@ -21,6 +21,8 @@ mod service;
 #[cfg(windows)]
 mod sessions;
 #[cfg(windows)]
+mod smb_sessions;
+#[cfg(windows)]
 mod snapshot;
 #[cfg(windows)]
 mod source_health;
@@ -95,6 +97,7 @@ fn main() -> std::process::ExitCode {
     let desktop = args.is_empty() || args == ["ui"];
     let health = args == ["health"];
     let sessions = args == ["sessions"];
+    let smb_sessions = args == ["smb-sessions"];
     let terminal_history = args == ["sessions-history"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
     #[cfg(all(windows, feature = "ci-privacy-probe"))]
@@ -139,6 +142,7 @@ fn main() -> std::process::ExitCode {
         && !snapshot
         && !health
         && !sessions
+        && !smb_sessions
         && !terminal_history
         && terminal_seconds.is_none()
         && seconds.is_none()
@@ -146,8 +150,8 @@ fn main() -> std::process::ExitCode {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | smb-sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | smb-sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -161,6 +165,8 @@ fn main() -> std::process::ExitCode {
             health::run()
         } else if sessions {
             sessions::run()
+        } else if smb_sessions {
+            smb_sessions::run()
         } else if terminal_history {
             terminal_history::run()
         } else if let Some(seconds) = terminal_seconds {
