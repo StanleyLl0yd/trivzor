@@ -8,6 +8,8 @@ mod dxgi_sensor;
 #[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
 mod etw_probe;
 #[cfg(windows)]
+mod dpi;
+#[cfg(windows)]
 mod health;
 mod localization;
 #[cfg(windows)]

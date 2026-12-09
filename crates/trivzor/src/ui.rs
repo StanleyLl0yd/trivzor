@@ -96,6 +96,7 @@ thread_local! {
     static TRAY_OPEN: Cell<bool> = const { Cell::new(false) };
     static APPEARANCE_DIRTY: Cell<bool> = const { Cell::new(false) };
     static LANGUAGE_DIRTY: Cell<bool> = const { Cell::new(false) };
+    static DPI_DIRTY: Cell<bool> = const { Cell::new(false) };
     static THEMES: RefCell<HashMap<usize, Appearance>> = RefCell::new(HashMap::new());
 }
 const RETRY_DELAYS: [Duration; 3] = [
@@ -468,6 +469,7 @@ struct Window {
     session_notifications: bool,
     heading_font: HFONT,
     body_font: HFONT,
+    dpi: u32,
     elevation: Elevation,
     tray: Option<Tray>,
 }
@@ -499,6 +501,8 @@ impl Drop for Window {
 
 fn resize(top: HWND) {
     let mut bounds = RECT::default();
+    let dpi = crate::dpi::current(top);
+    let s = |value| crate::dpi::px(value, dpi);
     // SAFETY: all controls are children of the live same-thread window.
     unsafe {
         if GetClientRect(top, &mut bounds) == 0 {
@@ -506,31 +510,31 @@ fn resize(top: HWND) {
         }
         let width = bounds.right - bounds.left;
         let height = bounds.bottom - bounds.top;
-        let nav_width = 180.min((width / 3).max(0));
-        let left = nav_width + 24;
-        let body_width = (width - left - 12).max(0);
+        let nav_width = s(180).min((width / 3).max(0));
+        let left = nav_width + s(24);
+        let body_width = (width - left - s(12)).max(0);
         let move_child = |id, x, y, w: i32, h: i32| {
             let child = GetDlgItem(top, id);
             if !child.is_null() {
                 MoveWindow(child, x, y, w.max(0), h.max(0), 1);
             }
         };
-        move_child(HEADING_ID, left, 12, body_width, 32);
-        move_child(STATUS_ID, left, 48, body_width, 64);
+        move_child(HEADING_ID, left, s(12), body_width, s(32));
+        move_child(STATUS_ID, left, s(48), body_width, s(64));
         for index in 0..NAV_LABELS.len() {
             move_child(
                 NAV_START + index as i32,
-                12,
-                12 + index as i32 * 38,
+                s(12),
+                s(12 + index as i32 * 38),
                 nav_width,
-                32,
+                s(32),
             );
         }
-        move_child(THEME_ID, 12, 180, nav_width, 40);
-        move_child(LANGUAGE_ID, 12, 226, nav_width, 40);
-        move_child(METRIC_ID, left, 116, body_width, 42);
-        move_child(CONTENT_ID, left, 162, body_width, height - 212);
-        move_child(FOOTER_ID, 12, (height - 42).max(0), width - 24, 36);
+        move_child(THEME_ID, s(12), s(180), nav_width, s(40));
+        move_child(LANGUAGE_ID, s(12), s(226), nav_width, s(40));
+        move_child(METRIC_ID, left, s(116), body_width, s(42));
+        move_child(CONTENT_ID, left, s(162), body_width, height - s(212));
+        move_child(FOOTER_ID, s(12), (height - s(42)).max(0), width - s(24), s(36));
     }
 }
 
@@ -606,6 +610,24 @@ unsafe extern "system" fn window_proc(
             resize(top);
             0
         }
+        WM_DPICHANGED if lparam != 0 => {
+            // SAFETY: Windows supplies a suggested physical screen RECT.
+            // Copy it before any reentrant window call.
+            let suggested = unsafe { *(lparam as *const RECT) };
+            let width = suggested.right.saturating_sub(suggested.left);
+            let height = suggested.bottom.saturating_sub(suggested.top);
+            if width > 0 && height > 0 {
+                // SAFETY: own live window; preserve z-order and activation.
+                unsafe {
+                    SetWindowPos(
+                        top, ptr::null_mut(), suggested.left, suggested.top, width, height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            DPI_DIRTY.set(true);
+            0
+        }
         WM_ERASEBKGND => paint_background(top, wparam as HDC)
             // SAFETY: untouched original message on fallback.
             .unwrap_or_else(|| unsafe { DefWindowProcW(top, message, wparam, lparam) }),
@@ -622,8 +644,9 @@ unsafe extern "system" fn window_proc(
         WM_GETMINMAXINFO if lparam != 0 => {
             // SAFETY: for this system message Windows supplies writable MINMAXINFO.
             let limits = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-            limits.ptMinTrackSize.x = limits.ptMinTrackSize.x.max(680);
-            limits.ptMinTrackSize.y = limits.ptMinTrackSize.y.max(460);
+            let dpi = crate::dpi::current(top);
+            limits.ptMinTrackSize.x = limits.ptMinTrackSize.x.max(crate::dpi::px(680, dpi));
+            limits.ptMinTrackSize.y = limits.ptMinTrackSize.y.max(crate::dpi::px(460, dpi));
             0
         }
         WM_COMMAND => {
@@ -860,6 +883,7 @@ impl Window {
             session_notifications: false,
             heading_font: ptr::null_mut(),
             body_font: ptr::null_mut(),
+            dpi: 0,
             elevation: Elevation::current(),
             tray: None,
         };
@@ -886,6 +910,14 @@ impl Window {
         };
         if window.top.is_null() {
             return Err(io::Error::last_os_error());
+        }
+        let dpi = crate::dpi::current(window.top);
+        if dpi != 96 {
+            // SAFETY: own hidden window; scale initial size in physical pixels.
+            unsafe {
+                SetWindowPos(window.top, ptr::null_mut(), 0, 0, crate::dpi::px(900, dpi),
+                    crate::dpi::px(640, dpi), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
         for index in 0..NAV_LABELS.len() {
             let label = nav_label(index);
@@ -924,7 +956,7 @@ impl Window {
             WS_TABSTOP | BS_PUSHBUTTON as u32 | BS_MULTILINE as u32,
             0,
         )?;
-        let heading = child_control(
+        child_control(
             window.top,
             instance,
             "STATIC",
@@ -933,14 +965,6 @@ impl Window {
             0,
             0,
         )?;
-        let face = wide("Segoe UI");
-        // SAFETY: NUL-terminated face name, no borrowed handles; font owned by Window.
-        window.heading_font =
-            unsafe { CreateFontW(-22, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
-        if !window.heading_font.is_null() {
-            // SAFETY: same-thread live static control; owned font outlives the child.
-            unsafe { SendMessageW(heading, WM_SETFONT, window.heading_font as usize, 1) };
-        }
         child_control(
             window.top,
             instance,
@@ -981,36 +1005,54 @@ impl Window {
                 | ES_AUTOVSCROLL as u32,
             WS_EX_CLIENTEDGE,
         )?;
-        // SAFETY: the owned Segoe UI font is released only after all children.
-        window.body_font =
-            unsafe { CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
-        if !window.body_font.is_null() {
-            for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32).chain([
-                STATUS_ID,
-                METRIC_ID,
-                FOOTER_ID,
-                CONTENT_ID,
-                THEME_ID,
-                LANGUAGE_ID,
-            ]) {
-                // SAFETY: same-thread live child and font owned by this window.
-                unsafe {
-                    SendMessageW(
-                        GetDlgItem(window.top, id),
-                        WM_SETFONT,
-                        window.body_font as usize,
-                        1,
-                    );
-                }
-            }
-        }
-        // SAFETY: same-thread edit; set symmetric eight-pixel text margins.
-        unsafe {
-            SendMessageW(window.content, EDIT_SET_MARGINS, 3, 8 | (8 << 16));
-        }
-        resize(window.top);
+        window.apply_dpi();
         repaint_theme(window.top, false);
         Ok(window)
+    }
+
+    fn apply_dpi(&mut self) {
+        let dpi = crate::dpi::current(self.top);
+        if self.dpi != dpi {
+            self.dpi = dpi;
+            let face = wide("Segoe UI");
+            // SAFETY: owned native fonts, initialized dimensions and face.
+            let (heading, body) = unsafe {
+                (
+                    CreateFontW(-crate::dpi::px(22, dpi), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()),
+                    CreateFontW(-crate::dpi::px(14, dpi), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()),
+                )
+            };
+            // SAFETY: own controls/fonts. Replace both only on successful
+            // allocation. Release old fonts after every child has switched.
+            unsafe {
+                if !heading.is_null() && !body.is_null() {
+                    SendMessageW(GetDlgItem(self.top, HEADING_ID), WM_SETFONT, heading as usize, 1);
+                    for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32).chain([
+                        STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID, LANGUAGE_ID,
+                    ]) {
+                        SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, body as usize, 1);
+                    }
+                    if !self.heading_font.is_null() {
+                        DeleteObject(self.heading_font);
+                    }
+                    if !self.body_font.is_null() {
+                        DeleteObject(self.body_font);
+                    }
+                    self.heading_font = heading;
+                    self.body_font = body;
+                } else {
+                    if !heading.is_null() {
+                        DeleteObject(heading);
+                    }
+                    if !body.is_null() {
+                        DeleteObject(body);
+                    }
+                }
+                let margin = crate::dpi::px(8, dpi) as isize;
+                SendMessageW(self.content, EDIT_SET_MARGINS, 3, margin | (margin << 16));
+            }
+        }
+        resize(self.top);
     }
 
     fn init_tray(&mut self, available: bool) -> bool {
@@ -1556,6 +1598,8 @@ fn session_audit_hint(activity: &Activity) -> bool {
 }
 
 pub(crate) fn run() -> io::Result<()> {
+    // The scope outlives the window and restores the original thread context.
+    let _dpi_scope = crate::dpi::Scope::enter();
     let mut window = Window::new()?;
     let (mut subscription, status) = match Subscription::open() {
         Ok(value) => (
@@ -1632,6 +1676,9 @@ pub(crate) fn run() -> io::Result<()> {
 
         let mut processed = 0;
         let mut dirty = APPEARANCE_DIRTY.replace(false);
+        if DPI_DIRTY.replace(false) {
+            window.apply_dpi();
+        }
         let language_changed = LANGUAGE_DIRTY.replace(false);
         if language_changed {
             window.refresh_language()?;
@@ -1920,6 +1967,28 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn native_fonts_match_current_window_dpi() {
+        use windows_sys::Win32::Graphics::Gdi::{GetObjectW, LOGFONTW};
+        let _scope = crate::dpi::Scope::enter();
+        let mut window = Window::new().expect("native DPI fixture");
+        let dpi = crate::dpi::current(window.top);
+        assert_eq!(window.dpi, dpi);
+        for (font, reference) in [(window.heading_font, 22), (window.body_font, 14)] {
+            assert!(!font.is_null());
+            let mut description = LOGFONTW::default();
+            // SAFETY: owned live font, exact initialized output buffer.
+            let read = unsafe {
+                GetObjectW(font, std::mem::size_of::<LOGFONTW>() as i32, (&mut description as *mut LOGFONTW).cast())
+            };
+            assert_eq!(read as usize, std::mem::size_of::<LOGFONTW>());
+            assert_eq!(description.lfHeight, -crate::dpi::px(reference, dpi));
+        }
+        let body = window.body_font;
+        window.apply_dpi();
+        assert_eq!(window.body_font, body, "unchanged DPI must not allocate a font");
     }
 
     #[test]
