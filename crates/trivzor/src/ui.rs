@@ -1157,7 +1157,9 @@ mod tests {
         let second = Window::new().expect("second fixture class");
         assert_ne!(first.class, second.class);
         drop(first);
-        second.set_text("second fixture still owns its window").unwrap();
+        second
+            .set_text("second fixture still owns its window")
+            .unwrap();
     }
 
     #[test]
