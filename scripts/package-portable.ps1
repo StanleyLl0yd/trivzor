@@ -161,6 +161,10 @@ try {
         throw 'Packaged Russian health presentation failed'
     }
     Write-Output 'Extracted CLI: explicit Russian and English health presentation verified.'
+    & $unpackedCli --lang=en sessions-history
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
+    & $unpackedCli --lang=en sessions-watch 1
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services subscription smoke failed' }
     & $unpackedCli sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only

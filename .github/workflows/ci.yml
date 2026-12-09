@@ -222,6 +222,18 @@ jobs:
             if ($records.Count -eq 0) { Write-Output "Terminal Services $($kind.Id): INCONCLUSIVE (no existing v0 records)" }
             else { Write-Output "Terminal Services $($kind.Id): native bounded count matched independent header sample ($count)" }
           }
+      - name: Terminal Services native callback and future-only smoke
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_TERMINAL_SAMPLE: '1'
+        run: |
+          cargo test --locked -p trivzor native_terminal_subscription_delivery -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Terminal Services native callback fixture failed' }
+          $lines = @(& .\target\debug\trivzor.exe --lang=en sessions-watch 1)
+          if ($LASTEXITCODE -ne 0) { throw 'Terminal Services future-only subscription unavailable' }
+          $lines | Write-Output
+          if (@($lines | Where-Object { $_ -match '^.+ \((1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 5) { throw 'Terminal Services future-only status missing' }
       - name: Controlled local authentication evidence
         if: runner.environment == 'github-hosted'
         shell: pwsh

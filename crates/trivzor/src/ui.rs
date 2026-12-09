@@ -1288,6 +1288,7 @@ struct ActivityView {
     session_notification_status: Localized,
     startup_history: Localized,
     terminal_history: Localized,
+    terminal_live: crate::terminal_live::Snapshot,
     tray_available: bool,
     health_events: [u64; 4],
     audit_stale: bool,
@@ -1323,6 +1324,7 @@ impl ActivityView {
                 "Reading Terminal Services record sample...",
                 "Чтение выборки записей Terminal Services…"
             ),
+            terminal_live: crate::terminal_live::Snapshot::default(),
             tray_available: false,
             health_events: [0; 4],
             audit_stale: false,
@@ -1455,6 +1457,8 @@ impl ActivityView {
         for item in self.recent.iter().rev() {
             crate::snapshot::append_ui_observation(&mut text, item);
         }
+        text.push_str("\r\n");
+        text.push_str(&self.terminal_live.display());
         text
     }
 
@@ -1719,6 +1723,13 @@ pub(crate) fn run() -> io::Result<()> {
             "Уведомления WTS недоступны ({error}); обновление только по соответствующим событиям аудита."
         ),
     };
+    let mut terminal = match crate::terminal_live::Live::open() {
+        Ok(live) => Some(live),
+        Err(_) => {
+            view.terminal_live = crate::terminal_live::Snapshot::unavailable();
+            None
+        }
+    };
     let mut sessions = SessionRefresh::new(Instant::now());
     sessions.poll(Instant::now(), &mut view.session_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
@@ -1793,6 +1804,20 @@ pub(crate) fn run() -> io::Result<()> {
             terminal_history = None;
             dirty = true;
         }
+        if let Some(live) = &terminal {
+            match live.sample() {
+                Ok(snapshot) if snapshot != view.terminal_live => {
+                    view.terminal_live = snapshot;
+                    dirty = true;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    view.terminal_live = view.terminal_live.interrupted();
+                    terminal = None;
+                    dirty = true;
+                }
+            }
+        }
         let mut session_hint = SESSION_HINT.replace(false);
         let mut failure = None;
         if let Some(sensor) = &subscription {
@@ -1850,20 +1875,38 @@ pub(crate) fn run() -> io::Result<()> {
             // Drain in bounded batches so input and close remain responsive under bursts.
             continue;
         }
-        let signal = subscription.as_ref().map(Subscription::signal_handle);
-        let (count, handles) = match &signal {
-            Some(handle) => (1, ptr::from_ref(handle)),
-            None => (0, ptr::null()),
+        let mut signals: [HANDLE; 2] = [ptr::null_mut(); 2];
+        let mut count = 0u32;
+        for signal in [
+            subscription.as_ref().map(Subscription::signal_handle),
+            terminal
+                .as_ref()
+                .map(crate::terminal_live::Live::signal_handle),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            signals[count as usize] = signal;
+            count += 1;
+        }
+        let handles = if count == 0 {
+            ptr::null()
+        } else {
+            signals.as_ptr()
         };
-        // SAFETY: zero or one live borrowed signal, current thread message queue.
-        // A low-frequency health check catches signaling failures; messages and
-        // the subscription signal normally wake the UI immediately.
-        let base_timeout =
-            if count == 0 && audit.is_none() && history.is_none() && !sessions.needs_wake() {
-                INFINITE
-            } else {
-                2000
-            };
+        // SAFETY: zero to two live borrowed signals, current thread message queue.
+        // Low-frequency health check catches signaling failures; either
+        // subscription signal or messages normally wake the UI immediately.
+        let base_timeout = if count == 0
+            && audit.is_none()
+            && history.is_none()
+            && terminal_history.is_none()
+            && !sessions.needs_wake()
+        {
+            INFINITE
+        } else {
+            2000
+        };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
@@ -1871,7 +1914,7 @@ pub(crate) fn run() -> io::Result<()> {
         if result == WAIT_FAILED {
             return Err(io::Error::last_os_error());
         }
-        if result != WAIT_OBJECT_0 && result != WAIT_OBJECT_0 + count && result != WAIT_TIMEOUT {
+        if !(WAIT_OBJECT_0..=WAIT_OBJECT_0 + count).contains(&result) && result != WAIT_TIMEOUT {
             return Err(io::Error::other("unexpected UI wait result"));
         }
     }
@@ -2322,6 +2365,8 @@ mod tests {
         assert!(text.contains("STARTUP HISTORY (separate bounded sample)"));
         assert!(text.contains("Not added to live counts or used as recovery."));
         assert!(text.contains("Terminal Services sample: 8+"));
+        assert!(text.contains("Terminal Services live records (v0, this run, separate counts):"));
+        assert!(text.contains("not open"));
     }
 
     #[test]
