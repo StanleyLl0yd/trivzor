@@ -18,7 +18,10 @@ use windows_sys::Win32::System::RemoteDesktop::{
 };
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
+    NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const HISTORY_LIMIT: usize = 24;
@@ -274,7 +277,11 @@ fn resource_icon(instance: HINSTANCE, id: usize, width: i32, height: i32) -> io:
         let fallback = unsafe {
             LoadImageW(
                 ptr::null_mut(),
-                if id == TRAY_ICON_ID { IDI_WARNING } else { IDI_APPLICATION },
+                if id == TRAY_ICON_ID {
+                    IDI_WARNING
+                } else {
+                    IDI_APPLICATION
+                },
                 IMAGE_ICON,
                 width,
                 height,
@@ -291,7 +298,11 @@ fn resource_icon(instance: HINSTANCE, id: usize, width: i32, height: i32) -> io:
 fn tray_activation(lparam: LPARAM) -> bool {
     let code = (lparam as u32) & 0xffff;
     let id = (lparam as u32) >> 16;
-    id == TRAY_ID && matches!(code, NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | WM_CONTEXTMENU)
+    id == TRAY_ID
+        && matches!(
+            code,
+            NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | WM_CONTEXTMENU
+        )
 }
 
 struct Tray {
@@ -302,7 +313,8 @@ struct Tray {
 impl Tray {
     fn new(top: HWND, instance: HINSTANCE) -> io::Result<Self> {
         // SAFETY: system metrics have no pointer arguments.
-        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+        let (width, height) =
+            unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
         let icon = resource_icon(instance, TRAY_ICON_ID, width, height)?;
         Ok(Self {
             data: NOTIFYICONDATAW {
@@ -325,7 +337,13 @@ impl Tray {
             "Trivzor | Portable | Security subscription unavailable | Coverage incomplete"
         };
         self.data.szTip.fill(0);
-        for (target, unit) in self.data.szTip.iter_mut().take(127).zip(text.encode_utf16()) {
+        for (target, unit) in self
+            .data
+            .szTip
+            .iter_mut()
+            .take(127)
+            .zip(text.encode_utf16())
+        {
             *target = unit;
         }
     }
@@ -531,7 +549,9 @@ impl Window {
         TRAY_RESTART.set(false);
         TRAY_OPEN.set(false);
         self.tray = Tray::new(self.top, self.instance).ok();
-        self.tray.as_mut().is_some_and(|tray| tray.register(available))
+        self.tray
+            .as_mut()
+            .is_some_and(|tray| tray.register(available))
     }
 
     fn update_tray(&mut self, available: bool, restart: bool) -> bool {
@@ -603,8 +623,18 @@ impl Window {
         }
         // SAFETY: owned native footer control.
         let footer = unsafe { GetDlgItem(self.top, FOOTER_ID) };
-        let tray = if view.tray_available { "Tray registered" } else { "Tray unavailable" };
-        set_child_text(footer, &format!("Portable | No installed service | {tray} | v{}", env!("CARGO_PKG_VERSION")))?;
+        let tray = if view.tray_available {
+            "Tray registered"
+        } else {
+            "Tray unavailable"
+        };
+        set_child_text(
+            footer,
+            &format!(
+                "Portable | No installed service | {tray} | v{}",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )?;
         self.set_text(&view.page_text(page))
     }
 
@@ -1338,7 +1368,9 @@ mod tests {
         let second = Window::new().expect("second fixture class");
         assert_ne!(first.class, second.class);
         drop(first);
-        second.set_text("second fixture still owns its window").unwrap();
+        second
+            .set_text("second fixture still owns its window")
+            .unwrap();
     }
 
     #[test]

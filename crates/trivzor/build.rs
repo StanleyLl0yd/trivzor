@@ -136,7 +136,11 @@ fn version_info() -> Vec<u8> {
 }
 
 fn icon_group(res: &mut Vec<u8>, ico: &[u8], sizes: &[u8], first_id: u16, group_id: u16) {
-    assert_eq!(&ico[..6], &[0, 0, 1, 0, sizes.len() as u8, 0], "unexpected ICO header");
+    assert_eq!(
+        &ico[..6],
+        &[0, 0, 1, 0, sizes.len() as u8, 0],
+        "unexpected ICO header"
+    );
     let mut group = ico[..6].to_vec();
     let mut expected_offset = 6 + sizes.len() * 16;
     for (index, size) in sizes.iter().copied().enumerate() {
