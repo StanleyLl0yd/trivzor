@@ -18,6 +18,7 @@ use windows_sys::Win32::System::RemoteDesktop::{
 };
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const HISTORY_LIMIT: usize = 24;
@@ -55,6 +56,9 @@ impl Page {
 }
 // RT_GROUP_ICON resource ID shared with build.rs.
 const APP_ICON_ID: usize = 101;
+const TRAY_ICON_ID: usize = 102;
+const TRAY_CALLBACK: u32 = WM_APP + 1;
+const TRAY_ID: u32 = 1;
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const SESSION_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -62,6 +66,9 @@ thread_local! {
     // Only the owning window thread uses this coalesced, untrusted hint.
     static SESSION_HINT: Cell<bool> = const { Cell::new(false) };
     static PAGE: Cell<Page> = const { Cell::new(Page::Overview) };
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    static TRAY_RESTART: Cell<bool> = const { Cell::new(false) };
+    static TRAY_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
@@ -76,12 +83,15 @@ struct Window {
     content: HWND,
     session_notifications: bool,
     heading_font: HFONT,
+    tray: Option<Tray>,
 }
 
 impl Drop for Window {
     fn drop(&mut self) {
         // SAFETY: this window and its class belong to the current thread. Destroy
         // the parent (which destroys its child) before unregistering the class.
+        // Remove the notification icon before destroying its owning HWND.
+        self.tray = None;
         unsafe {
             if !self.top.is_null() && IsWindow(self.top) != 0 {
                 if self.session_notifications {
@@ -188,7 +198,18 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message != 0 && message == TASKBAR_CREATED.get() {
+        TRAY_RESTART.set(true);
+        return 0;
+    }
     match message {
+        TRAY_CALLBACK => {
+            // Version 4 notification: only a harmless local restore hint.
+            if tray_activation(lparam) {
+                TRAY_OPEN.set(true);
+            }
+            0
+        }
         WM_SIZE => {
             resize(top);
             0
@@ -230,13 +251,13 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON> {
+fn resource_icon(instance: HINSTANCE, id: usize, width: i32, height: i32) -> io::Result<HICON> {
     // SAFETY: current executable module and ordinal resource ID; LR_SHARED
     // returns system-managed icon handles valid for the registered window class.
     let icon = unsafe {
         LoadImageW(
             instance,
-            APP_ICON_ID as *const u16,
+            id as *const u16,
             IMAGE_ICON,
             width,
             height,
@@ -253,7 +274,7 @@ fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON
         let fallback = unsafe {
             LoadImageW(
                 ptr::null_mut(),
-                IDI_APPLICATION,
+                if id == TRAY_ICON_ID { IDI_WARNING } else { IDI_APPLICATION },
                 IMAGE_ICON,
                 width,
                 height,
@@ -265,6 +286,88 @@ fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON
         }
     }
     Err(io::Error::last_os_error())
+}
+
+fn tray_activation(lparam: LPARAM) -> bool {
+    let code = (lparam as u32) & 0xffff;
+    let id = (lparam as u32) >> 16;
+    id == TRAY_ID && matches!(code, NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONUP | WM_CONTEXTMENU)
+}
+
+struct Tray {
+    data: NOTIFYICONDATAW,
+    registered: bool,
+}
+
+impl Tray {
+    fn new(top: HWND, instance: HINSTANCE) -> io::Result<Self> {
+        // SAFETY: system metrics have no pointer arguments.
+        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+        let icon = resource_icon(instance, TRAY_ICON_ID, width, height)?;
+        Ok(Self {
+            data: NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: top,
+                uID: TRAY_ID,
+                uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
+                uCallbackMessage: TRAY_CALLBACK,
+                hIcon: icon,
+                ..Default::default()
+            },
+            registered: false,
+        })
+    }
+
+    fn set_tooltip(&mut self, available: bool) {
+        let text = if available {
+            "Trivzor | Portable | Coverage unknown | Open window to review or exit"
+        } else {
+            "Trivzor | Portable | Security subscription unavailable | Coverage incomplete"
+        };
+        self.data.szTip.fill(0);
+        for (target, unit) in self.data.szTip.iter_mut().take(127).zip(text.encode_utf16()) {
+            *target = unit;
+        }
+    }
+
+    fn register(&mut self, available: bool) -> bool {
+        self.set_tooltip(available);
+        // SAFETY: initialized data, live owner HWND and shared icon. No pointers retained by us.
+        unsafe {
+            if self.registered {
+                Shell_NotifyIconW(NIM_DELETE, &self.data);
+            }
+            self.registered = Shell_NotifyIconW(NIM_ADD, &self.data) != 0;
+            if self.registered {
+                self.data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                if Shell_NotifyIconW(NIM_SETVERSION, &self.data) == 0 {
+                    Shell_NotifyIconW(NIM_DELETE, &self.data);
+                    self.registered = false;
+                }
+            }
+        }
+        self.registered
+    }
+
+    fn update(&mut self, available: bool) -> bool {
+        self.set_tooltip(available);
+        // SAFETY: live registered icon data; no shell action if registration failed.
+        if self.registered && unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data) } == 0 {
+            // Do not assume the previous icon still exists; attempt removal and expose failure.
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data) };
+            self.registered = false;
+        }
+        self.registered
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        if self.registered {
+            // SAFETY: the owner window and shared icon outlive this Tray.
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data) };
+        }
+    }
 }
 
 impl Window {
@@ -296,8 +399,8 @@ impl Window {
                 GetSystemMetrics(SM_CYSMICON),
             )
         };
-        let large = window_icon(instance, large_width, large_height)?;
-        let small = window_icon(instance, small_width, small_height)?;
+        let large = resource_icon(instance, APP_ICON_ID, large_width, large_height)?;
+        let small = resource_icon(instance, APP_ICON_ID, small_width, small_height)?;
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_proc),
@@ -320,6 +423,7 @@ impl Window {
             content: ptr::null_mut(),
             session_notifications: false,
             heading_font: ptr::null_mut(),
+            tray: None,
         };
         let title = wide("Trivzor | Activity and coverage (M0)");
         // SAFETY: registered class, live title, valid module, no creation parameter.
@@ -417,6 +521,34 @@ impl Window {
         Ok(window)
     }
 
+    fn init_tray(&mut self, available: bool) -> bool {
+        let message = wide("TaskbarCreated");
+        // SAFETY: live NUL-terminated registered message name.
+        TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(message.as_ptr()) });
+        TRAY_RESTART.set(false);
+        TRAY_OPEN.set(false);
+        self.tray = Tray::new(self.top, self.instance).ok();
+        self.tray.as_mut().is_some_and(|tray| tray.register(available))
+    }
+
+    fn update_tray(&mut self, available: bool, restart: bool) -> bool {
+        self.tray.as_mut().is_some_and(|tray| {
+            if restart {
+                tray.register(available)
+            } else {
+                tray.update(available)
+            }
+        })
+    }
+
+    fn restore(&self) {
+        // SAFETY: owner window is live; a shell hint cannot perform privileged actions.
+        unsafe {
+            ShowWindow(self.top, SW_RESTORE);
+            SetForegroundWindow(self.top);
+        }
+    }
+
     fn register_session_notifications(&mut self) -> io::Result<()> {
         if self.session_notifications {
             return Ok(());
@@ -466,6 +598,10 @@ impl Window {
             };
             set_child_text(button, &title)?;
         }
+        // SAFETY: owned native footer control.
+        let footer = unsafe { GetDlgItem(self.top, FOOTER_ID) };
+        let tray = if view.tray_available { "Tray registered" } else { "Tray unavailable" };
+        set_child_text(footer, &format!("Portable | No installed service | {tray} | v{}", env!("CARGO_PKG_VERSION")))?;
         self.set_text(&view.page_text(page))
     }
 
@@ -521,6 +657,7 @@ struct ActivityView {
     session_status: String,
     session_notification_status: String,
     startup_history: String,
+    tray_available: bool,
     health_events: [u64; 4],
     audit_stale: bool,
     recovery: Recovery,
@@ -539,6 +676,7 @@ impl ActivityView {
             session_status: "RDP sessions: checking local sample...".into(),
             session_notification_status: "WTS refresh notifications: not registered.".into(),
             startup_history: "Reading recent available Security records...".into(),
+            tray_available: false,
             health_events: [0; 4],
             audit_stale: false,
             recovery: Recovery::default(),
@@ -857,6 +995,8 @@ pub(crate) fn run() -> io::Result<()> {
     let mut sessions = SessionRefresh::new(Instant::now());
     sessions.poll(Instant::now(), &mut view.session_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
+    let mut available = subscription.is_some();
+    view.tray_available = window.init_tray(available);
     let mut page = Page::Overview;
     window.render(&view, page)?;
     window.show();
@@ -935,6 +1075,16 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
+        if TRAY_OPEN.replace(false) && view.tray_available {
+            window.restore();
+        }
+        let restart = TRAY_RESTART.replace(false);
+        let current = subscription.is_some();
+        if restart || current != available {
+            available = current;
+            view.tray_available = window.update_tray(available, restart);
+            dirty = true;
+        }
         let selected = PAGE.get();
         if dirty || selected != page {
             page = selected;
@@ -1149,6 +1299,23 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn tray_hints_and_tooltip_remain_non_authoritative() {
+        assert!(tray_activation(((TRAY_ID << 16) | NIN_KEYSELECT) as LPARAM));
+        assert!(!tray_activation(NIN_SELECT as LPARAM));
+        assert!(!tray_activation(((TRAY_ID << 16) | WM_CLOSE) as LPARAM));
+        let window = Window::new().expect("native tray fixture window");
+        let mut tray = Tray::new(window.top, window.instance).expect("native tray icon");
+        for available in [true, false] {
+            tray.set_tooltip(available);
+            let end = tray.data.szTip.iter().position(|unit| *unit == 0).unwrap();
+            let text = String::from_utf16(&tray.data.szTip[..end]).unwrap();
+            assert!(text.contains("Coverage"));
+            assert!(text.contains("Portable"));
+            assert!(!text.contains("Safe"));
+        }
     }
 
     #[test]

@@ -169,8 +169,8 @@ public static class TrivzorIconGate {
     public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
 }
 '@
-    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
-        throw 'Packaged executable does not contain exactly one icon group'
+    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
+        throw 'Packaged executable does not contain exactly two icon groups'
     }
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
@@ -194,7 +194,7 @@ public static class TrivzorIconGate {
             [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
             throw 'Packaged window lacks native large or small icon'
         }
-        Write-Output 'Extracted GUI: embedded icon group and both native class icons verified.'
+        Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
         if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
         if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
         if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }

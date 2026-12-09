@@ -4,6 +4,8 @@ use std::{env, fs, path::PathBuf};
 
 const ICO: &[u8] = include_bytes!("../../assets/brand/app-icon.ico");
 const APP_ICON_ID: u16 = 101;
+const TRAY_ICON_ID: u16 = 102;
+const TRAY_ICO: &[u8] = include_bytes!("../../assets/brand/tray-degraded.ico");
 const SIZES: [u8; 4] = [16, 32, 48, 0]; // 0 encodes 256 in an ICO directory.
 
 fn resource(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
@@ -133,39 +135,45 @@ fn version_info() -> Vec<u8> {
     version_block("VS_VERSION_INFO", 0, &fixed, &[string_info, var_info])
 }
 
-fn main() {
-    println!("cargo:rerun-if-changed=../../assets/brand/app-icon.ico");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
-        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
-    {
-        return;
-    }
-    assert_eq!(&ICO[..6], &[0, 0, 1, 0, 4, 0], "unexpected ICO header");
-    let mut res = Vec::new();
-    resource(&mut res, 0, 0, &[]); // required null resource header
-    let mut group = ICO[..6].to_vec();
-    let mut expected_offset = 6 + SIZES.len() * 16;
-    for (index, size) in SIZES.iter().copied().enumerate() {
+fn icon_group(res: &mut Vec<u8>, ico: &[u8], sizes: &[u8], first_id: u16, group_id: u16) {
+    assert_eq!(&ico[..6], &[0, 0, 1, 0, sizes.len() as u8, 0], "unexpected ICO header");
+    let mut group = ico[..6].to_vec();
+    let mut expected_offset = 6 + sizes.len() * 16;
+    for (index, size) in sizes.iter().copied().enumerate() {
         let start = 6 + index * 16;
-        let entry = &ICO[start..start + 16];
+        let entry = &ico[start..start + 16];
         assert_eq!(&entry[..8], &[size, size, 0, 0, 1, 0, 32, 0]);
         let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
         let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
         assert_eq!(offset, expected_offset, "unexpected ICO frame offset");
         let end = offset.checked_add(length).expect("ICO frame overflow");
-        let frame = ICO.get(offset..end).expect("truncated ICO frame");
+        let frame = ico.get(offset..end).expect("truncated ICO frame");
         assert!(
             frame.starts_with(b"\x89PNG\r\n\x1a\n"),
             "expected lossless PNG"
         );
-        let id = (index + 1) as u16;
-        resource(&mut res, 3, id, frame); // RT_ICON
+        let id = first_id + index as u16;
+        resource(res, 3, id, frame); // RT_ICON
         group.extend_from_slice(&entry[..12]);
         group.extend_from_slice(&id.to_le_bytes());
         expected_offset = end;
     }
-    assert_eq!(expected_offset, ICO.len(), "unexpected trailing icon data");
-    resource(&mut res, 14, APP_ICON_ID, &group); // RT_GROUP_ICON
+    assert_eq!(expected_offset, ico.len(), "unexpected trailing icon data");
+    resource(res, 14, group_id, &group); // RT_GROUP_ICON
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=../../assets/brand/app-icon.ico");
+    println!("cargo:rerun-if-changed=../../assets/brand/tray-degraded.ico");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    {
+        return;
+    }
+    let mut res = Vec::new();
+    resource(&mut res, 0, 0, &[]); // required null resource header
+    icon_group(&mut res, ICO, &SIZES, 1, APP_ICON_ID);
+    icon_group(&mut res, TRAY_ICO, &[16, 32, 48], 5, TRAY_ICON_ID);
     resource(&mut res, 16, 1, &version_info()); // RT_VERSION
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("trivzor-native.res");
     fs::write(&output, res).expect("write native resources");
