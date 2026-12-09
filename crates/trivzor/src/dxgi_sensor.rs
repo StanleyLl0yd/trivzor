@@ -87,8 +87,10 @@ fn task_matches(bytes: &[u8], offset: usize, expected: &str) -> bool {
         return false;
     };
     let mut units = value
-        .chunks_exact(2)
-        .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]));
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_ne_bytes(*pair));
     expected
         .encode_utf16()
         .all(|unit| units.next() == Some(unit))
@@ -206,7 +208,7 @@ static ACTIVE: Mutex<Option<Aggregate>> = Mutex::new(None);
 static REJECTED: AtomicU32 = AtomicU32::new(0);
 
 fn reject() {
-    let _ = REJECTED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+    let _ = REJECTED.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
         Some(value.saturating_add(1))
     });
 }
