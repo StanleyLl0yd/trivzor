@@ -29,6 +29,8 @@ mod subscription;
 #[cfg(windows)]
 mod terminal_history;
 #[cfg(windows)]
+mod terminal_live;
+#[cfg(windows)]
 mod ui;
 
 #[cfg(all(windows, feature = "gui-subsystem"))]
@@ -114,6 +116,11 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
+    let terminal_seconds = if args.first().is_some_and(|arg| arg == "sessions-watch") && args.len() == 2 {
+        args[1].parse::<u64>().ok().filter(|s| (1..=3600).contains(s))
+    } else {
+        None
+    };
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
@@ -124,12 +131,12 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && !health && !sessions && !terminal_history && seconds.is_none() {
+    if !desktop && !snapshot && !health && !sessions && !terminal_history && terminal_seconds.is_none() && seconds.is_none() {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -145,6 +152,8 @@ fn main() -> std::process::ExitCode {
             sessions::run()
         } else if terminal_history {
             terminal_history::run()
+        } else if let Some(seconds) = terminal_seconds {
+            terminal_live::run(seconds)
         } else if let Some(seconds) = seconds {
             subscription::run(seconds, quiet)
         } else {

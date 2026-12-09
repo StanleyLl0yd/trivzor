@@ -14,15 +14,15 @@ const LSM_GUID: &str = "5d896912-022d-40aa-a3a8-4fa5515c76d7";
 const RCM_GUID: &str = "c76baa63-ae81-421c-b425-340b4b24157f";
 
 #[derive(Clone, Copy)]
-struct Kind {
+pub(crate) struct Kind {
     provider: &'static str,
     guid: &'static str,
-    id: u32,
+    pub(crate) id: u32,
     en: &'static str,
     ru: &'static str,
 }
 
-const KINDS: [Kind; 5] = [
+pub(crate) const KINDS: [Kind; 5] = [
     Kind {
         provider: RCM,
         guid: RCM_GUID,
@@ -61,11 +61,15 @@ const KINDS: [Kind; 5] = [
 ];
 
 impl Kind {
-    fn channel(self) -> String {
+    pub(crate) fn label(self) -> &'static str {
+        crate::localization::current().text(self.en, self.ru)
+    }
+
+    pub(crate) fn channel(self) -> String {
         format!("{}/Operational", self.provider)
     }
 
-    fn filter(self) -> String {
+    pub(crate) fn filter(self) -> String {
         // Only fixed manifest identities and v0. Unsupported versions are
         // outside this sample, not proof of no matching activity.
         format!(
@@ -79,14 +83,14 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Count {
+pub(crate) enum Count {
     Exhausted(usize),
     Bounded,
     Unavailable(Option<i32>),
     TimedOut,
 }
 
-fn sample_kind(kind: Kind, deadline: Instant) -> Count {
+pub(crate) fn sample_kind(kind: Kind, deadline: Instant) -> Count {
     if Instant::now() >= deadline {
         return Count::TimedOut;
     }
@@ -140,7 +144,7 @@ fn sample() -> [Count; 5] {
 }
 
 fn line(kind: Kind, count: Count) -> String {
-    let label = crate::localization::current().text(kind.en, kind.ru);
+    let label = kind.label();
     let value = match count {
         Count::Exhausted(n) => n.to_string(),
         Count::Bounded => format!("{LIMIT}+"),
