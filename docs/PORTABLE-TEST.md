@@ -27,3 +27,7 @@ The native executable contains the canonical Trivzor icon; title/taskbar appeara
 The native window now separates Overview, Activity, History and Coverage & Health. Select History for the bounded startup sample and Activity for new events; Coverage & Health shows audit/permission and monitoring limitations. The status strip explicitly identifies portable mode and absence of an installed service.
 
 В окне четыре раздела: Overview (обзор), Activity (текущие события), History (выборка при запуске) и Coverage & Health (покрытие и работоспособность). Закрытие окна завершает portable-мониторинг. Служба не устанавливается.
+
+The tray icon is yellow with an exclamation badge because coverage is incomplete or unknown. Activate the icon to restore the window; closing the main window ends portable monitoring and removes its tray registration. If the shell does not accept registration, the footer reports Tray unavailable. No autorun or installed service.
+
+Значок в области уведомлений жёлтый со знаком восклицания: покрытие не подтверждено. Активация значка возвращает окно; закрытие окна завершает portable-мониторинг и удаляет значок. При недоступности трея это отображается в строке состояния.
