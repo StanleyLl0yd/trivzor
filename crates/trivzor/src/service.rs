@@ -2,7 +2,8 @@
 use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription, permission_failure};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_SPECIFIC_ERROR};
@@ -15,7 +16,8 @@ const INTERVAL_INCOMPLETE: u32 = 3;
 const STATUS_FAILURE: u32 = 4;
 const CALLBACK_PANIC: u32 = 5;
 static STOP: AtomicBool = AtomicBool::new(false);
-static STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
+// Serialize SCM status reports; the final STOPPED report consumes the handle.
+static STATUS_HANDLE: Mutex<usize> = Mutex::new(0);
 static RESULT: AtomicU32 = AtomicU32::new(STATUS_FAILURE);
 
 fn status(state: u32, outcome: u32) -> SERVICE_STATUS {
@@ -33,23 +35,36 @@ fn status(state: u32, outcome: u32) -> SERVICE_STATUS {
         } else {
             0
         },
-        dwServiceSpecificExitCode: if state == SERVICE_STOPPED { outcome } else { 0 },
+        dwServiceSpecificExitCode: if state == SERVICE_STOPPED {
+            outcome
+        } else {
+            0
+        },
         dwCheckPoint: u32::from(pending),
         dwWaitHint: if pending { 10_000 } else { 0 },
     }
 }
 
 fn report(state: u32, outcome: u32) -> io::Result<()> {
-    let handle = STATUS_HANDLE.load(Ordering::Acquire) as SERVICE_STATUS_HANDLE;
+    let mut slot = STATUS_HANDLE
+        .lock()
+        .map_err(|_| io::Error::other("SCM status state poisoned"))?;
+    let handle = *slot as SERVICE_STATUS_HANDLE;
     if handle.is_null() {
         return Err(io::Error::other("SCM status handle unavailable"));
     }
     // SAFETY: handle obtained by RegisterServiceCtrlHandlerExW, valid until
     // the single final STOPPED report; status is fully initialized.
-    if unsafe { SetServiceStatus(handle, &status(state, outcome)) } == 0 {
-        return Err(io::Error::last_os_error());
+    let success = unsafe { SetServiceStatus(handle, &status(state, outcome)) } != 0;
+    let result = if success {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    };
+    if state == SERVICE_STOPPED {
+        *slot = 0;
     }
-    Ok(())
+    result
 }
 
 unsafe extern "system" fn control(
@@ -67,7 +82,10 @@ unsafe extern "system" fn control(
             // the service thread to publish its final STOPPED status.
             let result = report(SERVICE_STOP_PENDING, 0);
             STOP.store(true, Ordering::Release);
-            result.err().and_then(|error| error.raw_os_error()).map_or(0, |code| code as u32)
+            match result {
+                Ok(()) => 0,
+                Err(error) => error.raw_os_error().map_or(1, |code| code as u32),
+            }
         }
         SERVICE_CONTROL_INTERROGATE => 0,
         _ => ERROR_CALL_NOT_IMPLEMENTED,
@@ -127,11 +145,16 @@ fn serve() -> io::Result<u32> {
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let name = wide(NAME);
     // SAFETY: static handler, no borrowed context, valid NUL-terminated name.
-    let handle = unsafe { RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(control), ptr::null()) };
+    let handle =
+        unsafe { RegisterServiceCtrlHandlerExW(name.as_ptr(), Some(control), ptr::null()) };
     if handle.is_null() {
         return;
     }
-    STATUS_HANDLE.store(handle as usize, Ordering::Release);
+    if let Ok(mut slot) = STATUS_HANDLE.lock() {
+        *slot = handle as usize;
+    } else {
+        return;
+    }
     let outcome = match std::panic::catch_unwind(serve) {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => STATUS_FAILURE,
@@ -142,7 +165,6 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     if report(SERVICE_STOPPED, outcome).is_err() {
         RESULT.store(STATUS_FAILURE, Ordering::Release);
     }
-    STATUS_HANDLE.store(0, Ordering::Release);
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -178,14 +200,20 @@ mod tests {
         assert_eq!(starting.dwCheckPoint, 1);
         let running = status(SERVICE_RUNNING, ACCESS_UNAVAILABLE);
         assert_eq!(running.dwServiceSpecificExitCode, 0);
-        assert_eq!(running.dwControlsAccepted, SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN);
+        assert_eq!(
+            running.dwControlsAccepted,
+            SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN
+        );
         let stopping = status(SERVICE_STOP_PENDING, 0);
         assert_eq!(stopping.dwControlsAccepted, 0);
         let stopped = status(SERVICE_STOPPED, ACCESS_UNAVAILABLE);
         assert_eq!(stopped.dwWin32ExitCode, ERROR_SERVICE_SPECIFIC_ERROR);
         assert_eq!(stopped.dwServiceSpecificExitCode, ACCESS_UNAVAILABLE);
         assert_eq!(stopped.dwWaitHint, 0);
-        assert_eq!(open_failure(&io::Error::from_raw_os_error(5)), ACCESS_UNAVAILABLE);
+        assert_eq!(
+            open_failure(&io::Error::from_raw_os_error(5)),
+            ACCESS_UNAVAILABLE
+        );
         assert_eq!(open_failure(&io::Error::other("fixture")), SENSOR_FAILURE);
     }
 }

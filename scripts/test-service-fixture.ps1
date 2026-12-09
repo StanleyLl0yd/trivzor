@@ -16,6 +16,7 @@ $normal = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -A
 if ($normal.ExitCode -ne 1) { throw 'Default portable binary accepts experimental service command' }
 $stage = Join-Path $env:ProgramData ("TrivzorM0Fixture-" + [guid]::NewGuid().ToString('N'))
 $created = $false
+$controller = $null
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     # Restrict only this newly owned fixture directory; never change system policy.
@@ -53,19 +54,24 @@ try {
         throw "Unexpected service outcome: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
     }
 } finally {
+    if ($controller) { $controller.Dispose() }
     if ($created) {
         $current = Get-Service -Name $name -ErrorAction SilentlyContinue
-        if ($current -and $current.Status -ne 'Stopped') {
-            & sc.exe stop $name
-            $current.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+        try {
+            if ($current -and $current.Status -ne 'Stopped') {
+                & sc.exe stop $name
+                $current.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+            }
+        } finally {
+            if ($current) { $current.Dispose() }
         }
         & sc.exe delete $name
         if ($LASTEXITCODE -ne 0) { throw 'Owned fixture deletion failed' }
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        while ((Get-Service -Name $name -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) {
+        while ((Get-CimInstance Win32_Service -Filter "Name='$name'") -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 250
         }
-        if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Owned fixture still registered' }
+        if (Get-CimInstance Win32_Service -Filter "Name='$name'") { throw 'Owned fixture still registered' }
     }
     Remove-Item -LiteralPath $stage -Recurse -Force
     if (Test-Path -LiteralPath $stage) { throw 'Owned service fixture directory not removed' }
