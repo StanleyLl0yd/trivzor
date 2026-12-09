@@ -336,14 +336,26 @@ pub fn run(quiet: bool) -> io::Result<()> {
             );
         }
     })?;
-    println!(
-        "examined={} observations={} rejected={} limit={SCAN_LIMIT}",
-        stats.examined, stats.observed, stats.rejected
-    );
+    let russian_human = !quiet && crate::localization::current() == crate::localization::Language::Russian;
+    if russian_human {
+        println!(
+            "Проверено: {} | Наблюдений: {} | Отклонено: {} | Лимит: {SCAN_LIMIT}",
+            stats.examined, stats.observed, stats.rejected
+        );
+    } else {
+        println!(
+            "examined={} observations={} rejected={} limit={SCAN_LIMIT}",
+            stats.examined, stats.observed, stats.rejected
+        );
+    }
     if stats.examined == SCAN_LIMIT {
         println!("{}", crate::tr!("Snapshot limit reached; older matching events not examined.", "Достигнут лимит выборки; более ранние подходящие записи не проверены."));
     }
-    println!("ignored={}", stats.ignored);
+    if russian_human {
+        println!("Пропущено: {}", stats.ignored);
+    } else {
+        println!("ignored={}", stats.ignored);
+    }
     let mut details = String::new();
     stats.append_rejection_details(&mut details);
     print!("{details}");

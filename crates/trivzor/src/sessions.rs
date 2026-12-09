@@ -192,7 +192,12 @@ pub(crate) fn sample_display() -> String {
 pub(crate) fn run() -> io::Result<()> {
     println!("{}", crate::tr!("M0 local WTS session snapshot; not continuous monitoring or remote-host attribution.", "M0: локальная выборка сеансов WTS; не непрерывный мониторинг и не определение удалённого узла."));
     let result = snapshot()?;
-    println!("{}", result.counts());
+    if crate::localization::current() == crate::localization::Language::Russian {
+        println!("{}", result.display());
+        println!("Проверено: {} | Лимит: {LIMIT}", result.examined);
+    } else {
+        println!("{}", result.counts());
+    }
     println!("{}", crate::tr!("Only visible sessions and sampled protocol/state; coverage unknown. No user or client identity retained.", "Только видимые сеансы, протокол и состояние на момент выборки; покрытие неизвестно. Данные пользователя и клиента не сохраняются."));
     if result.unknown != 0 {
         return Err(io::Error::other(

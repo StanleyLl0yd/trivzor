@@ -324,9 +324,15 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
         }
     }
     let pending = subscription.finish()?;
-    println!(
-        "live interval ended; examined={examined} observations={observed}; rejected={rejected}; pending at cutoff={pending}; coverage unknown"
-    );
+    if !quiet && crate::localization::current() == crate::localization::Language::Russian {
+        println!(
+            "Интервал завершён; проверено: {examined}; наблюдений: {observed}; отклонено: {rejected}; осталось необработанных: {pending}; покрытие неизвестно"
+        );
+    } else {
+        println!(
+            "live interval ended; examined={examined} observations={observed}; rejected={rejected}; pending at cutoff={pending}; coverage unknown"
+        );
+    }
     if pending != 0 || rejected != 0 {
         return Err(io::Error::other(
             crate::tr!("interval incomplete: rejected or unprocessed records", "Интервал неполный: есть отклонённые или необработанные записи"),
