@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+ci-privacy-probe = ["windows-sys/Win32_System_Diagnostics_Etw", "windows-sys/Win32_System_Time", "windows-sys/Win32_System_Console"]
+
 [dependencies]
 trivzor-core = { path = "../trivzor-core" }
 

@@ -2,7 +2,9 @@
 
 #[cfg(all(windows, test))]
 mod dxgi_probe;
-#[cfg(all(windows, test))]
+#[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
+mod dxgi_sensor;
+#[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
 mod etw_probe;
 #[cfg(windows)]
 mod health;
@@ -27,6 +29,25 @@ fn main() -> std::process::ExitCode {
     let health = args == ["health"];
     let sessions = args == ["sessions"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
+    #[cfg(all(windows, feature = "ci-privacy-probe"))]
+    if args.first().is_some_and(|arg| arg == "privacy") {
+        let seconds = if args.len() == 3 && args[1] == "--experimental" {
+            args[2].parse::<u64>().ok().filter(|s| (1..=15).contains(s))
+        } else {
+            None
+        };
+        return match seconds.map(dxgi_sensor::run) {
+            Some(Ok(())) => std::process::ExitCode::SUCCESS,
+            Some(Err(error)) => {
+                eprintln!("Experimental fixture incomplete: {error}");
+                std::process::ExitCode::FAILURE
+            }
+            None => {
+                eprintln!("CI fixture only: privacy --experimental <1-15 seconds>");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
