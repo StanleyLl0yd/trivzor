@@ -35,11 +35,7 @@ fn status(state: u32, outcome: u32) -> SERVICE_STATUS {
         } else {
             0
         },
-        dwServiceSpecificExitCode: if state == SERVICE_STOPPED {
-            outcome
-        } else {
-            0
-        },
+        dwServiceSpecificExitCode: if state == SERVICE_STOPPED { outcome } else { 0 },
         dwCheckPoint: u32::from(pending),
         dwWaitHint: if pending { 10_000 } else { 0 },
     }
@@ -185,7 +181,9 @@ pub(crate) fn run() -> io::Result<()> {
     if result == 0 {
         Ok(())
     } else {
-        Err(io::Error::other(format!("service fixture outcome={result}")))
+        Err(io::Error::other(format!(
+            "service fixture outcome={result}"
+        )))
     }
 }
 
