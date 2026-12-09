@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
+gui-subsystem = []
 ci-privacy-probe = ["windows-sys/Win32_System_Diagnostics_Etw", "windows-sys/Win32_System_Time", "windows-sys/Win32_System_Console"]
 
 [dependencies]

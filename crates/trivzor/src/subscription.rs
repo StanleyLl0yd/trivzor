@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{io, ptr};
-use trivzor_core::{Observation, parse_event};
+use trivzor_core::{Observation, ParseError, parse_event};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PRIVILEGE_NOT_HELD, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
     WAIT_TIMEOUT,
@@ -36,6 +36,7 @@ impl Drop for Signal {
 pub(crate) enum Read {
     Empty,
     Ignored,
+    Rejected(ParseError),
     Observed(Observation),
 }
 
@@ -139,9 +140,10 @@ unsafe extern "system" fn callback(
         // SAFETY: the service lends the event handle for this callback only.
         // Never close it, store it, or let its raw XML escape the callback.
         let xml = unsafe { render_raw(event) }.map_err(|_| Failure::Decode)?;
-        match parse_event(&xml).map_err(|_| Failure::Decode)? {
-            Some(item) => Ok(Read::Observed(item)),
-            None => Ok(Read::Ignored),
+        match parse_event(&xml) {
+            Ok(Some(item)) => Ok(Read::Observed(item)),
+            Ok(None) => Ok(Read::Ignored),
+            Err(error) => Ok(Read::Rejected(error)),
         }
     });
     publish(id, result.unwrap_or(Err(Failure::CallbackPanic)));
@@ -291,10 +293,15 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut examined = 0u64;
     let mut observed = 0u64;
+    let mut rejected = 0u64;
     while Instant::now() < deadline {
         match subscription.poll()? {
             Read::Empty => subscription.wait(deadline.saturating_duration_since(Instant::now()))?,
             Read::Ignored => examined = examined.saturating_add(1),
+            Read::Rejected(_) => {
+                examined = examined.saturating_add(1);
+                rejected = rejected.saturating_add(1);
+            }
             Read::Observed(item) => {
                 examined = examined.saturating_add(1);
                 observed = observed.saturating_add(1);
@@ -314,11 +321,11 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
     }
     let pending = subscription.finish()?;
     println!(
-        "live interval ended; examined={examined} observations={observed}; pending at cutoff={pending}; coverage unknown"
+        "live interval ended; examined={examined} observations={observed}; rejected={rejected}; pending at cutoff={pending}; coverage unknown"
     );
-    if pending != 0 {
+    if pending != 0 || rejected != 0 {
         return Err(io::Error::other(
-            "interval ended with unprocessed observations",
+            "interval incomplete: rejected or unprocessed records",
         ));
     }
     Ok(())
@@ -398,6 +405,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn parser_rejection_does_not_poison_queue() {
+        let mut state = State::new(1, 0);
+        state.enqueue(Read::Rejected(ParseError::InvalidSource));
+        state.enqueue(Read::Ignored);
+        assert!(matches!(
+            state.queue.pop_front(),
+            Some(Read::Rejected(ParseError::InvalidSource))
+        ));
+        assert!(matches!(state.queue.pop_front(), Some(Read::Ignored)));
+        assert_eq!(state.failure, None);
+    }
 
     #[test]
     fn queue_overflow_is_terminal_and_bounded() {

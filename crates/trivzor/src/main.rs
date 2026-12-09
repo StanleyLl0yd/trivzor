@@ -1,4 +1,5 @@
 #![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(all(windows, feature = "gui-subsystem"), windows_subsystem = "windows")]
 
 #[cfg(all(windows, test))]
 mod dxgi_probe;
@@ -19,8 +20,29 @@ mod subscription;
 #[cfg(windows)]
 mod ui;
 
+#[cfg(all(windows, feature = "gui-subsystem"))]
+fn show_gui_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let text = snapshot::wide(message);
+    let title = snapshot::wide("Trivzor");
+    // SAFETY: NUL-terminated buffers live for this synchronous modal dialog.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(all(windows, feature = "gui-subsystem"))]
+    if !(args.is_empty() || args == ["ui"]) {
+        show_gui_error("Use trivzor-cli.exe for command-line diagnostics.");
+        return std::process::ExitCode::FAILURE;
+    }
     if args == ["--version"] {
         println!("Trivzor {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
@@ -81,6 +103,9 @@ fn main() -> std::process::ExitCode {
         match result {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
+                #[cfg(feature = "gui-subsystem")]
+                show_gui_error(&format!("Coverage unavailable/incomplete: {error}"));
+                #[cfg(not(feature = "gui-subsystem"))]
                 eprintln!("Coverage unavailable/incomplete: {error}");
                 std::process::ExitCode::FAILURE
             }

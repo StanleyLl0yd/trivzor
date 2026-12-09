@@ -23,6 +23,11 @@ try {
     $target = 'x86_64-pc-windows-msvc'
     cargo build --locked --release --target $target -p trivzor
     if ($LASTEXITCODE -ne 0) { throw 'Release-mode build failed' }
+    $guiTarget = Join-Path $env:RUNNER_TEMP 'trivzor-gui-target'
+    cargo clippy --locked --target $target -p trivzor --features gui-subsystem --target-dir $guiTarget -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw 'GUI feature Clippy failed' }
+    cargo build --locked --release --target $target -p trivzor --features gui-subsystem --target-dir $guiTarget
+    if ($LASTEXITCODE -ne 0) { throw 'GUI release-mode build failed' }
     $metadataJson = (& cargo metadata --locked --format-version 1) -join "`n"
     if ($LASTEXITCODE -ne 0) { throw 'Locked metadata failed' }
     $metadata = $metadataJson | ConvertFrom-Json
@@ -31,8 +36,24 @@ try {
         throw 'Unexpected application identity'
     }
     $version = $app[0].version
-    $exe = Join-Path $metadata.target_directory "$target/release/trivzor.exe"
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Missing release executable' }
+    $cliExe = Join-Path $metadata.target_directory "$target/release/trivzor.exe"
+    $exe = Join-Path $guiTarget "$target/release/trivzor.exe"
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $cliExe -PathType Leaf)) { throw 'Missing release executable' }
+    function Assert-PeSubsystem([string] $Path, [uint16] $Subsystem) {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        if ($bytes.Length -lt 256 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5a4d) { throw 'Invalid DOS header' }
+        $pe = [BitConverter]::ToUInt32($bytes, 60)
+        if ($pe -gt ($bytes.Length - 96) -or [BitConverter]::ToUInt32($bytes, [int]$pe) -ne 0x4550) { throw 'Invalid PE header' }
+        $optional = [int]$pe + 24
+        if ([BitConverter]::ToUInt16($bytes, [int]$pe + 4) -ne 0x8664 -or
+            [BitConverter]::ToUInt16($bytes, [int]$pe + 20) -lt 70 -or
+            [BitConverter]::ToUInt16($bytes, $optional) -ne 0x20b -or
+            [BitConverter]::ToUInt16($bytes, $optional + 68) -ne $Subsystem) { throw 'Unexpected PE machine or subsystem' }
+    }
+    Assert-PeSubsystem $exe 2
+    Assert-PeSubsystem $cliExe 3
+    Write-Output 'Verified PE x64 subsystems: GUI=2, CLI=3.'
 
     $output = New-Item -ItemType Directory -Path $OutputDirectory -Force
     $work = Join-Path $env:RUNNER_TEMP ('trivzor-package-' + [guid]::NewGuid().ToString('N'))
@@ -40,6 +61,7 @@ try {
     $unpack = Join-Path $work 'unpacked'
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage.FullName 'trivzor.exe')
+    Copy-Item -LiteralPath $cliExe -Destination (Join-Path $stage.FullName 'trivzor-cli.exe')
     Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
 
     $expected = @('roxmltree@0.20.0', 'windows-link@0.2.1', 'windows-sys@0.61.2')
@@ -67,9 +89,11 @@ try {
     $toolchain = @(& rustc -Vv)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot record toolchain' }
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $cliHash = (Get-FileHash -LiteralPath $cliExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $lockHash = (Get-FileHash -LiteralPath (Join-Path $root 'Cargo.lock') -Algorithm SHA256).Hash.ToLowerInvariant()
     $signature = (Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()
-    if ($signature -ne 'NotSigned') { throw 'Unexpected executable signing status' }
+    $cliSignature = (Get-AuthenticodeSignature -LiteralPath $cliExe).Status.ToString()
+    if ($signature -ne 'NotSigned' -or $cliSignature -ne 'NotSigned') { throw 'Unexpected executable signing status' }
     @(
         'Trivzor M0 CI test package; NOT a published release'
         "version=$version"
@@ -78,7 +102,11 @@ try {
         "target=$target"
         "cargo_lock_sha256=$lockHash"
         "executable_sha256=$exeHash"
+        "gui_subsystem=2"
+        "cli_sha256=$cliHash"
+        "cli_subsystem=3"
         "authenticode=$signature"
+        "cli_authenticode=$cliSignature"
         $toolchain
     ) | Set-Content -LiteralPath (Join-Path $stage.FullName 'BUILD.txt') -Encoding utf8
 
@@ -103,12 +131,17 @@ try {
             throw "Archive content mismatch: $relative"
         }
     }
-    $reported = & $unpackedExe --version
+    $unpackedCli = Join-Path $unpack 'trivzor-cli.exe'
+    Assert-PeSubsystem $unpackedExe 2
+    Assert-PeSubsystem $unpackedCli 3
+    $reported = & $unpackedCli --version
     if ($LASTEXITCODE -ne 0 -or $reported -ne "Trivzor $version") { throw 'Packaged version smoke failed' }
-    & $unpackedExe health
+    & $unpackedCli health
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only health smoke failed' }
-    & $unpackedExe sessions
+    & $unpackedCli sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
+    & $unpackedCli snapshot --counts-only
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
     # This is a disposable CI process; forced cleanup is a failure, not PASS.
