@@ -510,7 +510,7 @@ impl SessionRefresh {
     }
 }
 
-fn session_audit_hint(activity: Activity) -> bool {
+fn session_audit_hint(activity: &Activity) -> bool {
     matches!(
         activity,
         Activity::RemoteInteractiveLogonSucceeded
@@ -585,7 +585,7 @@ pub(crate) fn run() -> io::Result<()> {
                         view.examined = view.examined.saturating_add(1);
                     }
                     Ok(Read::Observed(item)) => {
-                        session_hint |= session_audit_hint(item.activity);
+                        session_hint |= session_audit_hint(&item.activity);
                         view.observe(item);
                     }
                     Err(error) => {
@@ -781,12 +781,12 @@ mod tests {
         assert!(!refresh.needs_wake());
         assert!(sender.send("late sample".into()).is_err());
         assert!(!refresh.poll(now + Duration::from_secs(60), &mut status));
-        assert!(session_audit_hint(Activity::SessionReconnected));
-        assert!(session_audit_hint(Activity::SessionDisconnected));
+        assert!(session_audit_hint(&Activity::SessionReconnected));
+        assert!(session_audit_hint(&Activity::SessionDisconnected));
         assert!(session_audit_hint(
-            Activity::RemoteInteractiveLogonSucceeded
+            &Activity::RemoteInteractiveLogonSucceeded
         ));
-        assert!(!session_audit_hint(Activity::NetworkLogonFailed));
+        assert!(!session_audit_hint(&Activity::NetworkLogonFailed));
     }
 
     #[test]
