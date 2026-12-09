@@ -284,11 +284,16 @@ fn observation_text(language: crate::localization::Language, item: &Observation)
         SourceHint::Unknown => language.text("Unknown", "Неизвестно"),
     };
     format!(
-        "#{}  {} {}  {}\r\n  {}: {} | {}: {} | {}: {}\r\n",
+        "#{}  {} {}  {} | {}: {}\r\n  {}: {} | {}: {} | {}: {}\r\n",
         item.record_id,
         language.text("Event", "Событие"),
         item.event_id,
         activity,
+        language.text("Logged (UTC)", "Записано (UTC)"),
+        item.logged_utc.as_ref().map_or(
+            language.text("Unknown", "Неизвестно"),
+            trivzor_core::LoggedUtc::as_str
+        ),
         language.text("Audit", "Аудит"),
         audit,
         language.text("Endpoint", "Конечная точка"),
@@ -380,13 +385,16 @@ pub fn run(quiet: bool) -> io::Result<()> {
             );
         } else if !quiet {
             println!(
-                "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
+                "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?} logged_utc={}",
                 item.record_id,
                 item.event_id,
                 item.activity,
                 item.audit_outcome,
                 item.endpoint_hint,
-                item.source_hint
+                item.source_hint,
+                item.logged_utc
+                    .as_ref()
+                    .map_or("unknown", trivzor_core::LoggedUtc::as_str)
             );
         }
     })?;
@@ -446,6 +454,7 @@ mod tests {
         let item = Observation {
             record_id: 42,
             event_id: 4624,
+            logged_utc: trivzor_core::LoggedUtc::parse("2026-12-09T12:34:56.1234567Z"),
             activity: trivzor_core::Activity::NetworkLogonSucceeded,
             audit_outcome: trivzor_core::AuditOutcome::Success,
             endpoint_hint: trivzor_core::EndpointHint::None,
@@ -456,6 +465,8 @@ mod tests {
         assert!(english.contains("#42  Event 4624  NetworkLogonSucceeded"));
         assert!(russian.contains("#42  Событие 4624  Успешный сетевой вход"));
         assert!(russian.contains("Адрес вне loopback"));
+        assert!(english.contains("Logged (UTC): 2026-12-09T12:34:56Z"));
+        assert!(russian.contains("Записано (UTC): 2026-12-09T12:34:56Z"));
         assert!(!russian.contains("Удалённый хост"));
     }
 
@@ -677,7 +688,13 @@ mod tests {
                 assert_eq!(item.event_id, 4625);
                 assert_eq!(item.activity, Activity::NetworkLogonFailed);
                 assert_eq!(item.audit_outcome, AuditOutcome::Failure);
-                println!("controlled local network-logon failure observed and classified");
+                assert!(
+                    item.logged_utc.is_some(),
+                    "native UTC record timestamp not decoded"
+                );
+                println!(
+                    "controlled local network-logon failure observed and classified; UTC record timestamp decoded"
+                );
                 break item;
             }
             assert!(

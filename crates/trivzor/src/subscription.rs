@@ -319,13 +319,16 @@ pub(crate) fn run(seconds: u64, quiet: bool) -> io::Result<()> {
                     print!("{text}");
                 } else if !quiet {
                     println!(
-                        "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
+                        "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?} logged_utc={}",
                         item.record_id,
                         item.event_id,
                         item.activity,
                         item.audit_outcome,
                         item.endpoint_hint,
-                        item.source_hint
+                        item.source_hint,
+                        item.logged_utc
+                            .as_ref()
+                            .map_or("unknown", trivzor_core::LoggedUtc::as_str)
                     );
                 }
             }

@@ -2340,6 +2340,7 @@ mod tests {
         for record_id in 1..=100 {
             view.observe(Observation {
                 record_id,
+                logged_utc: None,
                 event_id: 4625,
                 activity: Activity::NetworkLogonFailed,
                 audit_outcome: AuditOutcome::Failure,
@@ -2371,6 +2372,7 @@ mod tests {
         ] {
             view.observe(Observation {
                 record_id,
+                logged_utc: None,
                 event_id,
                 activity,
                 audit_outcome: AuditOutcome::Unknown,
@@ -2381,6 +2383,7 @@ mod tests {
         for record_id in 5..=100 {
             view.observe(Observation {
                 record_id,
+                logged_utc: None,
                 event_id: 4625,
                 activity: Activity::NetworkLogonFailed,
                 audit_outcome: AuditOutcome::Failure,
