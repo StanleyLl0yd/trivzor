@@ -270,7 +270,17 @@ fn window_icon(instance: HINSTANCE, width: i32, height: i32) -> io::Result<HICON
 impl Window {
     fn new() -> io::Result<Self> {
         PAGE.set(Page::Overview);
+        #[cfg(not(test))]
         let class = wide("TrivzorM0Window");
+        // Test windows can coexist on different threads in the same process.
+        // Each fixture owns its registration; never unregister another fixture's class.
+        #[cfg(test)]
+        let class = {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT_CLASS: AtomicU64 = AtomicU64::new(0);
+            let id = NEXT_CLASS.fetch_add(1, Ordering::Relaxed);
+            wide(&format!("TrivzorM0WindowTest{id}"))
+        };
         // SAFETY: null requests the current executable module. The cursor is shared;
         // the encoded COLOR_WINDOW class background is managed by the system.
         let instance = unsafe { GetModuleHandleW(ptr::null()) };
@@ -1139,6 +1149,15 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn native_fixture_class_registrations_do_not_conflict() {
+        let first = Window::new().expect("first fixture class");
+        let second = Window::new().expect("second fixture class");
+        assert_ne!(first.class, second.class);
+        drop(first);
+        second.set_text("second fixture still owns its window").unwrap();
     }
 
     #[test]
