@@ -349,7 +349,9 @@ mod tests {
         let owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID)
             .expect("create empty owned trace");
         println!("TRIVZOR_OWNED_TRACE={:016x}", owned.handle.Value);
-        std::io::stdout().flush().expect("flush owned trace receipt");
+        std::io::stdout()
+            .flush()
+            .expect("flush owned trace receipt");
         // Deliberately skip Rust destruction, without enabling any provider.
         // This is a process-exit fixture, not evidence of arbitrary crashes.
         std::process::exit(0);
@@ -399,7 +401,10 @@ mod tests {
         // by StartTraceW to this child, not merely a name/GUID match.
         let observed = query_owned(&FIXTURE_GUID).expect("read-only orphan query");
         let handle = observed.expect("empty session survived controller exit");
-        assert_eq!(handle.Value, created, "created/query handle mismatch; no stop authorized");
+        assert_eq!(
+            handle.Value, created,
+            "created/query handle mismatch; no stop authorized"
+        );
         let rejected_wrong_identity = query_owned(&WRONG_GUID).is_err();
         let rechecked = query_owned(&FIXTURE_GUID)
             .expect("revalidate owned fixture")
