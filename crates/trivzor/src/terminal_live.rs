@@ -148,14 +148,16 @@ unsafe extern "system" fn callback(
     // The event is borrowed and never rendered, copied, closed or retained.
     // The callback only increments a fixed counter or records a native error.
     let mut slot = SLOT.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(state) = slot.as_mut() {
-        if state.notify(context as usize, action, event) {
-            // SAFETY: the live registration owns this signal. The same lock
-            // protects reset and removes the registration before closing it.
-            if unsafe { SetEvent(state.signal as HANDLE) } == 0 {
-                state.snapshot = state.snapshot.interrupted();
-            }
-        }
+    let Some(state) = slot.as_mut() else {
+        return 0;
+    };
+    if !state.notify(context as usize, action, event) {
+        return 0;
+    }
+    // SAFETY: the live registration owns this signal. The same lock
+    // protects reset and removes the registration before closing it.
+    if unsafe { SetEvent(state.signal as HANDLE) } == 0 {
+        state.snapshot = state.snapshot.interrupted();
     }
     0
 }
@@ -199,7 +201,7 @@ impl Live {
         }
         let signal = Signal(signal);
         let base = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
                 id.checked_add(KINDS.len())
             })
             .map_err(|_| io::Error::other("Terminal Services registration identity exhausted"))?;
