@@ -8,6 +8,8 @@ A personal security and privacy monitor for Windows 10/11 x64.
 
 `Rust-native` · `Local First` · `Early development (M0)`
 
+[Official project page](https://stanleyll0yd.github.io/en/apps/trivzor/)
+
 </div>
 
 ## Your PC. Who else is interested?

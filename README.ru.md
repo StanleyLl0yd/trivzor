@@ -8,6 +8,8 @@
 
 `Rust-native` · `Local First` · `Ранняя стадия разработки (M0)`
 
+[Официальная страница проекта](https://stanleyll0yd.github.io/ru/apps/trivzor/)
+
 </div>
 
 ## А кто там за моим компьютером?
