@@ -349,7 +349,7 @@ impl Window {
             "STATIC",
             "trivzor | Overview",
             HEADING_ID,
-            SS_LEFT as u32,
+            0,
             0,
         )?;
         let face = wide("Segoe UI");
@@ -366,7 +366,7 @@ impl Window {
             "STATIC",
             "Coverage unknown",
             STATUS_ID,
-            SS_LEFT as u32,
+            0,
             0,
         )?;
         child_control(
@@ -375,7 +375,7 @@ impl Window {
             "STATIC",
             "Live observations: 0",
             METRIC_ID,
-            SS_LEFT as u32,
+            0,
             0,
         )?;
         child_control(
@@ -387,7 +387,7 @@ impl Window {
                 env!("CARGO_PKG_VERSION")
             ),
             FOOTER_ID,
-            SS_LEFT as u32,
+            0,
             0,
         )?;
         window.content = child_control(
