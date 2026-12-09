@@ -33,3 +33,5 @@ Owner correction to bilingual batch: immediate in-place language switching (incl
 History usability slice: show validated UTC log-record times on existing bounded History/Activity/Overview observations and human CLI output; unknown remains explicit. No persistence or causal correlation yet. Require native controlled record timestamp and equality across snapshot/live delivery before integration.
 
 Next M0 coverage-health slice: show independently sampled EventLog service state and Security channel enabled configuration in startup coverage and CLI health, alongside audit prerequisites. Require exact native read-only oracle comparison and explicit unknown/unavailable paths; no system changes or coverage assertion.
+
+#32 and #33 integrated: native current-DPI font metrics and validated real local 4625 UTC log-record time with snapshot/live equality passed on the combined tree (CI 48360464071); exact-main Windows/core/RustSec also passed (48361352600). Cross-monitor and client visual acceptance remain open. No new remote-origin or privacy sensing claim.

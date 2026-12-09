@@ -46,7 +46,9 @@ impl ServiceState {
             Self::Paused => crate::tr!("paused", "приостановлена").into(),
             Self::Pausing => crate::tr!("pause pending", "приостанавливается").into(),
             Self::Continuing => crate::tr!("continue pending", "возобновляется").into(),
-            Self::Unknown(code) => crate::trf!("unknown state ({code})", "неизвестное состояние ({code})"),
+            Self::Unknown(code) => {
+                crate::trf!("unknown state ({code})", "неизвестное состояние ({code})")
+            }
         }
     }
 }
@@ -120,7 +122,11 @@ fn channel_enabled() -> io::Result<bool> {
 fn unavailable(code: Option<i32>) -> String {
     match code {
         Some(code) => crate::trf!("unavailable (Win32 {code})", "недоступно (Win32 {code})"),
-        None => crate::tr!("unknown (invalid response)", "неизвестно (некорректный ответ)").into(),
+        None => crate::tr!(
+            "unknown (invalid response)",
+            "неизвестно (некорректный ответ)"
+        )
+        .into(),
     }
 }
 
@@ -141,8 +147,14 @@ impl Snapshot {
             Err(code) => unavailable(code),
         };
         [
-            crate::trf!("Event Log service (sample): {service}", "Служба журнала событий (снимок): {service}"),
-            crate::trf!("Security channel (sample): {channel}", "Канал Security (снимок): {channel}"),
+            crate::trf!(
+                "Event Log service (sample): {service}",
+                "Служба журнала событий (снимок): {service}"
+            ),
+            crate::trf!(
+                "Security channel (sample): {channel}",
+                "Канал Security (снимок): {channel}"
+            ),
         ]
     }
 

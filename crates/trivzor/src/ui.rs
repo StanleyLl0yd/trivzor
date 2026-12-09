@@ -1745,7 +1745,10 @@ pub(crate) fn run() -> io::Result<()> {
             poll_check(
                 receiver,
                 audit_deadline,
-                ("Audit policy and event source", "Политика аудита и источник событий"),
+                (
+                    "Audit policy and event source",
+                    "Политика аудита и источник событий",
+                ),
             )
         }) {
             view.audit_status = status;
