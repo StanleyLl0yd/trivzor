@@ -290,7 +290,10 @@ fn observation_text(language: crate::localization::Language, item: &Observation)
         item.event_id,
         activity,
         language.text("Logged (UTC)", "Записано (UTC)"),
-        item.logged_utc.as_ref().map_or(language.text("Unknown", "Неизвестно"), trivzor_core::LoggedUtc::as_str),
+        item.logged_utc.as_ref().map_or(
+            language.text("Unknown", "Неизвестно"),
+            trivzor_core::LoggedUtc::as_str
+        ),
         language.text("Audit", "Аудит"),
         audit,
         language.text("Endpoint", "Конечная точка"),
@@ -389,7 +392,9 @@ pub fn run(quiet: bool) -> io::Result<()> {
                 item.audit_outcome,
                 item.endpoint_hint,
                 item.source_hint,
-                item.logged_utc.as_ref().map_or("unknown", trivzor_core::LoggedUtc::as_str)
+                item.logged_utc
+                    .as_ref()
+                    .map_or("unknown", trivzor_core::LoggedUtc::as_str)
             );
         }
     })?;
@@ -683,8 +688,13 @@ mod tests {
                 assert_eq!(item.event_id, 4625);
                 assert_eq!(item.activity, Activity::NetworkLogonFailed);
                 assert_eq!(item.audit_outcome, AuditOutcome::Failure);
-                assert!(item.logged_utc.is_some(), "native UTC record timestamp not decoded");
-                println!("controlled local network-logon failure observed and classified; UTC record timestamp decoded");
+                assert!(
+                    item.logged_utc.is_some(),
+                    "native UTC record timestamp not decoded"
+                );
+                println!(
+                    "controlled local network-logon failure observed and classified; UTC record timestamp decoded"
+                );
                 break item;
             }
             assert!(

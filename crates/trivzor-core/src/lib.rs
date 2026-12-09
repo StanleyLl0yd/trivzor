@@ -70,7 +70,9 @@ impl LoggedUtc {
         }
         let number = |start: usize, end: usize| {
             bytes[start..end].iter().try_fold(0u32, |value, digit| {
-                digit.is_ascii_digit().then(|| value * 10 + u32::from(*digit - b'0'))
+                digit
+                    .is_ascii_digit()
+                    .then(|| value * 10 + u32::from(*digit - b'0'))
             })
         };
         let year = number(0, 4)?;
@@ -79,8 +81,8 @@ impl LoggedUtc {
         let hour = number(11, 13)?;
         let minute = number(14, 16)?;
         let second = number(17, 19)?;
-        let leap = year.is_multiple_of(4)
-            && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let leap =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
         let days = match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
@@ -391,24 +393,48 @@ mod tests {
         let xml = fixture(4624, "3");
         assert!(parse_event(&xml).unwrap().unwrap().logged_utc.is_none());
         for stamp in ["2024-02-29T23:59:59Z", "2024-02-29T23:59:59.1234567Z"] {
-            let dated = xml.replace("</System>", &format!(r#"<TimeCreated SystemTime="{stamp}"/></System>"#));
+            let dated = xml.replace(
+                "</System>",
+                &format!(r#"<TimeCreated SystemTime="{stamp}"/></System>"#),
+            );
             let result = parse_event(&dated).unwrap().unwrap();
             assert_eq!(result.logged_utc.unwrap().as_str(), "2024-02-29T23:59:59Z");
             assert_eq!(result.activity, Activity::NetworkLogonSucceeded);
             assert_eq!(result.source_hint, SourceHint::Unknown);
-            let duplicate = dated.replace("</System>", r#"<TimeCreated SystemTime="2024-01-01T00:00:00Z"/></System>"#);
-            assert!(parse_event(&duplicate).unwrap().unwrap().logged_utc.is_none());
+            let duplicate = dated.replace(
+                "</System>",
+                r#"<TimeCreated SystemTime="2024-01-01T00:00:00Z"/></System>"#,
+            );
+            assert!(
+                parse_event(&duplicate)
+                    .unwrap()
+                    .unwrap()
+                    .logged_utc
+                    .is_none()
+            );
         }
         for invalid in [
-            "2023-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2024-04-31T00:00:00Z",
-            "0000-01-01T00:00:00Z", "2024-01-00T00:00:00Z", "2024-13-01T00:00:00Z",
-            "2024-01-01T24:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:60Z",
-            "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00.1234567890Z",
-            "2024-01-01T00:00:00+01:00", "2024-01-01T00:00:00", "2024-01-01T00:00:00.privateZ",
+            "2023-02-29T00:00:00Z",
+            "1900-02-29T00:00:00Z",
+            "2024-04-31T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2024-01-00T00:00:00Z",
+            "2024-13-01T00:00:00Z",
+            "2024-01-01T24:00:00Z",
+            "2024-01-01T00:60:00Z",
+            "2024-01-01T00:00:60Z",
+            "2024-01-01T00:00:00.Z",
+            "2024-01-01T00:00:00.1234567890Z",
+            "2024-01-01T00:00:00+01:00",
+            "2024-01-01T00:00:00",
+            "2024-01-01T00:00:00.privateZ",
             "2024-01-01T00:00:00.éZ",
         ] {
             assert_eq!(LoggedUtc::parse(invalid), None);
-            let dated = xml.replace("</System>", &format!(r#"<TimeCreated SystemTime="{invalid}"/></System>"#));
+            let dated = xml.replace(
+                "</System>",
+                &format!(r#"<TimeCreated SystemTime="{invalid}"/></System>"#),
+            );
             assert!(parse_event(&dated).unwrap().unwrap().logged_utc.is_none());
         }
         assert!(LoggedUtc::parse("2000-02-29T00:00:00Z").is_some());
