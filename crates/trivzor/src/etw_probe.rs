@@ -230,8 +230,14 @@ mod tests {
 
     fn hosted_guard() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
-        assert_eq!(std::env::var("TRIVZOR_CI_ETW_OWNERSHIP").as_deref(), Ok("1"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_OWNERSHIP").as_deref(),
+            Ok("1")
+        );
     }
 
     fn same_guid(left: &GUID, right: &GUID) -> bool {
@@ -249,7 +255,12 @@ mod tests {
         // SAFETY: local query of the fixed fixture name, initialized output
         // buffer with name storage. This call cannot stop or update a session.
         let status = unsafe {
-            ControlTraceW(CONTROLTRACE_HANDLE::default(), name.as_ptr(), &mut properties.native, EVENT_TRACE_CONTROL_QUERY)
+            ControlTraceW(
+                CONTROLTRACE_HANDLE::default(),
+                name.as_ptr(),
+                &mut properties.native,
+                EVENT_TRACE_CONTROL_QUERY,
+            )
         };
         if status == ERROR_WMI_INSTANCE_NOT_FOUND {
             return Ok(None);
@@ -261,9 +272,12 @@ mod tests {
             || properties.native.LoggerNameOffset as usize != offset_of!(Properties, name)
             || !properties.name.starts_with(&name)
             || properties.native.LogFileNameOffset != 0
-            || properties.native.LogFileMode != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+            || properties.native.LogFileMode
+                != EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
         {
-            return Err(io::Error::other("fixture session identity or mode mismatch; no stop authorized"));
+            return Err(io::Error::other(
+                "fixture session identity or mode mismatch; no stop authorized",
+            ));
         }
         // SAFETY: successful documented WNODE_HEADER query returns the
         // session handle in HistoricalContext. No pointer is dereferenced.
@@ -285,7 +299,9 @@ mod tests {
                     // no other process, no provider enabled by the child.
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(io::Error::other("owned fixture child did not exit normally"));
+                    return Err(io::Error::other(
+                        "owned fixture child did not exit normally",
+                    ));
                 }
             }
         }
@@ -295,8 +311,12 @@ mod tests {
     #[ignore = "child of owned hosted ETW lifecycle fixture only"]
     fn owned_trace_child() {
         hosted_guard();
-        assert_eq!(std::env::var("TRIVZOR_CI_ETW_OWNERSHIP_CHILD").as_deref(), Ok("1"));
-        let _owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID).expect("create empty owned trace");
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_OWNERSHIP_CHILD").as_deref(),
+            Ok("1")
+        );
+        let _owned = Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID)
+            .expect("create empty owned trace");
         // Deliberately skip Rust destruction, without enabling any provider.
         // This is a process-exit fixture, not evidence of arbitrary crashes.
         std::process::exit(0);
@@ -306,9 +326,19 @@ mod tests {
     #[ignore = "disposable hosted ETW lifecycle fixture only"]
     fn native_owned_trace_cleanup_after_exit() {
         hosted_guard();
-        assert!(query_owned(&FIXTURE_GUID).expect("read-only preflight").is_none(), "fixture already exists; no takeover");
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "etw_probe::tests::owned_trace_child", "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                "etw_probe::tests::owned_trace_child",
+                "--ignored",
+                "--nocapture",
+            ])
             .env("TRIVZOR_CI_ETW_OWNERSHIP_CHILD", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -325,15 +355,25 @@ mod tests {
         let rechecked = query_owned(&FIXTURE_GUID)
             .expect("revalidate owned fixture")
             .expect("owned fixture disappeared; no stop authorized");
-        assert_eq!(rechecked.Value, handle.Value, "fixture handle changed; no stop authorized");
+        assert_eq!(
+            rechecked.Value, handle.Value,
+            "fixture handle changed; no stop authorized"
+        );
         // Construct the stopping guard only AFTER revalidation. A mismatch
         // must never trigger implicit cleanup through Drop.
-        let mut owned = Session { handle: rechecked, active: true };
+        let mut owned = Session {
+            handle: rechecked,
+            active: true,
+        };
         let stopped = owned.stop();
-        let absent = query_owned(&FIXTURE_GUID).expect("post-stop read-only query").is_none();
+        let absent = query_owned(&FIXTURE_GUID)
+            .expect("post-stop read-only query")
+            .is_none();
         assert!(exited.expect("owned child exit status").success());
         assert!(rejected_wrong_identity);
         assert!(stopped.is_ok() && absent);
-        println!("Owned empty ETW session survived child exit; wrong identity rejected; exact queried handle stopped and absence independently queried. No provider enabled.");
+        println!(
+            "Owned empty ETW session survived child exit; wrong identity rejected; exact queried handle stopped and absence independently queried. No provider enabled."
+        );
     }
 }

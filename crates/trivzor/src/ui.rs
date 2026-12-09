@@ -1285,6 +1285,7 @@ struct ActivityView {
     status: Localized,
     audit_status: Localized,
     session_status: Localized,
+    smb_status: Localized,
     session_notification_status: Localized,
     startup_history: Localized,
     terminal_history: Localized,
@@ -1312,6 +1313,7 @@ impl ActivityView {
                 "RDP sessions: checking local sample...",
                 "RDP-сеансы: проверка локальных данных…"
             ),
+            smb_status: SessionKind::Smb.checking(),
             session_notification_status: crate::localized!(
                 "WTS refresh notifications: not registered.",
                 "Уведомления WTS: не зарегистрированы."
@@ -1412,8 +1414,8 @@ impl ActivityView {
 
     fn coverage_text(&self) -> String {
         crate::trf!(
-            "{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\nLive rejected: {}",
-            "{}\r\nПокрытие: неизвестно. Действующая политика аудита и потери событий не проверены.\r\nУдалённый источник, захват экрана и перехват клавиатуры не подтверждены.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\nПрерывания подписки: {} | Попытки восстановления: {} / {}\r\nПовторная подписка не восстанавливает пропущенные события.\r\n\r\n{}\r\n{}\r\nСобытия состояния мониторинга: изменения политики={} очистка журнала={} потери аудита={} остановка службы={} (не обязательно вредоносные действия)\r\n\r\n{}\r\n{}\r\nОтклонено новых записей: {}",
+            "{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\nLive rejected: {}",
+            "{}\r\nПокрытие: неизвестно. Действующая политика аудита и потери событий не проверены.\r\nУдалённый источник, захват экрана и перехват клавиатуры не подтверждены.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\nПрерывания подписки: {} | Попытки восстановления: {} / {}\r\nПовторная подписка не восстанавливает пропущенные события.\r\n\r\n{}\r\n{}\r\nСобытия состояния мониторинга: изменения политики={} очистка журнала={} потери аудита={} остановка службы={} (не обязательно вредоносные действия)\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\nОтклонено новых записей: {}",
             self.status,
             self.recovery.interruptions,
             self.recovery.attempts,
@@ -1436,6 +1438,8 @@ impl ActivityView {
             self.health_events[3],
             self.session_status,
             self.session_notification_status,
+            self.smb_status,
+            self.terminal_live.display(),
             self.rejected
         )
     }
@@ -1478,13 +1482,14 @@ impl ActivityView {
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
                 let mut text = crate::trf!(
-                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
-                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
+                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\n{}\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
                     self.health_events[0],
                     self.health_events[1],
                     self.health_events[2],
                     self.health_events[3],
-                    self.session_status
+                    self.session_status,
+                    self.smb_status
                 );
                 if self.recent.is_empty() {
                     text.push_str(crate::tr!(
@@ -1562,7 +1567,46 @@ fn poll_check(
 // At most one outstanding native query. Notifications and audit records
 // coalesce into a pending bit; a hung worker disables further refreshes for
 // this window lifetime rather than accumulating detached threads.
+#[derive(Clone, Copy)]
+enum SessionKind {
+    Rdp,
+    Smb,
+}
+
+impl SessionKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Rdp => crate::tr!("RDP sessions", "RDP-сеансы"),
+            Self::Smb => crate::tr!("SMB server sessions", "Сеансы SMB-сервера"),
+        }
+    }
+
+    fn read(self) -> fn() -> Localized {
+        match self {
+            Self::Rdp => crate::sessions::sample_display,
+            Self::Smb => crate::smb_sessions::sample_display,
+        }
+    }
+
+    fn checking(self) -> Localized {
+        crate::localized!(
+            "{}: checking local sample...",
+            "{}: проверка локальных данных…",
+            self.label()
+        )
+    }
+
+    fn pending(self) -> Localized {
+        crate::localized!(
+            "{}: change hint received; refreshed sample pending.",
+            "{}: получено уведомление об изменении; ожидается обновление данных.",
+            self.label()
+        )
+    }
+}
+
 struct SessionRefresh {
+    kind: SessionKind,
     receiver: Option<Receiver<Localized>>,
     pending: bool,
     disabled: bool,
@@ -1571,8 +1615,9 @@ struct SessionRefresh {
 }
 
 impl SessionRefresh {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, kind: SessionKind) -> Self {
         Self {
+            kind,
             receiver: None,
             pending: true,
             disabled: false,
@@ -1596,10 +1641,7 @@ impl SessionRefresh {
                 Ok(value) => {
                     self.receiver = None;
                     *status = if self.pending {
-                        crate::localized!(
-                            "RDP sessions: change hint received; refreshed sample pending.",
-                            "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных."
-                        )
+                        self.kind.pending()
                     } else {
                         value
                     };
@@ -1608,8 +1650,9 @@ impl SessionRefresh {
                 Err(TryRecvError::Disconnected) => {
                     self.receiver = None;
                     *status = crate::localized!(
-                        "RDP sessions: unavailable (worker ended).",
-                        "RDP-сеансы недоступны: фоновая проверка завершилась."
+                        "{}: unavailable (worker ended).",
+                        "{}: недоступно (фоновая проверка завершилась).",
+                        self.kind.label()
                     );
                     changed = true;
                 }
@@ -1618,8 +1661,9 @@ impl SessionRefresh {
                     self.pending = false;
                     self.disabled = true;
                     *status = crate::localized!(
-                        "RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown.",
-                        "RDP-сеансы: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно."
+                        "{}: query timed out; refresh stopped until relaunch. Coverage unknown.",
+                        "{}: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.",
+                        self.kind.label()
                     );
                     return true;
                 }
@@ -1630,19 +1674,17 @@ impl SessionRefresh {
             self.pending = false;
             self.next_allowed = now + SESSION_REFRESH_INTERVAL;
             self.deadline = now + SESSION_QUERY_TIMEOUT;
-            match start_check(crate::sessions::sample_display) {
+            match start_check(self.kind.read()) {
                 Ok(receiver) => {
                     self.receiver = Some(receiver);
-                    *status = crate::localized!(
-                        "RDP sessions: checking local sample...",
-                        "RDP-сеансы: проверка локальных данных…"
-                    );
+                    *status = self.kind.checking();
                 }
                 Err(_) => {
                     self.disabled = true;
                     *status = crate::localized!(
-                        "RDP sessions: unavailable (worker start failed).",
-                        "RDP-сеансы недоступны: не удалось запустить проверку."
+                        "{}: unavailable (worker start failed).",
+                        "{}: недоступно (не удалось запустить проверку).",
+                        self.kind.label()
                     );
                 }
             }
@@ -1662,6 +1704,13 @@ fn session_audit_hint(activity: &Activity) -> bool {
         Activity::RemoteInteractiveLogonSucceeded
             | Activity::SessionReconnected
             | Activity::SessionDisconnected
+    )
+}
+
+fn smb_audit_hint(activity: &Activity) -> bool {
+    matches!(
+        activity,
+        Activity::ShareAuditEvent | Activity::ShareAccessCheck
     )
 }
 
@@ -1730,8 +1779,10 @@ pub(crate) fn run() -> io::Result<()> {
             None
         }
     };
-    let mut sessions = SessionRefresh::new(Instant::now());
+    let mut sessions = SessionRefresh::new(Instant::now(), SessionKind::Rdp);
+    let mut smb = SessionRefresh::new(Instant::now(), SessionKind::Smb);
     sessions.poll(Instant::now(), &mut view.session_status);
+    smb.poll(Instant::now(), &mut view.smb_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
     let mut available = subscription.is_some();
     view.tray_available = window.init_tray(available);
@@ -1819,6 +1870,7 @@ pub(crate) fn run() -> io::Result<()> {
             }
         }
         let mut session_hint = SESSION_HINT.replace(false);
+        let mut smb_hint = false;
         let mut failure = None;
         if let Some(sensor) = &subscription {
             for _ in 0..BATCH_LIMIT {
@@ -1830,6 +1882,7 @@ pub(crate) fn run() -> io::Result<()> {
                     Ok(Read::Rejected(error)) => view.reject(error),
                     Ok(Read::Observed(item)) => {
                         session_hint |= session_audit_hint(&item.activity);
+                        smb_hint |= smb_audit_hint(&item.activity);
                         view.observe(item);
                     }
                     Err(error) => {
@@ -1849,13 +1902,15 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         if session_hint && sessions.hint() {
-            view.session_status = crate::localized!(
-                "RDP sessions: change hint received; refreshed sample pending.",
-                "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных."
-            );
+            view.session_status = SessionKind::Rdp.pending();
+            dirty = true;
+        }
+        if smb_hint && smb.hint() {
+            view.smb_status = SessionKind::Smb.pending();
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
+        dirty |= smb.poll(Instant::now(), &mut view.smb_status);
         if TRAY_OPEN.replace(false) && view.tray_available {
             window.restore();
         }
@@ -1902,6 +1957,7 @@ pub(crate) fn run() -> io::Result<()> {
             && history.is_none()
             && terminal_history.is_none()
             && !sessions.needs_wake()
+            && !smb.needs_wake()
         {
             INFINITE
         } else {
@@ -2058,7 +2114,7 @@ mod tests {
     #[test]
     fn session_refresh_coalesces_hints_and_stops_after_timeout() {
         let now = Instant::now();
-        let mut refresh = SessionRefresh::new(now);
+        let mut refresh = SessionRefresh::new(now, SessionKind::Rdp);
         assert!(!refresh.hint());
         let (sender, receiver) = mpsc::sync_channel(1);
         refresh.receiver = Some(receiver);
@@ -2082,12 +2138,15 @@ mod tests {
             &Activity::RemoteInteractiveLogonSucceeded
         ));
         assert!(!session_audit_hint(&Activity::NetworkLogonFailed));
+        assert!(smb_audit_hint(&Activity::ShareAuditEvent));
+        assert!(smb_audit_hint(&Activity::ShareAccessCheck));
+        assert!(!smb_audit_hint(&Activity::SessionReconnected));
     }
 
     #[test]
     fn session_refresh_does_not_publish_pre_hint_sample() {
         let now = Instant::now();
-        let mut refresh = SessionRefresh::new(now);
+        let mut refresh = SessionRefresh::new(now, SessionKind::Rdp);
         let (sender, receiver) = mpsc::sync_channel(1);
         refresh.receiver = Some(receiver);
         refresh.pending = false;
@@ -2100,6 +2159,34 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn smb_refresh_is_independent_and_stale_sample_is_not_published() {
+        let now = Instant::now();
+        let mut rdp = SessionRefresh::new(now, SessionKind::Rdp);
+        let mut smb = SessionRefresh::new(now, SessionKind::Smb);
+        rdp.pending = false;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        smb.receiver = Some(receiver);
+        smb.pending = false;
+        smb.next_allowed = now + SESSION_REFRESH_INTERVAL;
+        assert!(smb.hint());
+        sender.send("obsolete SMB sample".into()).unwrap();
+        let mut view = ActivityView::new("Security fixture".into());
+        assert!(smb.poll(now, &mut view.smb_status));
+        assert!(view.smb_status.contains("SMB server sessions"));
+        assert!(view.smb_status.contains("pending"));
+        assert!(!rdp.needs_wake());
+        assert!(
+            view.page_text(Page::Overview)
+                .contains("SMB server sessions")
+        );
+        assert!(
+            view.page_text(Page::Coverage)
+                .contains("SMB server sessions")
+        );
+        assert_eq!(view.observed, 0);
     }
 
     #[test]
