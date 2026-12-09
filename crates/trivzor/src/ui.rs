@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NIN_KEYSELECT, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -62,6 +62,8 @@ const APP_ICON_ID: usize = 101;
 const TRAY_ICON_ID: usize = 102;
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
+// Shell API: NIN_KEYSELECT is NIN_SELECT | NINF_KEY (0x1).
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const SESSION_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
