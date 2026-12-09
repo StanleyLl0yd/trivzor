@@ -35,6 +35,15 @@ impl Choice {
         }
     }
 
+    pub(crate) fn from_language(language: Option<crate::localization::Language>) -> Self {
+        use crate::localization::Language;
+        match language {
+            None => Self::System,
+            Some(Language::English) => Self::First,
+            Some(Language::Russian) => Self::Second,
+        }
+    }
+
     pub(crate) fn language(self) -> Option<crate::localization::Language> {
         use crate::localization::Language;
         match self {
@@ -169,10 +178,12 @@ mod tests {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 // SAFETY: exact unique test-only key created above.
-                unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.0.as_ptr()) };
+                if !self.0.is_empty() {
+                    unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.0.as_ptr()) };
+                }
             }
         }
-        let cleanup = Cleanup(crate::snapshot::wide(&path));
+        let mut cleanup = Cleanup(crate::snapshot::wide(&path));
         assert_eq!(read_at(&path, Setting::Language).unwrap(), Choice::System);
         for choice in [Choice::First, Choice::Second, Choice::System] {
             save_at(&path, Setting::Language, choice).unwrap();
@@ -184,5 +195,6 @@ mod tests {
         // SAFETY: exact owned key; all handles closed.
         let result = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, cleanup.0.as_ptr()) };
         assert_eq!(result, ERROR_SUCCESS);
+        cleanup.0.clear();
     }
 }

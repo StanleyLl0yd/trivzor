@@ -27,6 +27,8 @@ impl Language {
 
 thread_local! {
     static LANGUAGE: Cell<Language> = Cell::new(system_language());
+    #[cfg(windows)]
+    static CHOICE: Cell<Option<Language>> = const { Cell::new(None) };
 }
 
 #[cfg(all(windows, not(test)))]
@@ -42,6 +44,13 @@ pub(crate) fn system_language() -> Language {
 
 pub(crate) fn initialize(explicit: Option<Language>) {
     LANGUAGE.set(explicit.unwrap_or_else(system_language));
+    #[cfg(windows)]
+    CHOICE.set(explicit);
+}
+
+#[cfg(windows)]
+pub(crate) fn selected() -> Option<Language> {
+    CHOICE.get()
 }
 
 pub(crate) fn current() -> Language {

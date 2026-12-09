@@ -1,3 +1,5 @@
+use crate::localization::Localized;
+use crate::preferences::{Choice, Setting};
 use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription, permission_failure};
 use std::cell::{Cell, RefCell};
@@ -38,6 +40,7 @@ const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
 const METRIC_ID: i32 = 5;
 const THEME_ID: i32 = 6;
+const LANGUAGE_ID: i32 = 7;
 const NAV_START: i32 = 10;
 // Standard EDIT control message (Winuser.h); not exposed by our bindings.
 const EDIT_SET_MARGINS: u32 = 0x00d3;
@@ -91,6 +94,8 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     static TRAY_RESTART: Cell<bool> = const { Cell::new(false) };
     static TRAY_OPEN: Cell<bool> = const { Cell::new(false) };
+    static APPEARANCE_DIRTY: Cell<bool> = const { Cell::new(false) };
+    static LANGUAGE_DIRTY: Cell<bool> = const { Cell::new(false) };
     static THEMES: RefCell<HashMap<usize, Appearance>> = RefCell::new(HashMap::new());
 }
 const RETRY_DELAYS: [Duration; 3] = [
@@ -215,9 +220,44 @@ impl Palette {
 struct Appearance {
     choice: Theme,
     palette: Option<Palette>,
+    persist: bool,
+    language: Choice,
+    theme_save_failed: bool,
+    language_save_failed: bool,
 }
 
 impl Appearance {
+    fn load(persist: bool) -> Self {
+        if !persist {
+            return Self::default();
+        }
+        let theme = crate::preferences::read(Setting::Theme);
+        let theme_save_failed = theme.is_err();
+        let choice = match theme.unwrap_or_default() {
+            Choice::System => Theme::System,
+            Choice::First => Theme::Light,
+            Choice::Second => Theme::Dark,
+        };
+        let mut state = Self {
+            choice,
+            language: Choice::from_language(crate::localization::selected()),
+            persist,
+            theme_save_failed,
+            language_save_failed: crate::preferences::read(Setting::Language).is_err(),
+            ..Self::default()
+        };
+        state.refresh();
+        state
+    }
+
+    fn language_label(&self) -> &'static str {
+        match self.language {
+            Choice::System => crate::tr!("Language: System", "Язык: системный"),
+            Choice::First => "Language: English",
+            Choice::Second => "Язык: русский",
+        }
+    }
+
     fn refresh(&mut self) {
         self.palette = if contrast_required() {
             None
@@ -241,6 +281,15 @@ fn repaint_theme(top: HWND, cycle: bool) {
         let state = themes.get_mut(&(top as usize))?;
         if cycle {
             state.choice = state.choice.next();
+            if state.persist {
+                let choice = match state.choice {
+                    Theme::System => Choice::System,
+                    Theme::Light => Choice::First,
+                    Theme::Dark => Choice::Second,
+                };
+                state.theme_save_failed = crate::preferences::save(Setting::Theme, choice).is_err();
+            }
+            APPEARANCE_DIRTY.set(true);
         }
         state.refresh();
         Some(state.label())
@@ -262,6 +311,35 @@ fn repaint_theme(top: HWND, cycle: bool) {
             }
         }
     }
+}
+
+fn change_language(top: HWND) {
+    let choice = THEMES.with(|themes| {
+        let mut themes = themes.borrow_mut();
+        let state = themes.get_mut(&(top as usize))?;
+        state.language = state.language.next();
+        if state.persist {
+            state.language_save_failed = crate::preferences::save(Setting::Language, state.language).is_err();
+        }
+        Some(state.language)
+    });
+    if let Some(choice) = choice {
+        crate::localization::initialize(choice.language());
+        LANGUAGE_DIRTY.set(true);
+        APPEARANCE_DIRTY.set(true);
+    }
+}
+
+fn preference_status(top: HWND) -> &'static str {
+    THEMES.with(|themes| {
+        let themes = themes.borrow();
+        match themes.get(&(top as usize)) {
+            Some(state) if state.theme_save_failed || state.language_save_failed => {
+                crate::tr!(" | Preferences unavailable", " | Настройки недоступны")
+            }
+            _ => "",
+        }
+    })
 }
 
 fn paint_background(top: HWND, dc: HDC) -> Option<LRESULT> {
@@ -448,6 +526,7 @@ fn resize(top: HWND) {
             );
         }
         move_child(THEME_ID, 12, 180, nav_width, 40);
+        move_child(LANGUAGE_ID, 12, 226, nav_width, 40);
         move_child(METRIC_ID, left, 116, body_width, 42);
         move_child(CONTENT_ID, left, 162, body_width, height - 212);
         move_child(FOOTER_ID, 12, (height - 42).max(0), width - 24, 36);
@@ -549,11 +628,15 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND => {
             let id = (wparam & 0xffff) as i32;
             // Accept only a button notification from our own child.
-            if id == THEME_ID {
+            if id == THEME_ID || id == LANGUAGE_ID {
                 // SAFETY: accept only our live native button notification.
                 let child = unsafe { GetDlgItem(top, id) };
                 if !child.is_null() && lparam == child as LPARAM && (wparam >> 16) == 0 {
-                    repaint_theme(top, true);
+                    if id == THEME_ID {
+                        repaint_theme(top, true);
+                    } else {
+                        change_language(top);
+                    }
                 }
             } else if let Some(page) = Page::from_command(id) {
                 // SAFETY: Windows supplied live top-level window; no dereference of lparam.
@@ -818,7 +901,7 @@ impl Window {
         THEMES.with(|themes| {
             themes
                 .borrow_mut()
-                .insert(window.top as usize, Appearance::default());
+                .insert(window.top as usize, Appearance::load(!cfg!(test)));
         });
         child_control(
             window.top,
@@ -826,6 +909,18 @@ impl Window {
             "BUTTON",
             Theme::System.label(),
             THEME_ID,
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+            0,
+        )?;
+        let language_label = THEMES.with(|themes| {
+            themes.borrow()[&(window.top as usize)].language_label()
+        });
+        child_control(
+            window.top,
+            instance,
+            "BUTTON",
+            language_label,
+            LANGUAGE_ID,
             WS_TABSTOP | BS_PUSHBUTTON as u32,
             0,
         )?;
@@ -891,7 +986,7 @@ impl Window {
             unsafe { CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
         if !window.body_font.is_null() {
             for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32)
-                .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID])
+                .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID, LANGUAGE_ID])
             {
                 // SAFETY: same-thread live child and font owned by this window.
                 unsafe {
@@ -909,6 +1004,7 @@ impl Window {
             SendMessageW(window.content, EDIT_SET_MARGINS, 3, 8 | (8 << 16));
         }
         resize(window.top);
+        repaint_theme(window.top, false);
         Ok(window)
     }
 
@@ -1007,8 +1103,22 @@ impl Window {
         }
         // SAFETY: owned native footer control.
         let footer = unsafe { GetDlgItem(self.top, FOOTER_ID) };
-        set_child_text(footer, &footer_text(self.elevation, view.tray_available))?;
+        set_child_text(
+            footer,
+            &format!("{}{}", footer_text(self.elevation, view.tray_available), preference_status(self.top)),
+        )?;
+        let language_label = THEMES.with(|themes| {
+            themes.borrow()[&(self.top as usize)].language_label()
+        });
+        // SAFETY: live owned native language button.
+        set_child_text(unsafe { GetDlgItem(self.top, LANGUAGE_ID) }, language_label)?;
         self.set_text(&view.page_text(page))
+    }
+
+    fn refresh_language(&self) -> io::Result<()> {
+        set_child_text(self.top, crate::tr!("Trivzor | Activity and coverage (M0)", "Trivzor | Активность и покрытие (M0)"))?;
+        repaint_theme(self.top, false);
+        Ok(())
     }
 
     fn show(&self) {
@@ -1058,11 +1168,11 @@ impl Recovery {
 }
 
 struct ActivityView {
-    status: String,
-    audit_status: String,
-    session_status: String,
-    session_notification_status: String,
-    startup_history: String,
+    status: Localized,
+    audit_status: Localized,
+    session_status: Localized,
+    session_notification_status: Localized,
+    startup_history: Localized,
     tray_available: bool,
     health_events: [u64; 4],
     audit_stale: bool,
@@ -1075,29 +1185,25 @@ struct ActivityView {
 }
 
 impl ActivityView {
-    fn new(status: String) -> Self {
+    fn new(status: Localized) -> Self {
         Self {
             status,
-            audit_status: crate::tr!(
+            audit_status: crate::localized!(
                 "System audit policy: checking startup snapshot...",
                 "Политика аудита: проверка при запуске…"
-            )
-            .into(),
-            session_status: crate::tr!(
+            ),
+            session_status: crate::localized!(
                 "RDP sessions: checking local sample...",
                 "RDP-сеансы: проверка локальных данных…"
-            )
-            .into(),
-            session_notification_status: crate::tr!(
+            ),
+            session_notification_status: crate::localized!(
                 "WTS refresh notifications: not registered.",
                 "Уведомления WTS: не зарегистрированы."
-            )
-            .into(),
-            startup_history: crate::tr!(
+            ),
+            startup_history: crate::localized!(
                 "Reading recent available Security records...",
                 "Чтение последних доступных записей Security…"
-            )
-            .into(),
+            ),
             tray_available: false,
             health_events: [0; 4],
             audit_stale: false,
@@ -1146,12 +1252,12 @@ impl ActivityView {
             self.recovery.schedule(now)
         };
         self.status = match delay {
-            Some(delay) => crate::trf!(
+            Some(delay) => crate::localized!(
                 "Security subscription unavailable: {error}. Retry scheduled after {} s.",
                 "Подписка Security недоступна: {error}. Повторная попытка через {} с.",
                 delay.as_secs()
             ),
-            None => crate::trf!(
+            None => crate::localized!(
                 "Security subscription unavailable: {error}. Automatic recovery stopped; reopen Trivzor when conditions permit.",
                 "Подписка Security недоступна: {error}. Автовосстановление остановлено; перезапустите Trivzor, когда это будет возможно."
             ),
@@ -1174,8 +1280,7 @@ impl ActivityView {
             Ok(value) => {
                 *sensor = Some(value);
                 self.status =
-                    crate::tr!("Security subscription reopened; future events only. Previous coverage gaps remain.", "Подписка Security восстановлена; только новые события. Прежние пробелы в покрытии сохраняются.")
-                        .into();
+                    crate::localized!("Security subscription reopened; future events only. Previous coverage gaps remain.", "Подписка Security восстановлена; только новые события. Прежние пробелы в покрытии сохраняются.");
             }
             Err(error) => self.schedule_recovery(Instant::now(), &error),
         }
@@ -1284,7 +1389,7 @@ impl ActivityView {
     }
 }
 
-fn start_check(read: fn() -> String) -> io::Result<Receiver<String>> {
+fn start_check(read: fn() -> Localized) -> io::Result<Receiver<Localized>> {
     let (sender, receiver) = mpsc::sync_channel(1);
     // Detached one-shot read; no window handles or privileged operations cross
     // threads. Dropping the receiver on close/timeout never waits for the API.
@@ -1294,20 +1399,23 @@ fn start_check(read: fn() -> String) -> io::Result<Receiver<String>> {
     Ok(receiver)
 }
 
-fn audit_display() -> String {
-    crate::health::snapshot().display()
+fn audit_display() -> Localized {
+    let sample = crate::health::snapshot();
+    Localized::render(|| sample.display())
 }
 
-fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Option<String> {
+fn poll_check(receiver: &Receiver<Localized>, deadline: Instant, label: (&str, &str)) -> Option<Localized> {
     match receiver.try_recv() {
         Ok(status) => Some(status),
-        Err(TryRecvError::Disconnected) => Some(crate::trf!(
-            "{label}: unavailable (worker ended).",
-            "{label}: недоступно (проверка завершилась)."
+        Err(TryRecvError::Disconnected) => Some(crate::localized!(
+            "{}: unavailable (worker ended).",
+            "{}: недоступно (проверка завершилась).",
+            if crate::localization::current() == crate::localization::Language::English { label.0 } else { label.1 }
         )),
-        Err(TryRecvError::Empty) if Instant::now() >= deadline => Some(crate::trf!(
-            "{label}: unavailable (startup query timed out).",
-            "{label}: недоступно (превышено время ожидания)."
+        Err(TryRecvError::Empty) if Instant::now() >= deadline => Some(crate::localized!(
+            "{}: unavailable (startup query timed out).",
+            "{}: недоступно (превышено время ожидания).",
+            if crate::localization::current() == crate::localization::Language::English { label.0 } else { label.1 }
         )),
         Err(TryRecvError::Empty) => None,
     }
@@ -1317,7 +1425,7 @@ fn poll_check(receiver: &Receiver<String>, deadline: Instant, label: &str) -> Op
 // coalesce into a pending bit; a hung worker disables further refreshes for
 // this window lifetime rather than accumulating detached threads.
 struct SessionRefresh {
-    receiver: Option<Receiver<String>>,
+    receiver: Option<Receiver<Localized>>,
     pending: bool,
     disabled: bool,
     next_allowed: Instant,
@@ -1343,14 +1451,14 @@ impl SessionRefresh {
         true
     }
 
-    fn poll(&mut self, now: Instant, status: &mut String) -> bool {
+    fn poll(&mut self, now: Instant, status: &mut Localized) -> bool {
         let mut changed = false;
         if let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
                 Ok(value) => {
                     self.receiver = None;
                     *status = if self.pending {
-                        crate::tr!("RDP sessions: change hint received; refreshed sample pending.", "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных.").into()
+                        crate::localized!("RDP sessions: change hint received; refreshed sample pending.", "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных.")
                     } else {
                         value
                     };
@@ -1358,11 +1466,10 @@ impl SessionRefresh {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.receiver = None;
-                    *status = crate::tr!(
+                    *status = crate::localized!(
                         "RDP sessions: unavailable (worker ended).",
                         "RDP-сеансы недоступны: фоновая проверка завершилась."
-                    )
-                    .into();
+                    );
                     changed = true;
                 }
                 Err(TryRecvError::Empty) if now >= self.deadline => {
@@ -1370,8 +1477,7 @@ impl SessionRefresh {
                     self.pending = false;
                     self.disabled = true;
                     *status =
-                        crate::tr!("RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown.", "RDP-сеансы: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.")
-                            .into();
+                        crate::localized!("RDP sessions: query timed out; refresh stopped until relaunch. Coverage unknown.", "RDP-сеансы: превышено время ожидания; обновление остановлено до перезапуска. Покрытие неизвестно.");
                     return true;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -1384,19 +1490,17 @@ impl SessionRefresh {
             match start_check(crate::sessions::sample_display) {
                 Ok(receiver) => {
                     self.receiver = Some(receiver);
-                    *status = crate::tr!(
+                    *status = crate::localized!(
                         "RDP sessions: checking local sample...",
                         "RDP-сеансы: проверка локальных данных…"
-                    )
-                    .into();
+                    );
                 }
                 Err(_) => {
                     self.disabled = true;
-                    *status = crate::tr!(
+                    *status = crate::localized!(
                         "RDP sessions: unavailable (worker start failed).",
                         "RDP-сеансы недоступны: не удалось запустить проверку."
-                    )
-                    .into();
+                    );
                 }
             }
             changed = true;
@@ -1423,11 +1527,11 @@ pub(crate) fn run() -> io::Result<()> {
     let (mut subscription, status) = match Subscription::open() {
         Ok(value) => (
             Some(value),
-            crate::tr!("Security subscription open.", "Подписка Security открыта.").to_owned(),
+            crate::localized!("Security subscription open.", "Подписка Security открыта."),
         ),
         Err(error) => (
             None,
-            crate::trf!(
+            crate::localized!(
                 "Security subscription unavailable: {error}",
                 "Подписка Security недоступна: {error}"
             ),
@@ -1437,32 +1541,29 @@ pub(crate) fn run() -> io::Result<()> {
     let mut history = match start_check(crate::snapshot::startup_history_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
-            view.startup_history = crate::tr!(
+            view.startup_history = crate::localized!(
                 "Startup history unavailable (worker start failed).",
                 "История при запуске недоступна: не удалось запустить проверку."
-            )
-            .into();
+            );
             None
         }
     };
     let mut audit = match start_check(audit_display) {
         Ok(receiver) => Some(receiver),
         Err(_) => {
-            view.audit_status = crate::tr!(
+            view.audit_status = crate::localized!(
                 "System audit policy: unavailable (worker start failed).",
                 "Политика аудита недоступна: не удалось запустить проверку."
-            )
-            .into();
+            );
             None
         }
     };
     view.session_notification_status = match window.register_session_notifications() {
-        Ok(()) => crate::tr!(
+        Ok(()) => crate::localized!(
             "WTS refresh notifications registered; delivery and visibility unverified.",
             "Уведомления WTS зарегистрированы; доставка и видимость не подтверждены."
-        )
-        .into(),
-        Err(error) => crate::trf!(
+        ),
+        Err(error) => crate::localized!(
             "WTS refresh notifications unavailable ({error}); refresh on relevant audit records only.",
             "Уведомления WTS недоступны ({error}); обновление только по соответствующим событиям аудита."
         ),
@@ -1497,12 +1598,16 @@ pub(crate) fn run() -> io::Result<()> {
         }
 
         let mut processed = 0;
-        let mut dirty = false;
+        let mut dirty = APPEARANCE_DIRTY.replace(false);
+        let language_changed = LANGUAGE_DIRTY.replace(false);
+        if language_changed {
+            window.refresh_language()?;
+        }
         if let Some(status) = audit.as_ref().and_then(|receiver| {
             poll_check(
                 receiver,
                 audit_deadline,
-                crate::tr!("System audit policy", "Политика аудита"),
+                ("System audit policy", "Политика аудита"),
             )
         }) {
             view.audit_status = status;
@@ -1513,7 +1618,7 @@ pub(crate) fn run() -> io::Result<()> {
             poll_check(
                 receiver,
                 audit_deadline,
-                crate::tr!("Startup history", "История при запуске"),
+                ("Startup history", "История при запуске"),
             )
         }) {
             view.startup_history = status;
@@ -1551,11 +1656,10 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         if session_hint && sessions.hint() {
-            view.session_status = crate::tr!(
+            view.session_status = crate::localized!(
                 "RDP sessions: change hint received; refreshed sample pending.",
                 "RDP-сеансы: получено уведомление об изменении; ожидается обновление данных."
-            )
-            .into();
+            );
             dirty = true;
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
@@ -1564,7 +1668,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         let restart = TRAY_RESTART.replace(false);
         let current = subscription.is_some();
-        if restart || current != available {
+        if restart || current != available || language_changed {
             available = current;
             view.tray_available = window.update_tray(available, restart);
             dirty = true;
@@ -1748,7 +1852,7 @@ mod tests {
         refresh.pending = false;
         refresh.deadline = now + SESSION_QUERY_TIMEOUT;
         refresh.next_allowed = now + SESSION_REFRESH_INTERVAL;
-        let mut status = String::new();
+        let mut status = Localized::default();
         assert!(refresh.hint());
         assert!(!refresh.hint());
         assert!(!refresh.poll(now, &mut status));
@@ -1777,12 +1881,44 @@ mod tests {
         refresh.next_allowed = now + SESSION_REFRESH_INTERVAL;
         assert!(refresh.hint());
         sender.send("obsolete sample".into()).unwrap();
-        let mut status = String::new();
+        let mut status = Localized::default();
         assert!(refresh.poll(now, &mut status));
         assert!(status.contains("pending"));
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn native_language_change_preserves_cached_evidence_and_live_counters() {
+        let window = Window::new().expect("native language fixture");
+        let mut view = ActivityView::new(crate::localized!("Security subscription open.", "Подписка Security открыта."));
+        view.startup_history = crate::localized!("History sentinel 128", "История 128");
+        view.audit_status = crate::localized!("Audit sentinel", "Политика аудита");
+        view.session_status = crate::localized!("Session sentinel", "Сеансы");
+        view.examined = 5;
+        view.observed = 3;
+        view.rejected = 2;
+        view.recovery.interruptions = 1;
+        for (language, heading, history) in [
+            (crate::localization::Language::English, "Coverage", "History sentinel 128"),
+            (crate::localization::Language::Russian, "Покрытие", "История 128"),
+        ] {
+            // SAFETY: same-thread owned button; test fixture does not save preferences.
+            unsafe {
+                let button = GetDlgItem(window.top, LANGUAGE_ID);
+                SendMessageW(window.top, WM_COMMAND, LANGUAGE_ID as usize, button as LPARAM);
+            }
+            assert_eq!(crate::localization::current(), language);
+            window.refresh_language().unwrap();
+            window.render(&view, Page::Coverage).unwrap();
+            assert!(view.page_text(Page::Coverage).contains(heading));
+            assert!(view.page_text(Page::History).contains(history));
+            assert_eq!((view.examined, view.observed, view.rejected, view.recovery.interruptions), (5, 3, 2, 1));
+        }
+        crate::localization::initialize(None);
+        LANGUAGE_DIRTY.set(false);
+        APPEARANCE_DIRTY.set(false);
     }
 
     #[test]
@@ -1967,20 +2103,20 @@ mod tests {
     fn audit_worker_result_and_failure_states() {
         let (sender, receiver) = mpsc::sync_channel(1);
         let deadline = Instant::now() + Duration::from_secs(10);
-        assert!(poll_check(&receiver, deadline, "System audit policy").is_none());
+        assert!(poll_check(&receiver, deadline, ("System audit policy", "Политика аудита")).is_none());
         sender.send("policy snapshot".into()).unwrap();
         assert_eq!(
-            poll_check(&receiver, deadline, "System audit policy").as_deref(),
+            poll_check(&receiver, deadline, ("System audit policy", "Политика аудита")).as_deref(),
             Some("policy snapshot")
         );
         assert!(
-            poll_check(&receiver, Instant::now(), "System audit policy")
+            poll_check(&receiver, Instant::now(), ("System audit policy", "Политика аудита"))
                 .unwrap()
                 .contains("timed out")
         );
         drop(sender);
         assert!(
-            poll_check(&receiver, deadline, "System audit policy")
+            poll_check(&receiver, deadline, ("System audit policy", "Политика аудита"))
                 .unwrap()
                 .contains("worker ended")
         );
