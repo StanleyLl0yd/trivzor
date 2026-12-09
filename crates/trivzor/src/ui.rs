@@ -9,7 +9,9 @@ use trivzor_core::{Activity, Observation};
 use windows_sys::Win32::Foundation::{
     HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
-use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, CreateFontW, DeleteObject, GetStockObject, HFONT};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_WINDOW, CreateFontW, DEFAULT_GUI_FONT, DeleteObject, GetStockObject, HFONT,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
@@ -116,7 +118,13 @@ fn resize(top: HWND) {
         move_child(HEADING_ID, left, 12, body_width, 32);
         move_child(STATUS_ID, left, 48, body_width, 48);
         for index in 0..NAV_LABELS.len() {
-            move_child(NAV_START + index as i32, 12, 12 + index as i32 * 38, nav_width, 32);
+            move_child(
+                NAV_START + index as i32,
+                12,
+                12 + index as i32 * 38,
+                nav_width,
+                32,
+            );
         }
         move_child(METRIC_ID, left, 100, body_width, 32);
         move_child(CONTENT_ID, left, 136, body_width, height - 180);
@@ -142,7 +150,10 @@ fn child_control(
             class.as_ptr(),
             text.as_ptr(),
             WS_CHILD | WS_VISIBLE | style,
-            0, 0, 0, 0,
+            0,
+            0,
+            0,
+            0,
             top,
             id as usize as _,
             instance,
@@ -323,30 +334,73 @@ impl Window {
         }
         for (index, label) in NAV_LABELS.iter().enumerate() {
             child_control(
-                window.top, instance, "BUTTON", label, NAV_START + index as i32,
-                WS_TABSTOP | BS_PUSHBUTTON as u32, 0,
+                window.top,
+                instance,
+                "BUTTON",
+                label,
+                NAV_START + index as i32,
+                WS_TABSTOP | BS_PUSHBUTTON as u32,
+                0,
             )?;
         }
-        let heading = child_control(window.top, instance, "STATIC", "trivzor | Overview", HEADING_ID, SS_LEFT as u32, 0)?;
+        let heading = child_control(
+            window.top,
+            instance,
+            "STATIC",
+            "trivzor | Overview",
+            HEADING_ID,
+            SS_LEFT as u32,
+            0,
+        )?;
         let face = wide("Segoe UI");
         // SAFETY: NUL-terminated face name, no borrowed handles; font owned by Window.
-        window.heading_font = unsafe {
-            CreateFontW(-22, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr())
-        };
+        window.heading_font =
+            unsafe { CreateFontW(-22, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
         if !window.heading_font.is_null() {
             // SAFETY: same-thread live static control; owned font outlives the child.
             unsafe { SendMessageW(heading, WM_SETFONT, window.heading_font as usize, 1) };
         }
-        child_control(window.top, instance, "STATIC", "Coverage unknown", STATUS_ID, SS_LEFT as u32, 0)?;
-        child_control(window.top, instance, "STATIC", "Live observations: 0", METRIC_ID, SS_LEFT as u32, 0)?;
         child_control(
-            window.top, instance, "STATIC",
-            concat!("Portable mode | No installed service | v", env!("CARGO_PKG_VERSION")),
-            FOOTER_ID, SS_LEFT as u32, 0,
+            window.top,
+            instance,
+            "STATIC",
+            "Coverage unknown",
+            STATUS_ID,
+            SS_LEFT as u32,
+            0,
+        )?;
+        child_control(
+            window.top,
+            instance,
+            "STATIC",
+            "Live observations: 0",
+            METRIC_ID,
+            SS_LEFT as u32,
+            0,
+        )?;
+        child_control(
+            window.top,
+            instance,
+            "STATIC",
+            concat!(
+                "Portable mode | No installed service | v",
+                env!("CARGO_PKG_VERSION")
+            ),
+            FOOTER_ID,
+            SS_LEFT as u32,
+            0,
         )?;
         window.content = child_control(
-            window.top, instance, "EDIT", "", CONTENT_ID,
-            WS_TABSTOP | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32,
+            window.top,
+            instance,
+            "EDIT",
+            "",
+            CONTENT_ID,
+            WS_TABSTOP
+                | WS_VSCROLL
+                | ES_MULTILINE as u32
+                | ES_READONLY as u32
+                | ES_AUTOVSCROLL as u32,
             WS_EX_CLIENTEDGE,
         )?;
         resize(window.top);
@@ -374,11 +428,24 @@ impl Window {
     fn render(&self, view: &ActivityView, page: Page) -> io::Result<()> {
         // SAFETY: these native child controls are owned by this live window.
         let (heading, status, metric) = unsafe {
-            (GetDlgItem(self.top, HEADING_ID), GetDlgItem(self.top, STATUS_ID), GetDlgItem(self.top, METRIC_ID))
+            (
+                GetDlgItem(self.top, HEADING_ID),
+                GetDlgItem(self.top, STATUS_ID),
+                GetDlgItem(self.top, METRIC_ID),
+            )
         };
         set_child_text(heading, &format!("trivzor | {}", page.label()))?;
-        set_child_text(status, &format!("Coverage unknown / incomplete\r\n{}", view.status))?;
-        set_child_text(metric, &format!("Live observations: {}    Rejected: {}    Interruptions: {}", view.observed, view.rejected, view.recovery.interruptions))?;
+        set_child_text(
+            status,
+            &format!("Coverage unknown / incomplete\r\n{}", view.status),
+        )?;
+        set_child_text(
+            metric,
+            &format!(
+                "Live observations: {}    Rejected: {}    Interruptions: {}",
+                view.observed, view.rejected, view.recovery.interruptions
+            ),
+        )?;
         for (index, label) in NAV_LABELS.iter().enumerate() {
             // SAFETY: owned native navigation button.
             let button = unsafe { GetDlgItem(self.top, NAV_START + index as i32) };
@@ -569,7 +636,10 @@ impl ActivityView {
     fn activity_text(&self) -> String {
         let mut text = format!(
             "LIVE ACTIVITY (this run)\r\nExamined: {}   Observations: {}   Recent: {} / {}\r\nFuture events only. No persistent history or active response.\r\n\r\n",
-            self.examined, self.observed, self.recent.len(), HISTORY_LIMIT
+            self.examined,
+            self.observed,
+            self.recent.len(),
+            HISTORY_LIMIT
         );
         if let Some(reason) = self.last_rejection {
             text.push_str(&format!(
@@ -598,7 +668,10 @@ impl ActivityView {
             Page::Overview => {
                 let mut text = format!(
                     "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
-                    self.health_events[0], self.health_events[1], self.health_events[2], self.health_events[3],
+                    self.health_events[0],
+                    self.health_events[1],
+                    self.health_events[2],
+                    self.health_events[3],
                     self.session_status
                 );
                 if self.recent.is_empty() {
@@ -615,7 +688,12 @@ impl ActivityView {
 
     #[cfg(test)]
     fn text(&self) -> String {
-        format!("{}\r\n{}\r\n{}", self.coverage_text(), self.activity_text(), self.history_text())
+        format!(
+            "{}\r\n{}\r\n{}",
+            self.coverage_text(),
+            self.activity_text(),
+            self.history_text()
+        )
     }
 }
 
@@ -1070,10 +1148,25 @@ mod tests {
         view.startup_history = "Historical sample sentinel".into();
         view.reject(trivzor_core::ParseError::InvalidSource);
         assert!(view.page_text(Page::Overview).contains("Coverage: unknown"));
-        assert!(!view.page_text(Page::Activity).contains("Historical sample sentinel"));
-        assert!(view.page_text(Page::History).contains("Historical sample sentinel"));
+        assert!(
+            !view
+                .page_text(Page::Activity)
+                .contains("Historical sample sentinel")
+        );
+        assert!(
+            view.page_text(Page::History)
+                .contains("Historical sample sentinel")
+        );
         assert!(view.page_text(Page::Coverage).contains("Live rejected: 1"));
-        for (index, page) in [Page::Overview, Page::Activity, Page::History, Page::Coverage].into_iter().enumerate() {
+        for (index, page) in [
+            Page::Overview,
+            Page::Activity,
+            Page::History,
+            Page::Coverage,
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let id = NAV_START + index as i32;
             // SAFETY: live fixture children; synthetic click on own button only.
             unsafe {
@@ -1084,7 +1177,10 @@ mod tests {
             assert!(PAGE.get() == page);
             window.render(&view, page).expect("native page render");
             // SAFETY: live same-thread body control.
-            assert_eq!(unsafe { GetWindowTextLengthW(window.content) } as usize, view.page_text(page).encode_utf16().count());
+            assert_eq!(
+                unsafe { GetWindowTextLengthW(window.content) } as usize,
+                view.page_text(page).encode_utf16().count()
+            );
         }
     }
 
