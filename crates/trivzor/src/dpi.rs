@@ -47,11 +47,13 @@ pub(crate) struct Scope {
 
 impl Scope {
     pub(crate) fn enter() -> Self {
-        let previous = api().set_thread_context.map_or(std::ptr::null_mut(), |set| {
-            // SAFETY: documented PER_MONITOR_AWARE_V2 pseudo-handle (-4).
-            // Unsupported context returns NULL; keep the existing mode.
-            unsafe { set(-4isize as *mut c_void) }
-        });
+        let previous = api()
+            .set_thread_context
+            .map_or(std::ptr::null_mut(), |set| {
+                // SAFETY: documented PER_MONITOR_AWARE_V2 pseudo-handle (-4).
+                // Unsupported context returns NULL; keep the existing mode.
+                unsafe { set(-4isize as *mut c_void) }
+            });
         Self { previous }
     }
 }
@@ -73,7 +75,11 @@ fn valid(dpi: u32) -> u32 {
 
 pub(crate) fn current(window: HWND) -> u32 {
     // SAFETY: caller supplies own HWND; failed query returns zero.
-    valid(api().get_window_dpi.map_or(BASE, |get| unsafe { get(window) }))
+    valid(
+        api()
+            .get_window_dpi
+            .map_or(BASE, |get| unsafe { get(window) }),
+    )
 }
 
 pub(crate) fn px(value: i32, dpi: u32) -> i32 {

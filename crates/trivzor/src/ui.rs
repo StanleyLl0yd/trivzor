@@ -534,7 +534,13 @@ fn resize(top: HWND) {
         move_child(LANGUAGE_ID, s(12), s(226), nav_width, s(40));
         move_child(METRIC_ID, left, s(116), body_width, s(42));
         move_child(CONTENT_ID, left, s(162), body_width, height - s(212));
-        move_child(FOOTER_ID, s(12), (height - s(42)).max(0), width - s(24), s(36));
+        move_child(
+            FOOTER_ID,
+            s(12),
+            (height - s(42)).max(0),
+            width - s(24),
+            s(36),
+        );
     }
 }
 
@@ -620,7 +626,12 @@ unsafe extern "system" fn window_proc(
                 // SAFETY: own live window; preserve z-order and activation.
                 unsafe {
                     SetWindowPos(
-                        top, ptr::null_mut(), suggested.left, suggested.top, width, height,
+                        top,
+                        ptr::null_mut(),
+                        suggested.left,
+                        suggested.top,
+                        width,
+                        height,
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
@@ -915,8 +926,15 @@ impl Window {
         if dpi != 96 {
             // SAFETY: own hidden window; scale initial size in physical pixels.
             unsafe {
-                SetWindowPos(window.top, ptr::null_mut(), 0, 0, crate::dpi::px(900, dpi),
-                    crate::dpi::px(640, dpi), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(
+                    window.top,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    crate::dpi::px(900, dpi),
+                    crate::dpi::px(640, dpi),
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
         }
         for index in 0..NAV_LABELS.len() {
@@ -1018,17 +1036,57 @@ impl Window {
             // SAFETY: owned native fonts, initialized dimensions and face.
             let (heading, body) = unsafe {
                 (
-                    CreateFontW(-crate::dpi::px(22, dpi), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()),
-                    CreateFontW(-crate::dpi::px(14, dpi), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()),
+                    CreateFontW(
+                        -crate::dpi::px(22, dpi),
+                        0,
+                        0,
+                        0,
+                        600,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        face.as_ptr(),
+                    ),
+                    CreateFontW(
+                        -crate::dpi::px(14, dpi),
+                        0,
+                        0,
+                        0,
+                        400,
+                        0,
+                        0,
+                        0,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0,
+                        face.as_ptr(),
+                    ),
                 )
             };
             // SAFETY: own controls/fonts. Replace both only on successful
             // allocation. Release old fonts after every child has switched.
             unsafe {
                 if !heading.is_null() && !body.is_null() {
-                    SendMessageW(GetDlgItem(self.top, HEADING_ID), WM_SETFONT, heading as usize, 1);
+                    SendMessageW(
+                        GetDlgItem(self.top, HEADING_ID),
+                        WM_SETFONT,
+                        heading as usize,
+                        1,
+                    );
                     for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32).chain([
-                        STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID, LANGUAGE_ID,
+                        STATUS_ID,
+                        METRIC_ID,
+                        FOOTER_ID,
+                        CONTENT_ID,
+                        THEME_ID,
+                        LANGUAGE_ID,
                     ]) {
                         SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, body as usize, 1);
                     }
@@ -1981,14 +2039,21 @@ mod tests {
             let mut description = LOGFONTW::default();
             // SAFETY: owned live font, exact initialized output buffer.
             let read = unsafe {
-                GetObjectW(font, std::mem::size_of::<LOGFONTW>() as i32, (&mut description as *mut LOGFONTW).cast())
+                GetObjectW(
+                    font,
+                    std::mem::size_of::<LOGFONTW>() as i32,
+                    (&mut description as *mut LOGFONTW).cast(),
+                )
             };
             assert_eq!(read as usize, std::mem::size_of::<LOGFONTW>());
             assert_eq!(description.lfHeight, -crate::dpi::px(reference, dpi));
         }
         let body = window.body_font;
         window.apply_dpi();
-        assert_eq!(window.body_font, body, "unchanged DPI must not allocate a font");
+        assert_eq!(
+            window.body_font, body,
+            "unchanged DPI must not allocate a font"
+        );
     }
 
     #[test]
