@@ -7,16 +7,20 @@ use std::time::{Duration, Instant};
 use std::{io, ptr};
 use trivzor_core::{Activity, Observation};
 use windows_sys::Win32::Foundation::{
-    HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_WINDOW, CreateFontW, DEFAULT_GUI_FONT, DeleteObject, GetStockObject, HFONT,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
-use windows_sys::Win32::System::Threading::INFINITE;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcessToken};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -32,6 +36,8 @@ const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
 const METRIC_ID: i32 = 5;
 const NAV_START: i32 = 10;
+// Standard EDIT control message (Winuser.h); not exposed by our bindings.
+const EDIT_SET_MARGINS: u32 = 0x00d3;
 const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +87,77 @@ const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(15),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Elevation {
+    Standard,
+    Elevated,
+    Unknown,
+}
+
+impl Elevation {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard (not elevated)",
+            Self::Elevated => "Elevated (administrator)",
+            Self::Unknown => "Elevation unknown",
+        }
+    }
+
+    fn from_query(success: bool, length: u32, elevated: u32) -> Self {
+        if !success || length != std::mem::size_of::<TOKEN_ELEVATION>() as u32 {
+            Self::Unknown
+        } else if elevated == 0 {
+            Self::Standard
+        } else {
+            Self::Elevated
+        }
+    }
+
+    fn current() -> Self {
+        let mut token: HANDLE = ptr::null_mut();
+        // SAFETY: current process pseudo-handle; request only TOKEN_QUERY.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0
+            || token.is_null()
+        {
+            return Self::Unknown;
+        }
+        let mut value = TOKEN_ELEVATION::default();
+        let mut length = 0;
+        // SAFETY: live token, correctly sized initialized output, no mutation
+        // of privileges. Close only the actual owned token, not the pseudo-handle.
+        let success = unsafe {
+            let success = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&mut value as *mut TOKEN_ELEVATION).cast(),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut length,
+            ) != 0;
+            CloseHandle(token);
+            success
+        };
+        Self::from_query(success, length, value.TokenIsElevated)
+    }
+}
+
+// Native STATIC and BUTTON controls interpret ampersands as mnemonic prefixes.
+fn caption_text(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+fn footer_text(elevation: Elevation, tray_available: bool) -> String {
+    let tray = if tray_available {
+        "Tray registered"
+    } else {
+        "Tray unavailable"
+    };
+    format!(
+        "Portable | {} | No service | {tray} | v{}",
+        elevation.label(),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 struct Window {
     instance: HINSTANCE,
     class: Vec<u16>,
@@ -88,6 +165,8 @@ struct Window {
     content: HWND,
     session_notifications: bool,
     heading_font: HFONT,
+    body_font: HFONT,
+    elevation: Elevation,
     tray: Option<Tray>,
 }
 
@@ -108,6 +187,9 @@ impl Drop for Window {
             if !self.heading_font.is_null() {
                 DeleteObject(self.heading_font);
             }
+            if !self.body_font.is_null() {
+                DeleteObject(self.body_font);
+            }
         }
     }
 }
@@ -121,7 +203,7 @@ fn resize(top: HWND) {
         }
         let width = bounds.right - bounds.left;
         let height = bounds.bottom - bounds.top;
-        let nav_width = 164.min((width / 3).max(0));
+        let nav_width = 180.min((width / 3).max(0));
         let left = nav_width + 24;
         let body_width = (width - left - 12).max(0);
         let move_child = |id, x, y, w: i32, h: i32| {
@@ -131,7 +213,7 @@ fn resize(top: HWND) {
             }
         };
         move_child(HEADING_ID, left, 12, body_width, 32);
-        move_child(STATUS_ID, left, 48, body_width, 48);
+        move_child(STATUS_ID, left, 48, body_width, 64);
         for index in 0..NAV_LABELS.len() {
             move_child(
                 NAV_START + index as i32,
@@ -141,9 +223,9 @@ fn resize(top: HWND) {
                 32,
             );
         }
-        move_child(METRIC_ID, left, 100, body_width, 32);
-        move_child(CONTENT_ID, left, 136, body_width, height - 180);
-        move_child(FOOTER_ID, 12, (height - 32).max(0), width - 24, 24);
+        move_child(METRIC_ID, left, 116, body_width, 42);
+        move_child(CONTENT_ID, left, 162, body_width, height - 212);
+        move_child(FOOTER_ID, 12, (height - 42).max(0), width - 24, 36);
     }
 }
 
@@ -443,6 +525,8 @@ impl Window {
             content: ptr::null_mut(),
             session_notifications: false,
             heading_font: ptr::null_mut(),
+            body_font: ptr::null_mut(),
+            elevation: Elevation::current(),
             tray: None,
         };
         let title = wide("Trivzor | Activity and coverage (M0)");
@@ -471,7 +555,7 @@ impl Window {
                 window.top,
                 instance,
                 "BUTTON",
-                label,
+                &caption_text(label),
                 NAV_START + index as i32,
                 WS_TABSTOP | BS_PUSHBUTTON as u32,
                 0,
@@ -516,10 +600,7 @@ impl Window {
             window.top,
             instance,
             "STATIC",
-            concat!(
-                "Portable mode | No installed service | v",
-                env!("CARGO_PKG_VERSION")
-            ),
+            &footer_text(window.elevation, false),
             FOOTER_ID,
             0,
             0,
@@ -537,6 +618,28 @@ impl Window {
                 | ES_AUTOVSCROLL as u32,
             WS_EX_CLIENTEDGE,
         )?;
+        // SAFETY: the owned Segoe UI font is released only after all children.
+        window.body_font =
+            unsafe { CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
+        if !window.body_font.is_null() {
+            for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32)
+                .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID])
+            {
+                // SAFETY: same-thread live child and font owned by this window.
+                unsafe {
+                    SendMessageW(
+                        GetDlgItem(window.top, id),
+                        WM_SETFONT,
+                        window.body_font as usize,
+                        1,
+                    );
+                }
+            }
+        }
+        // SAFETY: same-thread edit; set symmetric eight-pixel text margins.
+        unsafe {
+            SendMessageW(window.content, EDIT_SET_MARGINS, 3, 8 | (8 << 16));
+        }
         resize(window.top);
         Ok(window)
     }
@@ -601,7 +704,10 @@ impl Window {
                 GetDlgItem(self.top, METRIC_ID),
             )
         };
-        set_child_text(heading, &format!("trivzor | {}", page.label()))?;
+        set_child_text(
+            heading,
+            &caption_text(&format!("trivzor | {}", page.label())),
+        )?;
         set_child_text(
             status,
             &format!("Coverage unknown / incomplete\r\n{}", view.status),
@@ -621,22 +727,11 @@ impl Window {
             } else {
                 (*label).to_owned()
             };
-            set_child_text(button, &title)?;
+            set_child_text(button, &caption_text(&title))?;
         }
         // SAFETY: owned native footer control.
         let footer = unsafe { GetDlgItem(self.top, FOOTER_ID) };
-        let tray = if view.tray_available {
-            "Tray registered"
-        } else {
-            "Tray unavailable"
-        };
-        set_child_text(
-            footer,
-            &format!(
-                "Portable | No installed service | {tray} | v{}",
-                env!("CARGO_PKG_VERSION")
-            ),
-        )?;
+        set_child_text(footer, &footer_text(self.elevation, view.tray_available))?;
         self.set_text(&view.page_text(page))
     }
 
@@ -1334,6 +1429,45 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn elevation_and_literal_captions_are_independent_of_coverage() {
+        let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+        assert_eq!(Elevation::from_query(true, size, 0), Elevation::Standard);
+        assert_eq!(Elevation::from_query(true, size, 1), Elevation::Elevated);
+        assert_eq!(Elevation::from_query(false, size, 1), Elevation::Unknown);
+        assert_eq!(Elevation::from_query(true, 0, 1), Elevation::Unknown);
+        assert_eq!(caption_text("Coverage & Health"), "Coverage && Health");
+        let window = Window::new().expect("native elevation fixture");
+        assert_ne!(
+            window.elevation,
+            Elevation::Unknown,
+            "hosted process token query"
+        );
+        let view = ActivityView::new("Test: coverage unknown".into());
+        for page in [Page::Overview, Page::Coverage] {
+            window.render(&view, page).expect("native page");
+            let expected = footer_text(window.elevation, false);
+            let mut buffer = [0u16; 256];
+            // SAFETY: live native child; bounded initialized UTF-16 output.
+            let length = unsafe {
+                GetWindowTextW(
+                    GetDlgItem(window.top, FOOTER_ID),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as i32,
+                )
+            };
+            assert_eq!(
+                String::from_utf16(&buffer[..length as usize]).unwrap(),
+                expected
+            );
+        }
+        for state in [Elevation::Standard, Elevation::Elevated, Elevation::Unknown] {
+            let footer = footer_text(state, false);
+            assert!(footer.contains(state.label()));
+            assert!(footer.contains("No service"));
+        }
     }
 
     #[test]

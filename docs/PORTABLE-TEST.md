@@ -31,3 +31,7 @@ The native window now separates Overview, Activity, History and Coverage & Healt
 The tray icon is yellow with an exclamation badge because coverage is incomplete or unknown. Activate the icon to restore the window; closing the main window ends portable monitoring and removes its tray registration. If the shell does not accept registration, the footer reports Tray unavailable. No autorun or installed service.
 
 Значок в области уведомлений жёлтый со знаком восклицания: покрытие не подтверждено. Активация значка возвращает окно; закрытие окна завершает portable-мониторинг и удаляет значок. При недоступности трея это отображается в строке состояния.
+
+The bottom status strip reports Standard (not elevated), Elevated (administrator), or Elevation unknown for the actual process. This does not guarantee permission to read Security. Both ordinary and administrator launches were functionally accepted; the improved privilege label and typography require client visual acceptance.
+
+В нижней строке отображается фактический статус токена процесса: обычный запуск (без повышения), повышенные права или неизвестно. Это не гарантия доступа к журналу Security.
