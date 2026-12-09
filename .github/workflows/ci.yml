@@ -107,6 +107,26 @@ jobs:
             }
             Write-Output "$name : independent read-only auditpol comparison passed"
           }
+          $service = Get-Service -Name EventLog -ErrorAction Stop
+          $serviceLabels = @{
+            Running = "running"; Stopped = "stopped"; StartPending = "start pending"
+            StopPending = "stop pending"; Paused = "paused"; PausePending = "pause pending"
+            ContinuePending = "continue pending"
+          }
+          $state = $service.Status.ToString()
+          if (-not $serviceLabels.ContainsKey($state)) { throw "Unknown EventLog SCM state" }
+          if (@($lines | Where-Object { $_ -eq ("Event Log service (sample): " + $serviceLabels[$state]) }).Count -ne 1) {
+            throw "EventLog SCM state oracle mismatch"
+          }
+          $channel = @(Get-WinEvent -ListLog Security -ErrorAction Stop)
+          if ($channel.Count -ne 1 -or $channel[0].LogName -ne "Security" -or $channel[0].IsEnabled -isnot [bool]) {
+            throw "Unexpected Security channel configuration response"
+          }
+          $enabled = if ($channel[0].IsEnabled) { "enabled" } else { "disabled" }
+          if (@($lines | Where-Object { $_ -eq ("Security channel (sample): " + $enabled) }).Count -ne 1) {
+            throw "Security channel configuration oracle mismatch"
+          }
+          Write-Output "Event source: independent read-only SCM/channel comparison passed"
       - name: Live subscription smoke
         shell: pwsh
         run: |

@@ -23,6 +23,8 @@ mod sessions;
 #[cfg(windows)]
 mod snapshot;
 #[cfg(windows)]
+mod source_health;
+#[cfg(windows)]
 mod subscription;
 #[cfg(windows)]
 mod ui;

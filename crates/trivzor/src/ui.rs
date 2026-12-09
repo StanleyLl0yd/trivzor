@@ -1303,8 +1303,8 @@ impl ActivityView {
         Self {
             status,
             audit_status: crate::localized!(
-                "System audit policy: checking startup snapshot...",
-                "Политика аудита: проверка при запуске…"
+                "Audit policy and event source: checking startup snapshot...",
+                "Политика аудита и источник событий: проверка при запуске…"
             ),
             session_status: crate::localized!(
                 "RDP sessions: checking local sample...",
@@ -1687,8 +1687,8 @@ pub(crate) fn run() -> io::Result<()> {
         Ok(receiver) => Some(receiver),
         Err(_) => {
             view.audit_status = crate::localized!(
-                "System audit policy: unavailable (worker start failed).",
-                "Политика аудита недоступна: не удалось запустить проверку."
+                "Audit policy and event source: unavailable (worker start failed).",
+                "Политика аудита и источник событий недоступны: не удалось запустить проверку."
             );
             None
         }
@@ -1745,7 +1745,10 @@ pub(crate) fn run() -> io::Result<()> {
             poll_check(
                 receiver,
                 audit_deadline,
-                ("System audit policy", "Политика аудита"),
+                (
+                    "Audit policy and event source",
+                    "Политика аудита и источник событий",
+                ),
             )
         }) {
             view.audit_status = status;
@@ -1901,6 +1904,8 @@ pub(crate) fn assert_live_observation(item: Observation) {
     assert!(view.audit_status.contains("Other Logon/Logoff Events:"));
     assert!(view.audit_status.contains("File Share:"));
     assert!(view.audit_status.contains("Detailed File Share:"));
+    assert!(view.audit_status.contains("Event Log service (sample):"));
+    assert!(view.audit_status.contains("Security channel (sample):"));
     view.observe(item);
     let history = start_check(crate::snapshot::startup_history_display)
         .expect("native startup history worker")
