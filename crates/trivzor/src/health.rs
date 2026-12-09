@@ -111,13 +111,14 @@ fn query(subcategory: &GUID) -> io::Result<Policy> {
 pub(crate) struct Snapshot {
     policies: [Result<Policy, Option<i32>>; 4],
     incomplete: bool,
+    source: crate::source_health::Snapshot,
 }
 
 impl Snapshot {
     pub(crate) fn display(&self) -> String {
         crate::trf!(
-            "System audit policy (startup snapshot):\r\n{}\r\n{}",
-            "Системная политика аудита (при запуске):\r\n{}\r\n{}",
+            "System audit policy (startup snapshot):\r\n{}\r\n{}\r\n\r\nEvent source (startup snapshot):\r\n{}\r\nSource state is not event delivery or coverage.",
+            "Системная политика аудита (при запуске):\r\n{}\r\n{}\r\n\r\nИсточник событий (при запуске):\r\n{}\r\nСостояние источника не подтверждает доставку событий или покрытие.",
             self.lines().join("\r\n"),
             if self.incomplete {
                 crate::tr!(
@@ -129,7 +130,8 @@ impl Snapshot {
                     "Policy response read; effective policy and delivery unknown.",
                     "Политика прочитана; действующая политика и доставка событий неизвестны."
                 )
-            }
+            },
+            self.source.lines().join("\r\n")
         )
     }
 }
@@ -172,6 +174,7 @@ pub(crate) fn snapshot() -> Snapshot {
     Snapshot {
         policies,
         incomplete,
+        source: crate::source_health::snapshot(),
     }
 }
 
@@ -184,20 +187,26 @@ pub(crate) fn run() -> io::Result<()> {
         )
     );
     let snapshot = snapshot();
-    for line in snapshot.lines() {
+    for line in snapshot.lines().into_iter().chain(snapshot.source.lines()) {
         println!("{line}");
     }
     println!(
         "{}",
         crate::tr!(
-            "Policy availability is not detection coverage. No settings changed.",
-            "Доступность политики не означает подтверждённое покрытие. Настройки не изменены."
+            "Policy and source availability are not detection coverage. No settings changed.",
+            "Доступность политики и источника не означает подтверждённое покрытие. Настройки не изменены."
         )
     );
     if snapshot.incomplete {
         return Err(io::Error::other(crate::tr!(
             "system audit policy incomplete or unknown",
             "Данные системной политики аудита неполны или неизвестны"
+        )));
+    }
+    if snapshot.source.incomplete() {
+        return Err(io::Error::other(crate::tr!(
+            "event source state incomplete or unknown",
+            "Данные о состоянии источника неполны или неизвестны"
         )));
     }
     Ok(())

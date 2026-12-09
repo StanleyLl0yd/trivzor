@@ -31,3 +31,5 @@ Owner correction to bilingual batch: immediate in-place language switching (incl
 #31 integrated: native RU/EN switch regression, preference round trip, packaged default/explicit Russian launch and English/Russian CLI output verified. Client visual and persisted relaunch acceptance remain open. Next UI slice scales native layout/fonts and handles monitor DPI transitions; no new sensing capability. Production service identity, authenticated IPC and positive remote-origin/privacy evidence remain open.
 
 History usability slice: show validated UTC log-record times on existing bounded History/Activity/Overview observations and human CLI output; unknown remains explicit. No persistence or causal correlation yet. Require native controlled record timestamp and equality across snapshot/live delivery before integration.
+
+Next M0 coverage-health slice: show independently sampled EventLog service state and Security channel enabled configuration in startup coverage and CLI health, alongside audit prerequisites. Require exact native read-only oracle comparison and explicit unknown/unavailable paths; no system changes or coverage assertion.
