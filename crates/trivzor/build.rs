@@ -42,7 +42,10 @@ fn main() {
         assert_eq!(offset, expected_offset, "unexpected ICO frame offset");
         let end = offset.checked_add(length).expect("ICO frame overflow");
         let frame = ICO.get(offset..end).expect("truncated ICO frame");
-        assert!(frame.starts_with(b"\x89PNG\r\n\x1a\n"), "expected lossless PNG");
+        assert!(
+            frame.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "expected lossless PNG"
+        );
         let id = (index + 1) as u16;
         resource(&mut res, 3, id, frame); // RT_ICON
         group.extend_from_slice(&entry[..12]);

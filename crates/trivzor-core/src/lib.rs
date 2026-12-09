@@ -233,9 +233,7 @@ pub fn parse_event(xml: &str) -> Result<Option<Observation>, ParseError> {
             return Err(ParseError::InvalidSource);
         }
         let version = child(system, "Version").and_then(leaf_text);
-        if !(version == Some("0")
-            || (matches!(event_id, 1102 | 4719) && version == Some("1")))
-        {
+        if !(version == Some("0") || (matches!(event_id, 1102 | 4719) && version == Some("1"))) {
             return Err(ParseError::InvalidSource);
         }
     }
