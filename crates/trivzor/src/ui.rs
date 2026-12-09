@@ -253,8 +253,8 @@ impl Appearance {
     fn language_label(&self) -> &'static str {
         match self.language {
             Choice::System => crate::tr!("Language: System", "Язык: системный"),
-            Choice::First => "Language: English",
-            Choice::Second => "Язык: русский",
+            Choice::First => crate::tr!("Language: English", "Язык: английский"),
+            Choice::Second => crate::tr!("Language: Russian", "Язык: русский"),
         }
     }
 
@@ -894,7 +894,7 @@ impl Window {
                 "BUTTON",
                 &caption_text(label),
                 NAV_START + index as i32,
-                WS_TABSTOP | BS_PUSHBUTTON as u32,
+                WS_TABSTOP | BS_PUSHBUTTON as u32 | BS_MULTILINE as u32,
                 0,
             )?;
         }
@@ -921,7 +921,7 @@ impl Window {
             "BUTTON",
             language_label,
             LANGUAGE_ID,
-            WS_TABSTOP | BS_PUSHBUTTON as u32,
+            WS_TABSTOP | BS_PUSHBUTTON as u32 | BS_MULTILINE as u32,
             0,
         )?;
         let heading = child_control(
