@@ -116,11 +116,15 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    let terminal_seconds = if args.first().is_some_and(|arg| arg == "sessions-watch") && args.len() == 2 {
-        args[1].parse::<u64>().ok().filter(|s| (1..=3600).contains(s))
-    } else {
-        None
-    };
+    let terminal_seconds =
+        if args.first().is_some_and(|arg| arg == "sessions-watch") && args.len() == 2 {
+            args[1]
+                .parse::<u64>()
+                .ok()
+                .filter(|s| (1..=3600).contains(s))
+        } else {
+            None
+        };
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
@@ -131,7 +135,14 @@ fn main() -> std::process::ExitCode {
     } else {
         None
     };
-    if !desktop && !snapshot && !health && !sessions && !terminal_history && terminal_seconds.is_none() && seconds.is_none() {
+    if !desktop
+        && !snapshot
+        && !health
+        && !sessions
+        && !terminal_history
+        && terminal_seconds.is_none()
+        && seconds.is_none()
+    {
         eprintln!(
             "{}",
             crate::tr!(

@@ -1877,20 +1877,36 @@ pub(crate) fn run() -> io::Result<()> {
         }
         let mut signals: [HANDLE; 2] = [ptr::null_mut(); 2];
         let mut count = 0u32;
-        for signal in [subscription.as_ref().map(Subscription::signal_handle), terminal.as_ref().map(crate::terminal_live::Live::signal_handle)].into_iter().flatten() {
+        for signal in [
+            subscription.as_ref().map(Subscription::signal_handle),
+            terminal
+                .as_ref()
+                .map(crate::terminal_live::Live::signal_handle),
+        ]
+        .into_iter()
+        .flatten()
+        {
             signals[count as usize] = signal;
             count += 1;
         }
-        let handles = if count == 0 { ptr::null() } else { signals.as_ptr() };
+        let handles = if count == 0 {
+            ptr::null()
+        } else {
+            signals.as_ptr()
+        };
         // SAFETY: zero to two live borrowed signals, current thread message queue.
         // Low-frequency health check catches signaling failures; either
         // subscription signal or messages normally wake the UI immediately.
-        let base_timeout =
-            if count == 0 && audit.is_none() && history.is_none() && terminal_history.is_none() && !sessions.needs_wake() {
-                INFINITE
-            } else {
-                2000
-            };
+        let base_timeout = if count == 0
+            && audit.is_none()
+            && history.is_none()
+            && terminal_history.is_none()
+            && !sessions.needs_wake()
+        {
+            INFINITE
+        } else {
+            2000
+        };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
