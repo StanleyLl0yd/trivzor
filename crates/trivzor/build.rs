@@ -43,7 +43,11 @@ fn version_block(key: &str, kind: u16, value: &[u8], children: &[Vec<u8>]) -> Ve
     } else {
         value.len()
     };
-    block.extend_from_slice(&u16::try_from(value_length).expect("version value length").to_le_bytes());
+    block.extend_from_slice(
+        &u16::try_from(value_length)
+            .expect("version value length")
+            .to_le_bytes(),
+    );
     block.extend_from_slice(&kind.to_le_bytes());
     block.extend_from_slice(&utf16(key));
     align(&mut block);
@@ -65,7 +69,11 @@ fn version_info() -> Vec<u8> {
             .parse::<u16>()
             .expect("Windows version components must fit u16")
     };
-    assert!(env::var("CARGO_PKG_VERSION_PRE").expect("Cargo prerelease").is_empty());
+    assert!(
+        env::var("CARGO_PKG_VERSION_PRE")
+            .expect("Cargo prerelease")
+            .is_empty()
+    );
     let major = component("CARGO_PKG_VERSION_MAJOR");
     let minor = component("CARGO_PKG_VERSION_MINOR");
     let patch = component("CARGO_PKG_VERSION_PATCH");
@@ -73,22 +81,35 @@ fn version_info() -> Vec<u8> {
     let ls = u32::from(patch) << 16;
     let fixed = [
         0xfeef04bdu32, // VS_FIXEDFILEINFO signature
-        0x00010000, // structure version
-        ms, ls, // file version
-        ms, ls, // product version
-        0x3f, 0, // file flags mask and flags
+        0x00010000,    // structure version
+        ms,
+        ls, // file version
+        ms,
+        ls, // product version
+        0x3f,
+        0,          // file flags mask and flags
         0x00040004, // VOS_NT_WINDOWS32
-        1, 0, // VFT_APP, no subtype
-        0, 0, // no build timestamp
+        1,
+        0, // VFT_APP, no subtype
+        0,
+        0, // no build timestamp
     ]
     .into_iter()
     .flat_map(u32::to_le_bytes)
     .collect::<Vec<_>>();
     let gui = env::var_os("CARGO_FEATURE_GUI_SUBSYSTEM").is_some();
     let (description, filename, internal) = if gui {
-        ("Trivzor - Personal Security & Privacy Monitor", "trivzor.exe", "trivzor")
+        (
+            "Trivzor - Personal Security & Privacy Monitor",
+            "trivzor.exe",
+            "trivzor",
+        )
     } else {
-        ("Trivzor - Command-line diagnostics", "trivzor-cli.exe", "trivzor-cli")
+        (
+            "Trivzor - Command-line diagnostics",
+            "trivzor-cli.exe",
+            "trivzor-cli",
+        )
     };
     let copyright = "Copyright (c) 2026 Stanley Lloyd";
     let strings = [
