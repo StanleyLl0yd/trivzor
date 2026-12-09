@@ -1,7 +1,8 @@
 //! Bounded, read-only local server-session count. Never inspect client names.
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
-use windows_sys::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NetSessionEnum};
+use windows_sys::Win32::NetworkManagement::NetManagement::NetApiBufferFree;
+use windows_sys::Win32::Storage::FileSystem::NetSessionEnum;
 
 const PREFERRED_BYTES: u32 = 4096;
 
