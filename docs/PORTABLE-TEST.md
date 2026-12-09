@@ -23,3 +23,7 @@ If the startup sample is incomplete, copy only the aggregate reason counts and t
 The native executable contains the canonical Trivzor icon; title/taskbar appearance should be checked on the actual client. The 4719 v1 compatibility change accepts only the existing exact Security-Auditing provider identity and channel. Report the aggregate examined/observed/ignored/rejected counts after startup, not individual records. A policy-change observation does not establish malicious intent.
 
 Фирменная иконка встроена в EXE; проверьте её в заголовке окна и на панели задач. Для 4719 v1 сохраняется строгая проверка провайдера и канала. После запуска достаточно сообщить суммарные счётчики examined/observed/ignored/rejected, без отдельных событий. Изменение политики аудита само по себе не свидетельствует о вредоносной активности.
+
+The native window now separates Overview, Activity, History and Coverage & Health. Select History for the bounded startup sample and Activity for new events; Coverage & Health shows audit/permission and monitoring limitations. The status strip explicitly identifies portable mode and absence of an installed service.
+
+В окне четыре раздела: Overview (обзор), Activity (текущие события), History (выборка при запуске) и Coverage & Health (покрытие и работоспособность). Закрытие окна завершает portable-мониторинг. Служба не устанавливается.
