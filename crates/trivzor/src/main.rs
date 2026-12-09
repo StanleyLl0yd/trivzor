@@ -54,7 +54,10 @@ fn main() -> std::process::ExitCode {
     localization::initialize(language.flatten());
     #[cfg(all(windows, feature = "gui-subsystem"))]
     if !(args.is_empty() || args == ["ui"]) {
-        show_gui_error(crate::tr!("Use trivzor-cli.exe for command-line diagnostics.", "Для диагностики из командной строки используйте trivzor-cli.exe."));
+        show_gui_error(crate::tr!(
+            "Use trivzor-cli.exe for command-line diagnostics.",
+            "Для диагностики из командной строки используйте trivzor-cli.exe."
+        ));
         return std::process::ExitCode::FAILURE;
     }
     if args == ["--version"] {
@@ -106,7 +109,11 @@ fn main() -> std::process::ExitCode {
     };
     if !desktop && !snapshot && !health && !sessions && seconds.is_none() {
         eprintln!(
-            "{}", crate::tr!("M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]", "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]")
+            "{}",
+            crate::tr!(
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+            )
         );
         return std::process::ExitCode::FAILURE;
     }
@@ -128,16 +135,33 @@ fn main() -> std::process::ExitCode {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 #[cfg(feature = "gui-subsystem")]
-                show_gui_error(&crate::trf!("Coverage unavailable/incomplete: {}", "Покрытие недоступно или неполное: {}", error));
+                show_gui_error(&crate::trf!(
+                    "Coverage unavailable/incomplete: {}",
+                    "Покрытие недоступно или неполное: {}",
+                    error
+                ));
                 #[cfg(not(feature = "gui-subsystem"))]
-                eprintln!("{}", crate::trf!("Coverage unavailable/incomplete: {}", "Покрытие недоступно или неполное: {}", error));
+                eprintln!(
+                    "{}",
+                    crate::trf!(
+                        "Coverage unavailable/incomplete: {}",
+                        "Покрытие недоступно или неполное: {}",
+                        error
+                    )
+                );
                 std::process::ExitCode::FAILURE
             }
         }
     }
     #[cfg(not(windows))]
     {
-        eprintln!("{}", crate::tr!("Windows Security telemetry unavailable on this platform", "Телеметрия Windows Security недоступна на этой платформе"));
+        eprintln!(
+            "{}",
+            crate::tr!(
+                "Windows Security telemetry unavailable on this platform",
+                "Телеметрия Windows Security недоступна на этой платформе"
+            )
+        );
         std::process::ExitCode::FAILURE
     }
 }

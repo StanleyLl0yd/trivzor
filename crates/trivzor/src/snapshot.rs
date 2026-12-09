@@ -235,13 +235,22 @@ fn scan(
     Ok(stats)
 }
 
-fn activity_label(language: crate::localization::Language, value: &trivzor_core::Activity) -> &'static str {
+fn activity_label(
+    language: crate::localization::Language,
+    value: &trivzor_core::Activity,
+) -> &'static str {
     use trivzor_core::Activity::*;
     let (en, ru) = match value {
         NetworkLogonSucceeded => ("NetworkLogonSucceeded", "Успешный сетевой вход"),
         NetworkLogonFailed => ("NetworkLogonFailed", "Неудачный сетевой вход"),
-        RemoteInteractiveLogonSucceeded => ("RemoteInteractiveLogonSucceeded", "Успешный удалённый интерактивный вход"),
-        RemoteInteractiveLogonFailed => ("RemoteInteractiveLogonFailed", "Неудачный удалённый интерактивный вход"),
+        RemoteInteractiveLogonSucceeded => (
+            "RemoteInteractiveLogonSucceeded",
+            "Успешный удалённый интерактивный вход",
+        ),
+        RemoteInteractiveLogonFailed => (
+            "RemoteInteractiveLogonFailed",
+            "Неудачный удалённый интерактивный вход",
+        ),
         ShareAuditEvent => ("ShareAuditEvent", "Событие аудита общего ресурса"),
         ShareAccessCheck => ("ShareAccessCheck", "Проверка доступа к общему ресурсу"),
         SessionReconnected => ("SessionReconnected", "Повторное подключение сеанса"),
@@ -263,7 +272,9 @@ fn observation_text(language: crate::localization::Language, item: &Observation)
         AuditOutcome::Unknown => language.text("Unknown", "Неизвестно"),
     };
     let endpoint = match item.endpoint_hint {
-        EndpointHint::RemoteRegistryPipe => language.text("RemoteRegistryPipe", "Канал Remote Registry"),
+        EndpointHint::RemoteRegistryPipe => {
+            language.text("RemoteRegistryPipe", "Канал Remote Registry")
+        }
         EndpointHint::LegacyEventLogPipe => language.text("LegacyEventLogPipe", "Канал Event Log"),
         EndpointHint::None => language.text("None", "Нет данных"),
     };
@@ -274,9 +285,16 @@ fn observation_text(language: crate::localization::Language, item: &Observation)
     };
     format!(
         "#{}  {} {}  {}\r\n  {}: {} | {}: {} | {}: {}\r\n",
-        item.record_id, language.text("Event", "Событие"), item.event_id, activity,
-        language.text("Audit", "Аудит"), audit, language.text("Endpoint", "Конечная точка"), endpoint,
-        language.text("Source", "Признак источника"), source,
+        item.record_id,
+        language.text("Event", "Событие"),
+        item.event_id,
+        activity,
+        language.text("Audit", "Аудит"),
+        audit,
+        language.text("Endpoint", "Конечная точка"),
+        endpoint,
+        language.text("Source", "Признак источника"),
+        source,
     )
 }
 
@@ -297,33 +315,66 @@ pub(crate) fn startup_history_display() -> String {
     });
     let stats = match result {
         Ok(value) => value,
-        Err(error) => return crate::trf!("Startup history unavailable ({error}). Coverage unknown.", "История при запуске недоступна ({error}). Покрытие неизвестно."),
+        Err(error) => {
+            return crate::trf!(
+                "Startup history unavailable ({error}). Coverage unknown.",
+                "История при запуске недоступна ({error}). Покрытие неизвестно."
+            );
+        }
     };
-    let mut text = crate::trf!("Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n", "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
-        stats.examined, stats.observed, stats.rejected, retained, STARTUP_HISTORY_LIMIT
+    let mut text = crate::trf!(
+        "Examined: {} | Observations: {} | Rejected: {} | Displayed: {} / {}\r\n",
+        "Проверено: {} | Наблюдений: {} | Отклонено: {} | Показано: {} / {}\r\n",
+        stats.examined,
+        stats.observed,
+        stats.rejected,
+        retained,
+        STARTUP_HISTORY_LIMIT
     );
     if stats.deadline_reached || stats.rejected != 0 {
-        text.push_str(crate::tr!("Incomplete sample: time bound or undecodable records.\r\n", "Неполная выборка: достигнут лимит времени или есть нераспознанные записи.\r\n"));
+        text.push_str(crate::tr!(
+            "Incomplete sample: time bound or undecodable records.\r\n",
+            "Неполная выборка: достигнут лимит времени или есть нераспознанные записи.\r\n"
+        ));
     }
-    text.push_str(&crate::trf!("Ignored: {}\r\n", "Пропущено: {}\r\n", stats.ignored));
+    text.push_str(&crate::trf!(
+        "Ignored: {}\r\n",
+        "Пропущено: {}\r\n",
+        stats.ignored
+    ));
     if stats.rejected != 0 {
         stats.append_rejection_details(&mut text);
     }
     if stats.examined == SCAN_LIMIT || stats.observed > retained {
-        text.push_str(crate::tr!("Bounded sample: older matching records may not be displayed.\r\n", "Ограниченная выборка: более ранние подходящие записи могут не отображаться.\r\n"));
+        text.push_str(crate::tr!(
+            "Bounded sample: older matching records may not be displayed.\r\n",
+            "Ограниченная выборка: более ранние подходящие записи могут не отображаться.\r\n"
+        ));
     }
     if retained == 0 {
-        text.push_str(crate::tr!("No matching observations in sample; coverage unknown.\r\n", "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"));
+        text.push_str(crate::tr!(
+            "No matching observations in sample; coverage unknown.\r\n",
+            "В выборке нет подходящих наблюдений; покрытие неизвестно.\r\n"
+        ));
     }
     text.push_str(&entries);
     text
 }
 
 pub fn run(quiet: bool) -> io::Result<()> {
-    println!("{}", crate::tr!("M0 read-only snapshot; not continuous monitoring; audit coverage unknown.", "M0: выборка только для чтения; не непрерывный мониторинг. Покрытие аудита неизвестно."));
+    println!(
+        "{}",
+        crate::tr!(
+            "M0 read-only snapshot; not continuous monitoring; audit coverage unknown.",
+            "M0: выборка только для чтения; не непрерывный мониторинг. Покрытие аудита неизвестно."
+        )
+    );
     let stats = scan(None, |item| {
         if !quiet && crate::localization::current() == crate::localization::Language::Russian {
-            print!("{}", observation_text(crate::localization::current(), &item));
+            print!(
+                "{}",
+                observation_text(crate::localization::current(), &item)
+            );
         } else if !quiet {
             println!(
                 "record={} event={} activity={:?} audit={:?} endpoint={:?} source={:?}",
@@ -336,7 +387,8 @@ pub fn run(quiet: bool) -> io::Result<()> {
             );
         }
     })?;
-    let russian_human = !quiet && crate::localization::current() == crate::localization::Language::Russian;
+    let russian_human =
+        !quiet && crate::localization::current() == crate::localization::Language::Russian;
     if russian_human {
         println!(
             "Проверено: {} | Наблюдений: {} | Отклонено: {} | Лимит: {SCAN_LIMIT}",
@@ -349,7 +401,13 @@ pub fn run(quiet: bool) -> io::Result<()> {
         );
     }
     if stats.examined == SCAN_LIMIT {
-        println!("{}", crate::tr!("Snapshot limit reached; older matching events not examined.", "Достигнут лимит выборки; более ранние подходящие записи не проверены."));
+        println!(
+            "{}",
+            crate::tr!(
+                "Snapshot limit reached; older matching events not examined.",
+                "Достигнут лимит выборки; более ранние подходящие записи не проверены."
+            )
+        );
     }
     if russian_human {
         println!("Пропущено: {}", stats.ignored);
@@ -359,9 +417,18 @@ pub fn run(quiet: bool) -> io::Result<()> {
     let mut details = String::new();
     stats.append_rejection_details(&mut details);
     print!("{details}");
-    println!("{}", crate::tr!("Absence of observations is not proof of absence of activity.", "Отсутствие наблюдений не доказывает отсутствие активности."));
+    println!(
+        "{}",
+        crate::tr!(
+            "Absence of observations is not proof of absence of activity.",
+            "Отсутствие наблюдений не доказывает отсутствие активности."
+        )
+    );
     if stats.rejected != 0 {
-        return Err(io::Error::other(crate::tr!("one or more records could not be decoded", "не удалось распознать одну или несколько записей")));
+        return Err(io::Error::other(crate::tr!(
+            "one or more records could not be decoded",
+            "не удалось распознать одну или несколько записей"
+        )));
     }
     Ok(())
 }

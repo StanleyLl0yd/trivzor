@@ -30,9 +30,7 @@ static LANGUAGE: OnceLock<Language> = OnceLock::new();
 #[cfg(all(windows, not(test)))]
 fn system_language() -> Language {
     // SAFETY: documented read-only UI-language query, no arguments.
-    Language::from_langid(unsafe {
-        windows_sys::Win32::Globalization::GetUserDefaultUILanguage()
-    })
+    Language::from_langid(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
 }
 
 #[cfg(any(not(windows), test))]
