@@ -1,7 +1,7 @@
 use crate::snapshot::wide;
 use crate::subscription::{Read, Subscription, permission_failure};
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use std::{io, ptr};
@@ -11,7 +11,8 @@ use windows_sys::Win32::Foundation::{
     WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontW, DEFAULT_GUI_FONT, DeleteObject, GetStockObject, HFONT,
+    COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DeleteObject, FillRect,
+    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -21,6 +22,7 @@ use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_ALL_SESSIONS, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcessToken};
+use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -35,6 +37,7 @@ const HEADING_ID: i32 = 2;
 const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
 const METRIC_ID: i32 = 5;
+const THEME_ID: i32 = 6;
 const NAV_START: i32 = 10;
 // Standard EDIT control message (Winuser.h); not exposed by our bindings.
 const EDIT_SET_MARGINS: u32 = 0x00d3;
@@ -80,12 +83,223 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     static TRAY_RESTART: Cell<bool> = const { Cell::new(false) };
     static TRAY_OPEN: Cell<bool> = const { Cell::new(false) };
+    static THEMES: RefCell<HashMap<usize, Appearance>> = RefCell::new(HashMap::new());
 }
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
     Duration::from_secs(15),
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::System => "Theme: System",
+            Self::Light => "Theme: Light",
+            Self::Dark => "Theme: Dark",
+        }
+    }
+}
+
+const fn rgb(r: u32, g: u32, b: u32) -> u32 {
+    r | (g << 8) | (b << 16)
+}
+
+#[derive(Clone, Copy)]
+struct Colors {
+    canvas: u32,
+    panel: u32,
+    text: u32,
+    accent: u32,
+}
+
+fn colors(theme: Theme) -> Option<Colors> {
+    match theme {
+        Theme::System => None,
+        Theme::Light => Some(Colors {
+            canvas: rgb(0xf3, 0xf6, 0xf8),
+            panel: rgb(0xff, 0xff, 0xff),
+            text: rgb(0x17, 0x28, 0x32),
+            accent: rgb(0x13, 0x7f, 0x76),
+        }),
+        Theme::Dark => Some(Colors {
+            canvas: rgb(0x11, 0x1c, 0x26),
+            panel: rgb(0x1c, 0x2b, 0x36),
+            text: rgb(0xe7, 0xef, 0xf3),
+            accent: rgb(0x4d, 0xc9, 0xbb),
+        }),
+    }
+}
+
+fn contrast_required() -> bool {
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: documented system read-only query, initialized output structure.
+    // Unknown query result retains native system colors.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        ) == 0
+            || contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+}
+
+struct Palette {
+    colors: Colors,
+    canvas: HBRUSH,
+    panel: HBRUSH,
+}
+
+impl Drop for Palette {
+    fn drop(&mut self) {
+        // SAFETY: owned brushes, used only during synchronous native paint.
+        unsafe {
+            if !self.canvas.is_null() {
+                DeleteObject(self.canvas);
+            }
+            if !self.panel.is_null() {
+                DeleteObject(self.panel);
+            }
+        }
+    }
+}
+
+impl Palette {
+    fn new(colors: Colors) -> Option<Self> {
+        // SAFETY: scalar RGB inputs, returned brushes owned by this palette.
+        let result = unsafe {
+            Self {
+                colors,
+                canvas: CreateSolidBrush(colors.canvas),
+                panel: CreateSolidBrush(colors.panel),
+            }
+        };
+        if result.canvas.is_null() || result.panel.is_null() {
+            None
+        } else {
+            Some(result)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Appearance {
+    choice: Theme,
+    palette: Option<Palette>,
+}
+
+impl Appearance {
+    fn refresh(&mut self) {
+        self.palette = if contrast_required() {
+            None
+        } else {
+            colors(self.choice).and_then(Palette::new)
+        };
+    }
+
+    fn label(&self) -> String {
+        if self.choice != Theme::System && self.palette.is_none() {
+            format!("{} (system fallback)", self.choice.label())
+        } else {
+            self.choice.label().to_owned()
+        }
+    }
+}
+
+fn repaint_theme(top: HWND, cycle: bool) {
+    let label = THEMES.with(|themes| {
+        let mut themes = themes.borrow_mut();
+        let state = themes.get_mut(&(top as usize))?;
+        if cycle {
+            state.choice = state.choice.next();
+        }
+        state.refresh();
+        Some(state.label())
+    });
+    if let Some(label) = label {
+        // SAFETY: native owned child and top-level window on this thread.
+        // Do not hold the map borrow while calling window functions.
+        unsafe {
+            let button = GetDlgItem(top, THEME_ID);
+            if !button.is_null() {
+                let _ = set_child_text(button, &label);
+            }
+            InvalidateRect(top, ptr::null(), 1);
+            for id in [HEADING_ID, STATUS_ID, METRIC_ID, CONTENT_ID, FOOTER_ID] {
+                let child = GetDlgItem(top, id);
+                if !child.is_null() {
+                    InvalidateRect(child, ptr::null(), 1);
+                }
+            }
+        }
+    }
+}
+
+fn paint_background(top: HWND, dc: HDC) -> Option<LRESULT> {
+    THEMES.with(|themes| {
+        let themes = themes.borrow();
+        let palette = themes.get(&(top as usize))?.palette.as_ref()?;
+        let mut rect = RECT::default();
+        // SAFETY: synchronous WM_ERASEBKGND device context, owned brush.
+        unsafe {
+            if GetClientRect(top, &mut rect) == 0 {
+                return None;
+            }
+            Some((FillRect(dc, &rect, palette.canvas) != 0) as LRESULT)
+        }
+    })
+}
+
+fn paint_control(top: HWND, child: HWND, dc: HDC) -> Option<LRESULT> {
+    // SAFETY: child handle passed by synchronous WM_CTLCOLOR* message.
+    let id = unsafe { GetDlgCtrlID(child) };
+    if ![HEADING_ID, STATUS_ID, METRIC_ID, CONTENT_ID, FOOTER_ID].contains(&id) {
+        return None;
+    }
+    THEMES.with(|themes| {
+        let themes = themes.borrow();
+        let palette = themes.get(&(top as usize))?.palette.as_ref()?;
+        let panel = matches!(id, STATUS_ID | METRIC_ID | CONTENT_ID);
+        let background = if panel {
+            palette.colors.panel
+        } else {
+            palette.colors.canvas
+        };
+        let foreground = if id == HEADING_ID {
+            palette.colors.accent
+        } else {
+            palette.colors.text
+        };
+        // SAFETY: borrowed synchronous DC; brushes live until theme refresh
+        // or owning window destruction. Native EDIT retains selection/caret.
+        unsafe {
+            SetTextColor(dc, foreground);
+            SetBkColor(dc, background);
+        }
+        Some(if panel { palette.panel } else { palette.canvas } as LRESULT)
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Elevation {
@@ -191,6 +405,7 @@ impl Drop for Window {
                 DeleteObject(self.body_font);
             }
         }
+        THEMES.with(|themes| themes.borrow_mut().remove(&(self.top as usize)));
     }
 }
 
@@ -223,6 +438,7 @@ fn resize(top: HWND) {
                 32,
             );
         }
+        move_child(THEME_ID, 12, 180, nav_width, 40);
         move_child(METRIC_ID, left, 116, body_width, 42);
         move_child(CONTENT_ID, left, 162, body_width, height - 212);
         move_child(FOOTER_ID, 12, (height - 42).max(0), width - 24, 36);
@@ -301,6 +517,19 @@ unsafe extern "system" fn window_proc(
             resize(top);
             0
         }
+        WM_ERASEBKGND => paint_background(top, wparam as HDC)
+            // SAFETY: untouched original message on fallback.
+            .unwrap_or_else(|| unsafe { DefWindowProcW(top, message, wparam, lparam) }),
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+            paint_control(top, lparam as HWND, wparam as HDC)
+                // SAFETY: untouched original message on fallback.
+                .unwrap_or_else(|| unsafe { DefWindowProcW(top, message, wparam, lparam) })
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            repaint_theme(top, false);
+            // SAFETY: preserve native system handling of theme notifications.
+            unsafe { DefWindowProcW(top, message, wparam, lparam) }
+        }
         WM_GETMINMAXINFO if lparam != 0 => {
             // SAFETY: for this system message Windows supplies writable MINMAXINFO.
             let limits = unsafe { &mut *(lparam as *mut MINMAXINFO) };
@@ -311,7 +540,13 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND => {
             let id = (wparam & 0xffff) as i32;
             // Accept only a button notification from our own child.
-            if let Some(page) = Page::from_command(id) {
+            if id == THEME_ID {
+                // SAFETY: accept only our live native button notification.
+                let child = unsafe { GetDlgItem(top, id) };
+                if !child.is_null() && lparam == child as LPARAM && (wparam >> 16) == 0 {
+                    repaint_theme(top, true);
+                }
+            } else if let Some(page) = Page::from_command(id) {
                 // SAFETY: Windows supplied live top-level window; no dereference of lparam.
                 let child = unsafe { GetDlgItem(top, id) };
                 if !child.is_null() && lparam == child as LPARAM && (wparam >> 16) == 0 {
@@ -561,6 +796,20 @@ impl Window {
                 0,
             )?;
         }
+        THEMES.with(|themes| {
+            themes
+                .borrow_mut()
+                .insert(window.top as usize, Appearance::default());
+        });
+        child_control(
+            window.top,
+            instance,
+            "BUTTON",
+            Theme::System.label(),
+            THEME_ID,
+            WS_TABSTOP | BS_PUSHBUTTON as u32,
+            0,
+        )?;
         let heading = child_control(
             window.top,
             instance,
@@ -620,10 +869,10 @@ impl Window {
         )?;
         // SAFETY: the owned Segoe UI font is released only after all children.
         window.body_font =
-            unsafe { CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
+            unsafe { CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr()) };
         if !window.body_font.is_null() {
             for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32)
-                .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID])
+                .chain([STATUS_ID, METRIC_ID, FOOTER_ID, CONTENT_ID, THEME_ID])
             {
                 // SAFETY: same-thread live child and font owned by this window.
                 unsafe {
@@ -1429,6 +1678,39 @@ mod tests {
         assert!(refresh.receiver.is_none());
         assert!(refresh.needs_wake());
         assert!(!refresh.poll(now, &mut status));
+    }
+
+    #[test]
+    fn native_theme_selection_owns_brushes_and_preserves_system_fallback() {
+        let first = Window::new().expect("native theme fixture");
+        let second = Window::new().expect("independent window");
+        for expected in [Theme::Light, Theme::Dark, Theme::System] {
+            // SAFETY: owned native theme button; exercises actual command route.
+            unsafe {
+                let button = GetDlgItem(first.top, THEME_ID);
+                SendMessageW(first.top, WM_COMMAND, THEME_ID as usize, button as LPARAM);
+            }
+            THEMES.with(|themes| {
+                let themes = themes.borrow();
+                let state = &themes[&(first.top as usize)];
+                assert_eq!(state.choice, expected);
+                if expected == Theme::System || contrast_required() {
+                    assert!(state.palette.is_none());
+                } else {
+                    assert!(state.palette.is_some());
+                }
+                assert_eq!(themes[&(second.top as usize)].choice, Theme::System);
+            });
+        }
+        let key = first.top as usize;
+        drop(first);
+        THEMES.with(|themes| {
+            assert!(!themes.borrow().contains_key(&key));
+            assert!(themes.borrow().contains_key(&(second.top as usize)));
+        });
+        assert!(colors(Theme::System).is_none());
+        assert_eq!(colors(Theme::Dark).unwrap().canvas, rgb(0x11, 0x1c, 0x26));
+        assert_eq!(colors(Theme::Light).unwrap().canvas, rgb(0xf3, 0xf6, 0xf8));
     }
 
     #[test]
