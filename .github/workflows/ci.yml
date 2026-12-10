@@ -234,6 +234,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Terminal Services future-only subscription unavailable' }
           $lines | Write-Output
           if (@($lines | Where-Object { $_ -match '^.+ \((1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 5) { throw 'Terminal Services future-only status missing' }
+      - name: WinRM and WMI native record samples and future-only delivery
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          TRIVZOR_CI_ADMIN_SAMPLE: '1'
+        run: |
+          cargo test --locked -p trivzor native_admin_subscription_delivery -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'WinRM / WMI native callback fixture failed' }
+          ./scripts/test-admin-records.ps1 -CliPath .\target\debug\trivzor.exe
       - name: Read-only SMB server session sample and controlled loopback open
         if: runner.environment == 'github-hosted'
         shell: pwsh
