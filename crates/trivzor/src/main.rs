@@ -9,7 +9,7 @@ mod dxgi_manifest;
 mod dxgi_probe;
 #[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
 mod dxgi_sensor;
-#[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
+#[cfg(all(windows, any(test, feature = "ci-privacy-probe", feature = "ci-service-fixture")))]
 mod etw_probe;
 #[cfg(windows)]
 mod health;
@@ -87,8 +87,11 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     #[cfg(all(windows, feature = "ci-service-fixture"))]
-    if args == ["service", "--ci-fixture"] || args == ["service", "--ci-ownership"] {
-        return match service::run(args[1] == "--ci-ownership") {
+    if args == ["service", "--ci-fixture"]
+        || args == ["service", "--ci-ownership"]
+        || args == ["service", "--ci-etw"]
+    {
+        return match service::run(args[1] == "--ci-ownership", args[1] == "--ci-etw") {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Service fixture incomplete: {error}");

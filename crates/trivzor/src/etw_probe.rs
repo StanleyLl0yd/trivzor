@@ -1,8 +1,11 @@
 //! Owned real-time ETW interval for explicit samples and fixtures.
 use crate::snapshot::wide;
 use std::mem::{offset_of, size_of};
+#[cfg(any(test, feature = "ci-privacy-probe"))]
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{io, ptr, thread};
+#[cfg(any(test, feature = "ci-privacy-probe"))]
+use std::thread;
+use std::{io, ptr};
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 use windows_sys::core::GUID;
 
@@ -32,6 +35,7 @@ impl Properties {
     }
 }
 
+#[cfg(any(test, feature = "ci-privacy-probe"))]
 #[repr(C)]
 struct EventIds {
     filter_in: u8,
@@ -68,6 +72,7 @@ impl Session {
         })
     }
 
+    #[cfg(any(test, feature = "ci-privacy-probe"))]
     fn enable(
         &self,
         provider: &GUID,
@@ -152,6 +157,7 @@ impl Drop for Session {
     }
 }
 
+#[cfg(any(test, feature = "ci-privacy-probe"))]
 pub(crate) fn interval(
     provider: &GUID,
     event_ids: [u16; 2],
@@ -219,6 +225,104 @@ pub(crate) fn interval(
     Ok((loss, result))
 }
 
+#[cfg(any(test, feature = "ci-service-fixture"))]
+#[repr(C)]
+struct QueryProperties {
+    native: EVENT_TRACE_PROPERTIES,
+    name: [u16; 1024],
+    file: [u16; 1024],
+}
+
+#[cfg(any(test, feature = "ci-service-fixture"))]
+impl QueryProperties {
+    fn new() -> Self {
+        let mut value = Self {
+            native: EVENT_TRACE_PROPERTIES::default(),
+            name: [0; 1024],
+            file: [0; 1024],
+        };
+        value.native.Wnode.BufferSize = size_of::<Self>() as u32;
+        value.native.LoggerNameOffset = offset_of!(Self, name) as u32;
+        value.native.LogFileNameOffset = offset_of!(Self, file) as u32;
+        value
+    }
+}
+
+#[cfg(feature = "ci-service-fixture")]
+pub(crate) enum EmptyTraceOutcome {
+    Verified,
+    QueryDenied,
+    StartDenied,
+    Failed,
+}
+
+#[cfg(feature = "ci-service-fixture")]
+pub(crate) fn service_empty_trace(nonce: &str) -> EmptyTraceOutcome {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_WMI_INSTANCE_NOT_FOUND};
+
+    let name = wide(&format!("TrivzorM0ServiceEtw-{nonce}"));
+    let query = || -> io::Result<Option<u64>> {
+        let mut properties = QueryProperties::new();
+        // SAFETY: fixed fixture prefix and validated nonce, initialized query
+        // buffer. Query never starts, stops or changes any trace.
+        let status = unsafe {
+            ControlTraceW(
+                CONTROLTRACE_HANDLE::default(),
+                name.as_ptr(),
+                &mut properties.native,
+                EVENT_TRACE_CONTROL_QUERY,
+            )
+        };
+        if status == ERROR_WMI_INSTANCE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        // SAFETY: successful query returns the session handle in HistoricalContext.
+        let handle = unsafe { properties.native.Wnode.Anonymous1.HistoricalContext };
+        let no_file = properties.native.LogFileNameOffset == 0
+            || (properties.native.LogFileNameOffset as usize == offset_of!(QueryProperties, file)
+                && properties.file[0] == 0);
+        if handle == 0
+            || handle == u64::MAX
+            || properties.native.LoggerNameOffset as usize != offset_of!(QueryProperties, name)
+            || !properties.name.starts_with(&name)
+            || !no_file
+            || properties.native.LogFileMode
+                != EVENT_TRACE_REAL_TIME_MODE
+                    | EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING
+                    | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN
+        {
+            return Err(io::Error::other("unexpected empty trace properties"));
+        }
+        Ok(Some(handle))
+    };
+    match query() {
+        Ok(None) => {}
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            return EmptyTraceOutcome::QueryDenied;
+        }
+        _ => return EmptyTraceOutcome::Failed,
+    }
+    let mut owned = match Session::open(&name) {
+        Ok(owned) => owned,
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            return EmptyTraceOutcome::StartDenied;
+        }
+        Err(_) => return EmptyTraceOutcome::Failed,
+    };
+    let matched = matches!(query(), Ok(Some(handle)) if handle == owned.handle.Value);
+    // Stop only the handle returned by our successful StartTrace, never a
+    // queried handle or an existing session by name. No provider is enabled.
+    let stopped = owned.stop().is_ok();
+    if matched && stopped && matches!(query(), Ok(None)) {
+        EmptyTraceOutcome::Verified
+    } else {
+        EmptyTraceOutcome::Failed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,27 +352,6 @@ mod tests {
             && left.data2 == right.data2
             && left.data3 == right.data3
             && left.data4 == right.data4
-    }
-
-    #[repr(C)]
-    struct QueryProperties {
-        native: EVENT_TRACE_PROPERTIES,
-        name: [u16; 1024],
-        file: [u16; 1024],
-    }
-
-    impl QueryProperties {
-        fn new() -> Self {
-            let mut value = Self {
-                native: EVENT_TRACE_PROPERTIES::default(),
-                name: [0; 1024],
-                file: [0; 1024],
-            };
-            value.native.Wnode.BufferSize = size_of::<Self>() as u32;
-            value.native.LoggerNameOffset = offset_of!(Self, name) as u32;
-            value.native.LogFileNameOffset = offset_of!(Self, file) as u32;
-            value
-        }
     }
 
     // Test-only fixed fixture name. Never enumerate or stop arbitrary

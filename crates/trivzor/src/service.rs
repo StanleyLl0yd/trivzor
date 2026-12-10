@@ -18,6 +18,10 @@ const CALLBACK_PANIC: u32 = 5;
 const OWNERSHIP_DENIED: u32 = 6;
 const OWNERSHIP_FAILURE: u32 = 7;
 const OWNERSHIP_BUSY: u32 = 8;
+const ETW_QUERY_DENIED: u32 = 9;
+const ETW_START_DENIED: u32 = 10;
+const ETW_FAILURE: u32 = 11;
+static ETW_MODE: AtomicBool = AtomicBool::new(false);
 static OWNERSHIP_MODE: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 // Serialize SCM status reports; the final STOPPED report consumes the handle.
@@ -142,13 +146,7 @@ fn serve() -> io::Result<u32> {
     Ok(outcome)
 }
 
-fn ownership_marker() -> Result<std::fs::File, u32> {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const INITIAL: &[u8] = b"TRIVZOR-OWNERSHIP-0\n";
-    const FIRST: &[u8] = b"TRIVZOR-OWNERSHIP-1\n";
-    const RESTART: &[u8] = b"TRIVZOR-OWNERSHIP-2\n";
+fn fixture_stage() -> Result<(std::path::PathBuf, String), u32> {
     let exe = std::env::current_exe().map_err(|_| OWNERSHIP_FAILURE)?;
     let stage = exe.parent().ok_or(OWNERSHIP_FAILURE)?;
     let nonce = stage
@@ -159,6 +157,17 @@ fn ownership_marker() -> Result<std::fs::File, u32> {
     if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(OWNERSHIP_FAILURE);
     }
+    Ok((stage.to_path_buf(), nonce.to_owned()))
+}
+
+fn ownership_marker() -> Result<std::fs::File, u32> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const INITIAL: &[u8] = b"TRIVZOR-OWNERSHIP-0\n";
+    const FIRST: &[u8] = b"TRIVZOR-OWNERSHIP-1\n";
+    const RESTART: &[u8] = b"TRIVZOR-OWNERSHIP-2\n";
+    let (stage, _) = fixture_stage()?;
     // Existing administrator-owned fixture file only; hold the nonshared
     // handle for the entire running interval, never create or replace a file.
     let marker = stage.join("ownership").join("marker.txt");
@@ -205,6 +214,26 @@ fn serve_ownership() -> io::Result<u32> {
     Ok(outcome)
 }
 
+fn serve_etw() -> io::Result<u32> {
+    use crate::etw_probe::EmptyTraceOutcome;
+
+    report(SERVICE_START_PENDING, 0)?;
+    let outcome = match fixture_stage() {
+        Ok((_, nonce)) => match crate::etw_probe::service_empty_trace(&nonce) {
+            EmptyTraceOutcome::Verified => 0,
+            EmptyTraceOutcome::QueryDenied => ETW_QUERY_DENIED,
+            EmptyTraceOutcome::StartDenied => ETW_START_DENIED,
+            EmptyTraceOutcome::Failed => ETW_FAILURE,
+        },
+        Err(_) => ETW_FAILURE,
+    };
+    report(SERVICE_RUNNING, 0)?;
+    while !STOP.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(outcome)
+}
+
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let name = wide(NAME);
     // SAFETY: static handler, no borrowed context, valid NUL-terminated name.
@@ -219,7 +248,9 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         return;
     }
     let outcome = match std::panic::catch_unwind(|| {
-        if OWNERSHIP_MODE.load(Ordering::Acquire) {
+        if ETW_MODE.load(Ordering::Acquire) {
+            serve_etw()
+        } else if OWNERSHIP_MODE.load(Ordering::Acquire) {
             serve_ownership()
         } else {
             serve()
@@ -236,8 +267,9 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
 }
 
-pub(crate) fn run(ownership: bool) -> io::Result<()> {
+pub(crate) fn run(ownership: bool, etw: bool) -> io::Result<()> {
     OWNERSHIP_MODE.store(ownership, Ordering::Release);
+    ETW_MODE.store(etw, Ordering::Release);
     let mut name = wide(NAME);
     let table = [
         SERVICE_TABLE_ENTRYW {
