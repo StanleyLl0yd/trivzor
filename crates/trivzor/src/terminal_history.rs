@@ -1,4 +1,4 @@
-//! Bounded startup sample of Terminal Services records, not a remote-origin detector.
+//! Bounded startup samples of fixed operational records, not remote-origin detectors.
 use crate::snapshot::{Handle, wide};
 use std::io;
 use std::time::{Duration, Instant};
@@ -58,6 +58,41 @@ pub(crate) const KINDS: [Kind; 5] = [
         en: "LSM session reconnect record",
         ru: "Запись повторного подключения LSM",
     },
+];
+
+pub(crate) const ADMIN_KINDS: [Kind; 3] = [
+    Kind {
+        provider: "Microsoft-Windows-WinRM",
+        guid: "a7975c8f-ac13-49f1-87da-5a984a4ab417",
+        id: 6,
+        en: "WinRM client session creation record",
+        ru: "Запись создания клиентского сеанса WinRM",
+    },
+    Kind {
+        provider: "Microsoft-Windows-WinRM",
+        guid: "a7975c8f-ac13-49f1-87da-5a984a4ab417",
+        id: 91,
+        en: "WinRM server shell creation record",
+        ru: "Запись создания серверной оболочки WinRM",
+    },
+    Kind {
+        provider: "Microsoft-Windows-WMI-Activity",
+        guid: "1418ef04-b0b4-4623-bf7e-d74ab47bbdaa",
+        id: 5858,
+        en: "WMI operation error record",
+        ru: "Запись ошибки операции WMI",
+    },
+];
+
+pub(crate) const ALL_KINDS: [Kind; KINDS.len() + ADMIN_KINDS.len()] = [
+    KINDS[0],
+    KINDS[1],
+    KINDS[2],
+    KINDS[3],
+    KINDS[4],
+    ADMIN_KINDS[0],
+    ADMIN_KINDS[1],
+    ADMIN_KINDS[2],
 ];
 
 impl Kind {
@@ -178,9 +213,42 @@ fn display(counts: &[Count; 5]) -> String {
     )
 }
 
+fn admin_display(counts: &[Count; 3]) -> String {
+    let rows = ADMIN_KINDS
+        .into_iter()
+        .zip(counts.iter().copied())
+        .map(|(kind, count)| line(kind, count))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    crate::trf!(
+        "WinRM / WMI records (startup sample, v0 only, up to 8 per kind; no time window)\r\n{rows}\r\nCreation and error records are not proof of remote origin, command execution, malicious activity or complete coverage.",
+        "Записи WinRM / WMI (выборка при запуске, только v0, до 8 на вид; без временного окна)\r\n{rows}\r\nЗаписи создания и ошибок не доказывают удалённый источник, выполнение команд, вредоносную активность или полноту покрытия."
+    )
+}
+
 pub(crate) fn startup_display() -> crate::localization::Localized {
-    let counts = sample();
-    crate::localization::Localized::render(|| display(&counts))
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let counts = KINDS.map(|kind| sample_kind(kind, deadline));
+    let admin = ADMIN_KINDS.map(|kind| sample_kind(kind, deadline));
+    crate::localization::Localized::render(|| {
+        format!("{}\r\n\r\n{}", display(&counts), admin_display(&admin))
+    })
+}
+
+pub(crate) fn run_admin() -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let counts = ADMIN_KINDS.map(|kind| sample_kind(kind, deadline));
+    println!("{}", admin_display(&counts));
+    if counts
+        .iter()
+        .any(|count| matches!(count, Count::Unavailable(_) | Count::TimedOut))
+    {
+        return Err(io::Error::other(crate::tr!(
+            "WinRM / WMI sample incomplete",
+            "Выборка WinRM / WMI неполная"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -204,7 +272,7 @@ mod tests {
 
     #[test]
     fn exact_fixed_channel_provider_id_and_version_filters() {
-        for kind in KINDS {
+        for kind in ALL_KINDS {
             let filter = kind.filter();
             assert!(filter.contains(&format!("@Name='{}'", kind.provider)));
             assert!(filter.contains(&format!("@Guid='{{{}}}'", kind.guid)));
