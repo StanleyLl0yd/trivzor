@@ -1323,8 +1323,8 @@ impl ActivityView {
                 "Чтение последних доступных записей Security…"
             ),
             terminal_history: crate::localized!(
-                "Reading Terminal Services record sample...",
-                "Чтение выборки записей Terminal Services…"
+                "Reading Terminal Services, WinRM and WMI record samples...",
+                "Чтение выборок записей Terminal Services, WinRM и WMI…"
             ),
             terminal_live: crate::terminal_live::Snapshot::default(),
             tray_available: false,
@@ -1746,8 +1746,8 @@ pub(crate) fn run() -> io::Result<()> {
         Ok(receiver) => Some(receiver),
         Err(_) => {
             view.terminal_history = crate::localized!(
-                "Terminal Services sample unavailable (worker start failed).",
-                "Выборка Terminal Services недоступна: не удалось запустить проверку."
+                "Operational record samples unavailable (worker start failed).",
+                "Выборки операционных записей недоступны: не удалось запустить проверку."
             );
             None
         }
@@ -1848,7 +1848,7 @@ pub(crate) fn run() -> io::Result<()> {
             poll_check(
                 receiver,
                 audit_deadline,
-                ("Terminal Services sample", "Выборка Terminal Services"),
+                ("Operational record samples", "Выборки операционных записей"),
             )
         }) {
             view.terminal_history = status;
@@ -2453,6 +2453,7 @@ mod tests {
         assert!(text.contains("Not added to live counts or used as recovery."));
         assert!(text.contains("Terminal Services sample: 8+"));
         assert!(text.contains("Terminal Services live records (v0, this run, separate counts):"));
+        assert!(text.contains("WinRM / WMI live records (v0, this run, separate counts):"));
         assert!(text.contains("not open"));
     }
 

@@ -1,8 +1,8 @@
-//! Future-only, payload-free Terminal Services record counters.
+//! Future-only, payload-free fixed operational record counters.
 use crate::snapshot::{Handle, wide};
-use crate::terminal_history::KINDS;
+use crate::terminal_history::{ALL_KINDS, KINDS};
 use std::ffi::c_void;
-use std::io;
+use std::io::{self, Write};
 use std::ptr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,17 +34,54 @@ struct Counter {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Snapshot {
-    counters: [Counter; 5],
+    counters: [Counter; ALL_KINDS.len()],
+}
+
+#[derive(Clone, Copy)]
+enum Group {
+    Terminal,
+    Admin,
+    All,
+}
+
+impl Group {
+    fn range(self) -> std::ops::Range<usize> {
+        match self {
+            Self::Terminal => 0..KINDS.len(),
+            Self::Admin => KINDS.len()..ALL_KINDS.len(),
+            Self::All => 0..ALL_KINDS.len(),
+        }
+    }
 }
 
 impl Snapshot {
     pub(crate) fn display(&self) -> String {
-        let mut text = crate::tr!(
-            "Terminal Services live records (v0, this run, separate counts):\r\n",
-            "Новые записи Terminal Services (v0, этот запуск, отдельные счётчики):\r\n"
+        format!(
+            "{}\r\n\r\n{}",
+            self.display_group(Group::Terminal),
+            self.display_group(Group::Admin)
         )
+    }
+
+    fn display_group(&self, group: Group) -> String {
+        let mut text = match group {
+            Group::Terminal => crate::tr!(
+                "Terminal Services live records (v0, this run, separate counts):\r\n",
+                "Новые записи Terminal Services (v0, этот запуск, отдельные счётчики):\r\n"
+            ),
+            Group::Admin => crate::tr!(
+                "WinRM / WMI live records (v0, this run, separate counts):\r\n",
+                "Новые записи WinRM / WMI (v0, этот запуск, отдельные счётчики):\r\n"
+            ),
+            Group::All => return self.display(),
+        }
         .to_owned();
-        for (kind, counter) in KINDS.into_iter().zip(self.counters) {
+        let range = group.range();
+        for (kind, counter) in ALL_KINDS[range.clone()]
+            .iter()
+            .copied()
+            .zip(self.counters[range].iter().copied())
+        {
             let status = match counter.status {
                 Status::NotOpen => crate::tr!("not open", "не открыта").into(),
                 Status::Open => crate::tr!("subscription open", "подписка открыта").into(),
@@ -65,15 +102,21 @@ impl Snapshot {
                 counter.count
             ));
         }
-        text.push_str(crate::tr!(
-            "Future matching records only. Counts are not unique sessions, remote origin or successful desktop access. Delivery and loss coverage unknown.",
-            "Только новые подходящие записи. Счётчики не означают уникальные сеансы, удалённый источник или успешный доступ к рабочему столу. Доставка и потери не подтверждены."
-        ));
+        text.push_str(match group {
+            Group::Terminal => crate::tr!(
+                "Future matching records only. Counts are not unique sessions, remote origin or successful desktop access. Delivery and loss coverage unknown.",
+                "Только новые подходящие записи. Счётчики не означают уникальные сеансы, удалённый источник или успешный доступ к рабочему столу. Доставка и потери не подтверждены."
+            ),
+            _ => crate::tr!(
+                "Future matching records only. Creation and error records do not establish remote origin, command execution or malicious activity. Delivery and loss coverage unknown.",
+                "Только новые подходящие записи. Записи создания и ошибок не доказывают удалённый источник, выполнение команд или вредоносную активность. Доставка и потери не подтверждены."
+            ),
+        });
         text
     }
 
-    fn complete_open(&self) -> bool {
-        self.counters
+    fn complete_open(&self, group: Group) -> bool {
+        self.counters[group.range()]
             .iter()
             .all(|counter| counter.status == Status::Open)
     }
@@ -83,7 +126,7 @@ impl Snapshot {
             counters: [Counter {
                 status: Status::Failed(None),
                 count: 0,
-            }; 5],
+            }; ALL_KINDS.len()],
         }
     }
 
@@ -98,7 +141,7 @@ impl Snapshot {
 }
 
 // One independent registration per process. A reserved nonreused range of
-// five opaque integers identifies the five fixed native filters.
+// opaque integers identifies the fixed native filters.
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static SLOT: Mutex<Option<State>> = Mutex::new(None);
 
@@ -117,7 +160,7 @@ impl State {
     ) -> bool {
         let Some(index) = id
             .checked_sub(self.base)
-            .filter(|index| *index < KINDS.len())
+            .filter(|index| *index < ALL_KINDS.len())
         else {
             return false;
         };
@@ -184,16 +227,16 @@ impl Drop for Registration {
 // held across EvtSubscribe or EvtClose. Late callbacks cannot match new IDs.
 pub(crate) struct Live {
     registration: Registration,
-    _handles: [Option<Handle>; 5],
+    _handles: [Option<Handle>; ALL_KINDS.len()],
     signal: Signal,
 }
 
 impl Live {
     pub(crate) fn open() -> io::Result<Self> {
-        Self::open_mode(EvtSubscribeToFutureEvents)
+        Self::open_mode(EvtSubscribeToFutureEvents, Group::All)
     }
 
-    fn open_mode(mode: u32) -> io::Result<Self> {
+    fn open_mode(mode: u32, group: Group) -> io::Result<Self> {
         // SAFETY: default security, unnamed non-inheritable manual-reset event.
         let signal = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
         if signal.is_null() {
@@ -202,16 +245,16 @@ impl Live {
         let signal = Signal(signal);
         let base = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-                id.checked_add(KINDS.len())
+                id.checked_add(ALL_KINDS.len())
             })
-            .map_err(|_| io::Error::other("Terminal Services registration identity exhausted"))?;
+            .map_err(|_| io::Error::other("Operational record registration identity exhausted"))?;
         {
             let mut slot = SLOT
                 .lock()
-                .map_err(|_| io::Error::other("Terminal Services state poisoned"))?;
+                .map_err(|_| io::Error::other("Operational record state poisoned"))?;
             if slot.is_some() {
                 return Err(io::Error::other(
-                    "Terminal Services registration already open",
+                    "Operational record registration already open",
                 ));
             }
             *slot = Some(State {
@@ -220,19 +263,32 @@ impl Live {
                 snapshot: Snapshot::default(),
             });
         }
-        let registration = Registration(base);
-        let mut handles: [Option<Handle>; 5] = std::array::from_fn(|_| None);
-        for (index, kind) in KINDS.into_iter().enumerate() {
+        // Construct the owner before opening subscriptions so early errors
+        // also remove registration before closing any native handles.
+        let mut live = Self {
+            registration: Registration(base),
+            _handles: std::array::from_fn(|_| None),
+            signal,
+        };
+        let range = group.range();
+        for (index, handle_slot) in live
+            ._handles
+            .iter_mut()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start)
+        {
+            let kind = ALL_KINDS[index];
             let channel = wide(&kind.channel());
             let filter = wide(&kind.filter());
             {
                 let mut slot = SLOT
                     .lock()
-                    .map_err(|_| io::Error::other("Terminal Services state poisoned"))?;
+                    .map_err(|_| io::Error::other("Operational record state poisoned"))?;
                 let state = slot
                     .as_mut()
                     .filter(|state| state.base == base)
-                    .ok_or_else(|| io::Error::other("Terminal Services state unavailable"))?;
+                    .ok_or_else(|| io::Error::other("Operational record state unavailable"))?;
                 state.snapshot.counters[index].status = Status::Open;
             }
             // SAFETY: fixed local channel/filter, opaque nonreused integer,
@@ -255,24 +311,20 @@ impl Live {
                     .map(|value| value as u32);
                 let mut slot = SLOT
                     .lock()
-                    .map_err(|_| io::Error::other("Terminal Services state poisoned"))?;
+                    .map_err(|_| io::Error::other("Operational record state poisoned"))?;
                 let state = slot
                     .as_mut()
                     .filter(|state| state.base == base)
-                    .ok_or_else(|| io::Error::other("Terminal Services state unavailable"))?;
+                    .ok_or_else(|| io::Error::other("Operational record state unavailable"))?;
                 let counter = &mut state.snapshot.counters[index];
                 if counter.status == Status::Open {
                     counter.status = Status::Failed(code);
                 }
             } else {
-                handles[index] = Some(Handle(handle));
+                *handle_slot = Some(Handle(handle));
             }
         }
-        Ok(Self {
-            registration,
-            _handles: handles,
-            signal,
-        })
+        Ok(live)
     }
 
     pub(crate) fn signal_handle(&self) -> HANDLE {
@@ -282,11 +334,11 @@ impl Live {
     pub(crate) fn sample(&self) -> io::Result<Snapshot> {
         let mut slot = SLOT
             .lock()
-            .map_err(|_| io::Error::other("Terminal Services state poisoned"))?;
+            .map_err(|_| io::Error::other("Operational record state poisoned"))?;
         let state = slot
             .as_mut()
             .filter(|state| state.base == self.registration.0)
-            .ok_or_else(|| io::Error::other("Terminal Services state unavailable"))?;
+            .ok_or_else(|| io::Error::other("Operational record state unavailable"))?;
         // SAFETY: owned live signal; callback and reset share this lock.
         if unsafe { ResetEvent(self.signal.0) } == 0 {
             state.snapshot = state.snapshot.interrupted();
@@ -301,26 +353,46 @@ impl Live {
         } {
             WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
             WAIT_FAILED => Err(io::Error::last_os_error()),
-            _ => Err(io::Error::other("unexpected Terminal Services wait result")),
+            _ => Err(io::Error::other(
+                "unexpected operational record wait result",
+            )),
         }
     }
 }
 
 pub(crate) fn run(seconds: u64) -> io::Result<()> {
-    let live = Live::open()?;
+    run_group(seconds, Group::Terminal)
+}
+
+pub(crate) fn run_admin(seconds: u64) -> io::Result<()> {
+    run_group(seconds, Group::Admin)
+}
+
+fn run_group(seconds: u64, group: Group) -> io::Result<()> {
+    let live = Live::open_mode(EvtSubscribeToFutureEvents, group)?;
+    if matches!(group, Group::Admin) && live.sample()?.complete_open(group) {
+        println!(
+            "{}",
+            crate::tr!(
+                "WinRM / WMI subscriptions open; coverage unknown.",
+                "Подписки WinRM / WMI открыты; покрытие неизвестно."
+            )
+        );
+        io::stdout().flush()?;
+    }
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < deadline {
         let _ = live.sample()?;
         live.wait(deadline.saturating_duration_since(Instant::now()))?;
     }
     let snapshot = live.sample()?;
-    println!("{}", snapshot.display());
-    if snapshot.complete_open() {
+    println!("{}", snapshot.display_group(group));
+    if snapshot.complete_open(group) {
         Ok(())
     } else {
         Err(io::Error::other(crate::tr!(
-            "Terminal Services subscription incomplete",
-            "Подписка Terminal Services неполная"
+            "Operational record subscriptions incomplete",
+            "Подписки на операционные записи неполные"
         )))
     }
 }
@@ -340,6 +412,7 @@ mod tests {
         state.snapshot.counters[0].status = Status::Open;
         state.snapshot.counters[1].status = Status::Open;
         assert!(!state.notify(100, EvtSubscribeActionDeliver, 1));
+        assert!(!state.notify(109, EvtSubscribeActionDeliver, 1));
         assert!(!state.notify(106, EvtSubscribeActionDeliver, 1));
         assert!(!state.notify(103, EvtSubscribeActionDeliver, 1));
         assert!(state.notify(102, EvtSubscribeActionDeliver, 1));
@@ -358,6 +431,12 @@ mod tests {
         assert!(state.notify(101, EvtSubscribeActionDeliver, 1));
         assert_eq!(state.snapshot.counters[0].status, Status::Failed(None));
         assert_eq!(state.snapshot.counters[0].count, u64::MAX);
+        let admin = KINDS.len();
+        state.snapshot.counters[admin].status = Status::Open;
+        assert!(state.notify(101 + admin, EvtSubscribeActionDeliver, 1));
+        assert_eq!(state.snapshot.counters[admin].count, 1);
+        assert_eq!(state.snapshot.counters[1].count, 1);
+        assert_eq!(state.snapshot.counters[admin + 1], Counter::default());
     }
 
     #[test]
@@ -368,29 +447,44 @@ mod tests {
             std::env::var("TRIVZOR_CI_TERMINAL_SAMPLE").as_deref(),
             Ok("1")
         );
-        // Test actual callback delivery from existing records only. The
-        // standard production constructor always uses future-only mode.
+        verify_existing(Group::Terminal);
+    }
+
+    #[test]
+    #[ignore = "read-only bounded hosted native replay fixture, not production replay"]
+    fn native_admin_subscription_delivery() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(std::env::var("TRIVZOR_CI_ADMIN_SAMPLE").as_deref(), Ok("1"));
+        verify_existing(Group::Admin);
+    }
+
+    fn verify_existing(group: Group) {
+        // Test actual callback delivery from existing records only.
         let deadline = Instant::now() + Duration::from_secs(8);
-        let expected = KINDS.map(|kind| match sample_kind(kind, deadline) {
-            Count::Exhausted(n) => n as u64,
-            Count::Bounded => 8,
-            other => panic!("read-only fixture sample unavailable: {other:?}"),
-        });
-        let live =
-            Live::open_mode(windows_sys::Win32::System::EventLog::EvtSubscribeStartAtOldestRecord)
-                .expect("native replay subscription");
+        let expected: Vec<u64> = group
+            .range()
+            .map(|index| match sample_kind(ALL_KINDS[index], deadline) {
+                Count::Exhausted(n) => n as u64,
+                Count::Bounded => 8,
+                other => panic!("read-only fixture sample unavailable: {other:?}"),
+            })
+            .collect();
+        let live = Live::open_mode(
+            windows_sys::Win32::System::EventLog::EvtSubscribeStartAtOldestRecord,
+            group,
+        )
+        .expect("native replay subscription");
         let deadline = Instant::now() + Duration::from_secs(10);
         let snapshot = loop {
             let sample = live.sample().expect("native replay counters");
             assert!(
-                sample.complete_open(),
+                sample.complete_open(group),
                 "native replay interrupted: {sample:?}"
             );
-            if sample
-                .counters
+            if sample.counters[group.range()]
                 .iter()
-                .zip(expected)
-                .all(|(counter, n)| counter.count >= n)
+                .zip(&expected)
+                .all(|(counter, n)| counter.count >= *n)
             {
                 break sample;
             }
@@ -402,23 +496,30 @@ mod tests {
                 .unwrap();
         };
         drop(live);
-        for (kind, (counter, n)) in KINDS
-            .into_iter()
-            .zip(snapshot.counters.into_iter().zip(expected))
-        {
+        for (index, n) in group.range().zip(expected) {
+            let kind = ALL_KINDS[index];
+            let counter = snapshot.counters[index];
             if n == 0 {
                 println!(
-                    "Terminal Services {}: INCONCLUSIVE (no existing v0 records at query)",
+                    "Operational record {}: INCONCLUSIVE (no existing v0 records at query)",
                     kind.id
                 );
             } else {
                 println!(
-                    "Terminal Services {}: native existing-record callback delivery >= {n}, observed {}",
+                    "Operational record {}: native existing-record callback delivery >= {n}, observed {}",
                     kind.id, counter.count
                 );
             }
         }
-        let future = Live::open().expect("future-only subscription reopen");
-        assert!(future.sample().unwrap().complete_open());
+        let future = Live::open_mode(EvtSubscribeToFutureEvents, group)
+            .expect("future-only subscription reopen");
+        assert!(future.sample().unwrap().complete_open(group));
+        let snapshot = future.sample().unwrap();
+        for index in Group::All
+            .range()
+            .filter(|index| !group.range().contains(index))
+        {
+            assert_eq!(snapshot.counters[index], Counter::default());
+        }
     }
 }

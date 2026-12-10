@@ -102,6 +102,7 @@ fn main() -> std::process::ExitCode {
     let sessions = args == ["sessions"];
     let smb_sessions = args == ["smb-sessions"];
     let terminal_history = args == ["sessions-history"];
+    let admin_history = args == ["admin-history"];
     let snapshot = args == ["snapshot"] || args == ["snapshot", "--counts-only"];
     #[cfg(all(windows, feature = "ci-privacy-probe"))]
     if args.first().is_some_and(|arg| arg == "privacy") {
@@ -131,6 +132,14 @@ fn main() -> std::process::ExitCode {
         } else {
             None
         };
+    let admin_seconds = if args.first().is_some_and(|arg| arg == "admin-watch") && args.len() == 2 {
+        args[1]
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=3600).contains(s))
+    } else {
+        None
+    };
     let seconds = if args.first().is_some_and(|arg| arg == "watch")
         && (args.len() == 2 || (args.len() == 3 && args[2] == "--counts-only"))
     {
@@ -148,14 +157,16 @@ fn main() -> std::process::ExitCode {
         && !sessions
         && !smb_sessions
         && !terminal_history
+        && !admin_history
+        && admin_seconds.is_none()
         && terminal_seconds.is_none()
         && seconds.is_none()
     {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1-3600 seconds> | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1–3600 секунд> | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -175,6 +186,10 @@ fn main() -> std::process::ExitCode {
             smb_sessions::run()
         } else if terminal_history {
             terminal_history::run()
+        } else if admin_history {
+            terminal_history::run_admin()
+        } else if let Some(seconds) = admin_seconds {
+            terminal_live::run_admin(seconds)
         } else if let Some(seconds) = terminal_seconds {
             terminal_live::run(seconds)
         } else if let Some(seconds) = seconds {

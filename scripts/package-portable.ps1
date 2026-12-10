@@ -176,6 +176,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
     & $unpackedCli --lang=en sessions-watch 1
     if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services subscription smoke failed' }
+    $adminHistory = @(& $unpackedCli --lang=ru admin-history)
+    if ($LASTEXITCODE -ne 0 -or -not ($adminHistory -match '^Записи WinRM / WMI')) { throw 'Packaged WinRM / WMI history smoke failed' }
+    $adminLive = @(& $unpackedCli --lang=en admin-watch 1)
+    if ($LASTEXITCODE -ne 0 -or @($adminLive | Where-Object { $_ -match '^.+ \((6|91|5858)\): \d+ \| subscription open$' }).Count -ne 3) { throw 'Packaged WinRM / WMI future-only smoke failed' }
+    Write-Output 'Extracted CLI: WinRM / WMI bounded history and future-only subscriptions.'
     & $unpackedCli --lang=en smb-sessions
     if ($LASTEXITCODE -ne 0) { throw 'Packaged SMB server session sample smoke failed' }
     & $unpackedCli sessions
