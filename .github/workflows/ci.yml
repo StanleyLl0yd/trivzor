@@ -127,6 +127,10 @@ jobs:
             throw "Security channel configuration oracle mismatch"
           }
           Write-Output "Event source: independent read-only SCM/channel comparison passed"
+      - name: Read-only administration prerequisite oracle
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./scripts/test-admin-health.ps1 -CliPath .\target\debug\trivzor.exe
       - name: Live subscription smoke
         shell: pwsh
         run: |
