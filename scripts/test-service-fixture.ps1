@@ -94,17 +94,46 @@ try {
     $ownershipPath = '"' + $exe + '" service --ci-ownership'
     & sc.exe config $name binPath= $ownershipPath
     if ($LASTEXITCODE -ne 0) { throw 'Owned fixture command change failed' }
-    function Invoke-OwnershipFixture($expectedExit, $expectedSpecific, $expectedMarker) {
+    function Invoke-OwnershipFixture($expectedExit, $expectedSpecific, $expectedMarker, [switch]$Preheld) {
         $config = Get-CimInstance Win32_Service -Filter "Name='$name'"
         if ($config.PathName -ne $ownershipPath -or $config.StartMode -ne 'Manual' -or $config.StartName -ne 'NT AUTHORITY\LocalService') {
             throw 'Unexpected ownership fixture path, startup or identity'
         }
-        & sc.exe start $name
-        if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture start failed' }
-        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
-        & sc.exe stop $name
-        if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture stop failed' }
-        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+        $held = $null
+        try {
+            if ($Preheld) {
+                $held = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            }
+            & sc.exe start $name
+            if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture start failed' }
+            $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
+            if ($expectedExit -eq 0) {
+                # Independent access attempt while the service owns the file.
+                $competing = $null
+                $sharingViolation = $false
+                try {
+                    $competing = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                } catch {
+                    $exception = $_.Exception
+                    while ($null -ne $exception) {
+                        if ($exception -is [IO.IOException] -and $exception.HResult -eq -2147024864) {
+                            $sharingViolation = $true
+                            break
+                        }
+                        $exception = $exception.InnerException
+                    }
+                } finally {
+                    if ($null -ne $competing) { $competing.Dispose() }
+                }
+                if (-not $sharingViolation) { throw 'Expected independent Win32 sharing violation during service ownership' }
+                Write-Output 'Running service excludes competing read/write open (Win32 32).'
+            }
+            & sc.exe stop $name
+            if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture stop failed' }
+            $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+        } finally {
+            if ($null -ne $held) { $held.Dispose() }
+        }
         $stopped = Get-CimInstance Win32_Service -Filter "Name='$name'"
         if ($stopped.ExitCode -ne $expectedExit -or $stopped.ServiceSpecificExitCode -ne $expectedSpecific -or [IO.File]::ReadAllText($marker, [Text.Encoding]::ASCII) -cne $expectedMarker) {
             throw "Ownership fixture outcome mismatch: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
@@ -117,7 +146,13 @@ try {
     Write-Output 'Same LocalService identity without fixture service SID: native access denied, administrator-owned marker unchanged.'
     & sc.exe sidtype $name unrestricted
     if ($LASTEXITCODE -ne 0) { throw 'Fixture service SID configuration failed' }
+    Invoke-OwnershipFixture 1066 8 "TRIVZOR-OWNERSHIP-0`n" -Preheld
+    Write-Output 'Preheld marker: service reports native sharing violation, marker unchanged.'
     Invoke-OwnershipFixture 0 0 "TRIVZOR-OWNERSHIP-1`n"
+    Invoke-OwnershipFixture 0 0 "TRIVZOR-OWNERSHIP-2`n"
+    Write-Output 'Orderly SCM restart reopened the marker and advanced the exact persisted state.'
+    Invoke-OwnershipFixture 1066 7 "TRIVZOR-OWNERSHIP-2`n"
+    Write-Output 'Unexpected terminal marker state rejected without mutation.'
     $afterAcl = Get-Acl -LiteralPath $marker
     if ($afterAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $adminSid.Value) { throw 'Protected marker ownership changed' }
     Write-Output 'Same LocalService identity with its fixture service SID: bounded marker read/write passed, administrator ownership retained. No Security or ETW rights granted.'
