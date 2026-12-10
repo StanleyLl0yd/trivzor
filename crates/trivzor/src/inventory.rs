@@ -61,28 +61,25 @@ struct Listener {
     pid: u32,
 }
 
-fn decode_port(raw: u32) -> io::Result<u16> {
-    if raw > u32::from(u16::MAX) {
-        return Err(io::Error::other("invalid local TCP port"));
-    }
-    Ok(u16::from_be(raw as u16))
+fn decode_port(raw: u32) -> u16 {
+    u16::from_be(raw as u16)
 }
 
 fn v4(row: MIB_TCPROW_OWNER_PID) -> io::Result<Listener> {
     if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
         return Err(io::Error::other("unexpected TCP listener state"));
     }
-    Ok(Listener { port: decode_port(row.dwLocalPort)?, scope: scope_v4(row.dwLocalAddr.to_ne_bytes()), pid: row.dwOwningPid })
+    Ok(Listener { port: decode_port(row.dwLocalPort), scope: scope_v4(row.dwLocalAddr.to_ne_bytes()), pid: row.dwOwningPid })
 }
 
 fn v6(row: MIB_TCP6ROW_OWNER_PID) -> io::Result<Listener> {
     if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
         return Err(io::Error::other("unexpected TCP listener state"));
     }
-    Ok(Listener { port: decode_port(row.dwLocalPort)?, scope: scope_v6(row.ucLocalAddr), pid: row.dwOwningPid })
+    Ok(Listener { port: decode_port(row.dwLocalPort), scope: scope_v6(row.ucLocalAddr), pid: row.dwOwningPid })
 }
 
-fn table(family: u32) -> io::Result<Vec<Listener>> {
+fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
     let mut bytes = 0u32;
     // SAFETY: null sizing request; local listener table only.
     let result = unsafe { GetExtendedTcpTable(ptr::null_mut(), &mut bytes, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
@@ -118,7 +115,7 @@ fn table(family: u32) -> io::Result<Vec<Listener>> {
         if !matches!(end, Some(n) if n <= returned) {
             return Err(io::Error::other("invalid TCP listener row count"));
         }
-        let mut rows = Vec::with_capacity(count);
+        let mut rows = Vec::new();
         for index in 0..count {
             // SAFETY: checked complete row range in initialized buffer; C integer-only structs.
             let row = unsafe {
@@ -129,7 +126,9 @@ fn table(family: u32) -> io::Result<Vec<Listener>> {
                     v6(ptr::read_unaligned(row.cast::<MIB_TCP6ROW_OWNER_PID>()))
                 }
             }?;
-            rows.push(row);
+            if ports.contains(&row.port) {
+                rows.push(row);
+            }
         }
         return Ok(rows);
     }
@@ -199,10 +198,9 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
             return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { Ok(counts) } else { Err(error) };
         }
         let end = entry.szExeFile.iter().position(|unit| *unit == 0).ok_or_else(|| io::Error::other("invalid process basename"))?;
-        if let Ok(name) = String::from_utf16(&entry.szExeFile[..end]) {
-            if let Some(index) = tool_index(&name) {
-                counts[index] += 1;
-            }
+        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+        if let Some(index) = tool_index(&name) {
+            counts[index] += 1;
         }
         // SAFETY: same live snapshot and entry.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
@@ -222,9 +220,10 @@ struct Inventory {
 
 impl Inventory {
     fn read() -> Self {
+        let ports = PORTS.map(|(_, port)| port);
         Self {
-            ipv4: table(u32::from(AF_INET)),
-            ipv6: table(u32::from(AF_INET6)),
+            ipv4: table(u32::from(AF_INET), &ports),
+            ipv6: table(u32::from(AF_INET6), &ports),
             tools: processes(),
             services: crate::source_health::inventory_services(),
         }
@@ -295,8 +294,8 @@ mod tests {
         assert_eq!(scope_v6(Ipv6Addr::LOCALHOST.octets()), Scope::Loopback);
         assert_eq!(scope_v6(Ipv6Addr::UNSPECIFIED.octets()), Scope::Wildcard);
         assert_eq!(scope_v6(Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets()), Scope::Loopback);
-        assert_eq!(decode_port(u32::from(3389u16.to_be())).unwrap(), 3389);
-        assert!(decode_port(u32::MAX).is_err());
+        assert_eq!(decode_port(u32::from(3389u16.to_be())), 3389);
+        assert_eq!(decode_port(0xabcd0000 | u32::from(3389u16.to_be())), 3389);
     }
 
     #[test]
@@ -306,9 +305,12 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             let pid = std::process::id();
             let matches = |rows: Vec<Listener>| rows.into_iter().any(|row| row.port == port && row.pid == pid && row.scope == Scope::Loopback);
-            assert!(matches(table(family).expect("native listener table")));
+            let selected = table(family, &[port]).expect("native listener table");
+            assert!(selected.iter().all(|row| row.port == port));
+            assert!(matches(selected));
+            assert!(table(family, &[]).expect("empty port selection").is_empty());
             drop(listener);
-            assert!(!matches(table(family).expect("native post-close listener table")));
+            assert!(!matches(table(family, &[port]).expect("native post-close listener table")));
         }
     }
 

@@ -309,7 +309,7 @@ impl InventoryServices {
         INVENTORY_SERVICES.into_iter().zip(self.0).map(|(name, result)| {
             let state = match result {
                 Ok(state) => state.label(),
-                Err(Some(SERVICE_NOT_FOUND)) => crate::tr!("not installed (Win32 1060)", "не установлена (Win32 1060)").into(),
+                Err(Some(SERVICE_NOT_FOUND)) => crate::tr!("service name not found (Win32 1060)", "имя службы не найдено (Win32 1060)").into(),
                 Err(code) => unavailable(code),
             };
             crate::trf!("{name} service (sample): {state}", "Служба {name} (снимок): {state}")
