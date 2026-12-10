@@ -62,6 +62,7 @@ try {
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage.FullName 'trivzor.exe')
     Copy-Item -LiteralPath $cliExe -Destination (Join-Path $stage.FullName 'trivzor-cli.exe')
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage.FullName 'LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
     Copy-Item -LiteralPath (Join-Path $root 'scripts/client-check.ps1') -Destination (Join-Path $stage.FullName 'CLIENT-CHECK.ps1')
 
