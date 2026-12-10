@@ -3,6 +3,8 @@
 
 #[cfg(windows)]
 mod dpi;
+#[cfg(windows)]
+mod dxgi_manifest;
 #[cfg(all(windows, test))]
 mod dxgi_probe;
 #[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
@@ -96,6 +98,7 @@ fn main() -> std::process::ExitCode {
     }
     let desktop = args.is_empty() || args == ["ui"];
     let health = args == ["health"];
+    let privacy_health = args == ["privacy-health"];
     let sessions = args == ["sessions"];
     let smb_sessions = args == ["smb-sessions"];
     let terminal_history = args == ["sessions-history"];
@@ -141,6 +144,7 @@ fn main() -> std::process::ExitCode {
     if !desktop
         && !snapshot
         && !health
+        && !privacy_health
         && !sessions
         && !smb_sessions
         && !terminal_history
@@ -150,8 +154,8 @@ fn main() -> std::process::ExitCode {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | smb-sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | sessions | smb-sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -163,6 +167,8 @@ fn main() -> std::process::ExitCode {
             ui::run()
         } else if health {
             health::run()
+        } else if privacy_health {
+            dxgi_manifest::run()
         } else if sessions {
             sessions::run()
         } else if smb_sessions {

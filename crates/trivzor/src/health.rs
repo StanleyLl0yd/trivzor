@@ -112,13 +112,14 @@ pub(crate) struct Snapshot {
     policies: [Result<Policy, Option<i32>>; 4],
     incomplete: bool,
     source: crate::source_health::Snapshot,
+    privacy: io::Result<crate::dxgi_manifest::Scope>,
 }
 
 impl Snapshot {
     pub(crate) fn display(&self) -> String {
         crate::trf!(
-            "System audit policy (startup snapshot):\r\n{}\r\n{}\r\n\r\nEvent source (startup snapshot):\r\n{}\r\nSource state is not event delivery or coverage.",
-            "Системная политика аудита (при запуске):\r\n{}\r\n{}\r\n\r\nИсточник событий (при запуске):\r\n{}\r\nСостояние источника не подтверждает доставку событий или покрытие.",
+            "System audit policy (startup snapshot):\r\n{}\r\n{}\r\n\r\nEvent source (startup snapshot):\r\n{}\r\nSource state is not event delivery or coverage.\r\n\r\n{}",
+            "Системная политика аудита (при запуске):\r\n{}\r\n{}\r\n\r\nИсточник событий (при запуске):\r\n{}\r\nСостояние источника не подтверждает доставку событий или покрытие.\r\n\r\n{}",
             self.lines().join("\r\n"),
             if self.incomplete {
                 crate::tr!(
@@ -131,7 +132,8 @@ impl Snapshot {
                     "Политика прочитана; действующая политика и доставка событий неизвестны."
                 )
             },
-            self.source.lines().join("\r\n")
+            self.source.lines().join("\r\n"),
+            crate::dxgi_manifest::health_display(&self.privacy)
         )
     }
 }
@@ -175,6 +177,7 @@ pub(crate) fn snapshot() -> Snapshot {
         policies,
         incomplete,
         source: crate::source_health::snapshot(),
+        privacy: crate::dxgi_manifest::scope(),
     }
 }
 
@@ -196,6 +199,10 @@ pub(crate) fn run() -> io::Result<()> {
             "Policy and source availability are not detection coverage. No settings changed.",
             "Доступность политики и источника не означает подтверждённое покрытие. Настройки не изменены."
         )
+    );
+    println!(
+        "{}",
+        crate::dxgi_manifest::health_display(&snapshot.privacy)
     );
     if snapshot.incomplete {
         return Err(io::Error::other(crate::tr!(
