@@ -15,6 +15,9 @@ const SENSOR_FAILURE: u32 = 2;
 const INTERVAL_INCOMPLETE: u32 = 3;
 const STATUS_FAILURE: u32 = 4;
 const CALLBACK_PANIC: u32 = 5;
+const OWNERSHIP_DENIED: u32 = 6;
+const OWNERSHIP_FAILURE: u32 = 7;
+static OWNERSHIP_MODE: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 // Serialize SCM status reports; the final STOPPED report consumes the handle.
 static STATUS_HANDLE: Mutex<usize> = Mutex::new(0);
@@ -138,6 +141,65 @@ fn serve() -> io::Result<u32> {
     Ok(outcome)
 }
 
+fn ownership_marker() -> u32 {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    const BEFORE: &[u8] = b"TRIVZOR-OWNERSHIP-0\n";
+    const AFTER: &[u8] = b"TRIVZOR-OWNERSHIP-1\n";
+    let Ok(exe) = std::env::current_exe() else {
+        return OWNERSHIP_FAILURE;
+    };
+    let Some(stage) = exe.parent() else {
+        return OWNERSHIP_FAILURE;
+    };
+    let Some(nonce) = stage
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("TrivzorM0Fixture-"))
+    else {
+        return OWNERSHIP_FAILURE;
+    };
+    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return OWNERSHIP_FAILURE;
+    }
+    // Only the precreated administrator-owned fixture marker, never create
+    // or replace a file or accept a path from service arguments or IPC.
+    let marker = stage.join("ownership").join("marker.txt");
+    let mut file = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(marker)
+    {
+        Ok(file) => file,
+        Err(error) if error.raw_os_error() == Some(5) => return OWNERSHIP_DENIED,
+        Err(_) => return OWNERSHIP_FAILURE,
+    };
+    let mut bytes = [0; BEFORE.len()];
+    let result = (|| -> io::Result<()> {
+        if file.metadata()?.len() != BEFORE.len() as u64 {
+            return Err(io::Error::other("unexpected fixture marker length"));
+        }
+        file.read_exact(&mut bytes)?;
+        if bytes != BEFORE {
+            return Err(io::Error::other("unexpected fixture marker contents"));
+        }
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(AFTER)?;
+        file.sync_all()
+    })();
+    if result.is_ok() { 0 } else { OWNERSHIP_FAILURE }
+}
+
+fn serve_ownership() -> io::Result<u32> {
+    report(SERVICE_START_PENDING, 0)?;
+    let outcome = ownership_marker();
+    report(SERVICE_RUNNING, 0)?;
+    while !STOP.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(outcome)
+}
+
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let name = wide(NAME);
     // SAFETY: static handler, no borrowed context, valid NUL-terminated name.
@@ -151,7 +213,13 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     } else {
         return;
     }
-    let outcome = match std::panic::catch_unwind(serve) {
+    let outcome = match std::panic::catch_unwind(|| {
+        if OWNERSHIP_MODE.load(Ordering::Acquire) {
+            serve_ownership()
+        } else {
+            serve()
+        }
+    }) {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) => STATUS_FAILURE,
         Err(_) => CALLBACK_PANIC,
@@ -163,7 +231,8 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
 }
 
-pub(crate) fn run() -> io::Result<()> {
+pub(crate) fn run(ownership: bool) -> io::Result<()> {
+    OWNERSHIP_MODE.store(ownership, Ordering::Release);
     let mut name = wide(NAME);
     let table = [
         SERVICE_TABLE_ENTRYW {

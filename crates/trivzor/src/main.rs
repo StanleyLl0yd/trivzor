@@ -87,8 +87,8 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     #[cfg(all(windows, feature = "ci-service-fixture"))]
-    if args == ["service", "--ci-fixture"] {
-        return match service::run() {
+    if args == ["service", "--ci-fixture"] || args == ["service", "--ci-ownership"] {
+        return match service::run(args[1] == "--ci-ownership") {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Service fixture incomplete: {error}");

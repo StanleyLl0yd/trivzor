@@ -14,6 +14,8 @@ cargo build --locked -p trivzor --features ci-service-fixture --target-dir $targ
 if ($LASTEXITCODE -ne 0) { throw 'Service fixture build failed' }
 $normal = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('service', '--ci-fixture') -NoNewWindow -Wait -PassThru
 if ($normal.ExitCode -ne 1) { throw 'Default portable binary accepts experimental service command' }
+$normalOwnership = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('service', '--ci-ownership') -NoNewWindow -Wait -PassThru
+if ($normalOwnership.ExitCode -ne 1) { throw 'Default portable binary accepts experimental ownership command' }
 $stage = Join-Path $env:ProgramData ("TrivzorM0Fixture-" + [guid]::NewGuid().ToString('N'))
 $created = $false
 $controller = $null
@@ -53,6 +55,72 @@ try {
     } else {
         throw "Unexpected service outcome: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
     }
+
+    # The marker is created by the administrator, not by LocalService.
+    # No generic LocalService ACL or ownership of the protected data.
+    $serviceSid = ([System.Security.Principal.NTAccount]::new('NT SERVICE', $name)).Translate([System.Security.Principal.SecurityIdentifier])
+    $systemSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+    $adminSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    if ($serviceSid.Value -notmatch '^S-1-5-80-(\d+-){4}\d+$') { throw 'Unexpected fixture service SID' }
+    $data = Join-Path $stage 'ownership'
+    $null = New-Item -ItemType Directory -Path $data
+    $marker = Join-Path $data 'marker.txt'
+    [IO.File]::WriteAllText($marker, "TRIVZOR-OWNERSHIP-0`n", [Text.Encoding]::ASCII)
+
+    function Protect-FixturePath($path, $serviceRights) {
+        $acl = Get-Acl -LiteralPath $path
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($rule in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) {
+            $acl.RemoveAccessRuleSpecific($rule)
+        }
+        foreach ($sid in @($systemSid, $adminSid)) {
+            $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, [System.Security.AccessControl.FileSystemRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow))
+        }
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($serviceSid, $serviceRights, [System.Security.AccessControl.AccessControlType]::Allow))
+        $acl.SetOwner($adminSid)
+        Set-Acl -LiteralPath $path -AclObject $acl
+        $actual = Get-Acl -LiteralPath $path
+        $rules = @($actual.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+        if (-not $actual.AreAccessRulesProtected -or $actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $adminSid.Value -or $rules.Count -ne 3) { throw 'Unexpected fixture owner or DACL' }
+        foreach ($sid in @($systemSid, $adminSid, $serviceSid)) {
+            $rule = @($rules | Where-Object { $_.IdentityReference.Value -eq $sid.Value })
+            $expected = if ($sid.Value -eq $serviceSid.Value) { $serviceRights -bor [System.Security.AccessControl.FileSystemRights]::Synchronize } else { [System.Security.AccessControl.FileSystemRights]::FullControl }
+            if ($rule.Count -ne 1 -or $rule[0].IsInherited -or $rule[0].AccessControlType -ne 'Allow' -or $rule[0].FileSystemRights -ne $expected -or $rule[0].InheritanceFlags -ne 'None' -or $rule[0].PropagationFlags -ne 'None') { throw 'Unexpected fixture DACL entry' }
+        }
+    }
+    Protect-FixturePath $marker ([System.Security.AccessControl.FileSystemRights]::Read -bor [System.Security.AccessControl.FileSystemRights]::Write)
+    Protect-FixturePath $data ([System.Security.AccessControl.FileSystemRights]::ReadAndExecute)
+
+    $ownershipPath = '"' + $exe + '" service --ci-ownership'
+    & sc.exe config $name binPath= $ownershipPath
+    if ($LASTEXITCODE -ne 0) { throw 'Owned fixture command change failed' }
+    function Invoke-OwnershipFixture($expectedExit, $expectedSpecific, $expectedMarker) {
+        $config = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if ($config.PathName -ne $ownershipPath -or $config.StartMode -ne 'Manual' -or $config.StartName -ne 'NT AUTHORITY\LocalService') {
+            throw 'Unexpected ownership fixture path, startup or identity'
+        }
+        & sc.exe start $name
+        if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture start failed' }
+        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
+        & sc.exe stop $name
+        if ($LASTEXITCODE -ne 0) { throw 'Ownership fixture stop failed' }
+        $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+        $stopped = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if ($stopped.ExitCode -ne $expectedExit -or $stopped.ServiceSpecificExitCode -ne $expectedSpecific -or [IO.File]::ReadAllText($marker, [Text.Encoding]::ASCII) -cne $expectedMarker) {
+            throw "Ownership fixture outcome mismatch: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
+        }
+    }
+
+    & sc.exe sidtype $name none
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture SID negative-control configuration failed' }
+    Invoke-OwnershipFixture 1066 6 "TRIVZOR-OWNERSHIP-0`n"
+    Write-Output 'Same LocalService identity without fixture service SID: native access denied, administrator-owned marker unchanged.'
+    & sc.exe sidtype $name unrestricted
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture service SID configuration failed' }
+    Invoke-OwnershipFixture 0 0 "TRIVZOR-OWNERSHIP-1`n"
+    $afterAcl = Get-Acl -LiteralPath $marker
+    if ($afterAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $adminSid.Value) { throw 'Protected marker ownership changed' }
+    Write-Output 'Same LocalService identity with its fixture service SID: bounded marker read/write passed, administrator ownership retained. No Security or ETW rights granted.'
 } finally {
     if ($controller) { $controller.Dispose() }
     if ($created) {
