@@ -312,7 +312,7 @@ impl InventoryServices {
                 Err(Some(SERVICE_NOT_FOUND)) => crate::tr!("service name not found (Win32 1060)", "имя службы не найдено (Win32 1060)").into(),
                 Err(code) => unavailable(code),
             };
-            crate::trf!("{name} service (sample): {state}", "Служба {name} (снимок): {state}")
+            crate::trf!("Inventory {name} service (sample): {state}", "Инвентаризация: служба {name} (снимок): {state}")
         }).collect::<Vec<_>>().join("\r\n")
     }
 }
