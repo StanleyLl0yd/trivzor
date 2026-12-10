@@ -88,21 +88,34 @@ foreach ($probe in $probes) {
             Write-Output "probe=$($probe.Name) result=timeout"
             continue
         }
-        $result = if ($process.ExitCode -eq 0) { 'completed' } else { 'incomplete' }
-        Write-Output "probe=$($probe.Name) result=$result exit=$($process.ExitCode)"
         # Only exact allowlisted aggregate rows; never forward raw stderr,
         # record IDs, raw XML, paths, account names or unexpected stdout.
+        $rows = @()
         if ($stdout.Result.Length -le 65536) {
             foreach ($line in ($stdout.Result -split '\r?\n')) {
                 if ($line.Length -gt 256) { continue }
                 foreach ($pattern in $probe.Patterns) {
                     if ($line -cmatch $pattern) {
-                        Write-Output "  $line"
+                        $rows += $line
                         break
                     }
                 }
             }
         }
+        $minimumRows = switch ($probe.Name) {
+            'health' { 7 }
+            'admin-health' { 9 }
+            'privacy-health' { 2 }
+            'sessions-history' { 5 }
+            'admin-history' { 3 }
+            'snapshot' { 2 }
+            'sessions-watch' { 5 }
+            'admin-watch' { 3 }
+            default { 1 }
+        }
+        $result = if ($process.ExitCode -eq 0 -and $rows.Count -ge $minimumRows) { 'completed' } else { 'incomplete' }
+        Write-Output "probe=$($probe.Name) result=$result exit=$($process.ExitCode)"
+        foreach ($row in $rows) { Write-Output "  $row" }
     } catch {
         Write-Output "probe=$($probe.Name) result=unavailable"
     } finally {

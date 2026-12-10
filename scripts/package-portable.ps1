@@ -210,10 +210,14 @@ try {
     )) {
         if ($clientReport -cnotcontains $expectedRow) { throw 'Client check missing expected provenance or limitation' }
     }
-    if (@($clientReport | Where-Object { $_ -match '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service (sample):' }).Count -ne 5 -or
-        @($clientReport | Where-Object { $_ -match '^  Microsoft-Windows-.+ channel (sample):' }).Count -ne 4 -or
-        @($clientReport | Where-Object { $_ -match '^  .+ ((6|91|5858|1149|21|23|24|25)): d+ | subscription open$' }).Count -ne 8 -or
-        @($clientReport | Where-Object { $_ -match '^  live interval ended; examined=d+ observations=d+; rejected=d+; pending at cutoff=d+; coverage unknown$' }).Count -ne 1) {
+    if (@($clientReport | Where-Object { $_ -cmatch '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\):' }).Count -ne 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Microsoft-Windows-.+ channel \(sample\):' }).Count -ne 4 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): (?:[0-7]|8\+)$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }
     Write-Output 'Extracted client check: all eleven bounded probes, provenance, fixed aggregate rows and coverage limitations verified.'
