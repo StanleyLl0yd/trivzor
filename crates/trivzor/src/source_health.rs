@@ -301,6 +301,23 @@ const INVENTORY_SERVICES: [&str; 11] = [
 pub(crate) struct InventoryServices([Result<ServiceState, Option<i32>>; INVENTORY_SERVICES.len()]);
 
 impl InventoryServices {
+    pub(crate) fn overview(&self) -> String {
+        let running = INVENTORY_SERVICES.into_iter().zip(self.0)
+            .filter_map(|(name, result)| matches!(result, Ok(ServiceState::Running)).then_some(name))
+            .collect::<Vec<_>>();
+        let names = if running.is_empty() {
+            crate::tr!("none in sample", "нет в выборке").into()
+        } else {
+            running.join(", ")
+        };
+        let limitation = if self.incomplete() {
+            crate::tr!("; some states unknown", "; часть состояний неизвестна")
+        } else {
+            ""
+        };
+        crate::trf!("Running fixed service names: {names}{limitation}", "Работающие службы из списка: {names}{limitation}")
+    }
+
     pub(crate) fn incomplete(&self) -> bool {
         self.0.iter().any(|result| !matches!(result, Ok(state) if !matches!(state, ServiceState::Unknown(_))) && !matches!(result, Err(Some(SERVICE_NOT_FOUND))))
     }

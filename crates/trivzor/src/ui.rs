@@ -1492,19 +1492,19 @@ impl ActivityView {
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
                 let mut text = crate::trf!(
-                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\n{}\r\n\r\nCAMERA / MICROPHONE (current-user Windows records)\r\n",
-                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\n{}\r\n\r\nКАМЕРА И МИКРОФОН (записи Windows текущего пользователя)\r\n",
-                    self.health_events[0],
-                    self.health_events[1],
-                    self.health_events[2],
-                    self.health_events[3],
+                    "MONITOR STATUS\r\nPortable, read-only. No installed service.\r\nCoverage: unknown. Screen capture and keyboard interception: not monitored.\r\nNo observations does not mean no activity.\r\n\r\nREMOTE SESSIONS (last samples)\r\n{}\r\n\r\n{}\r\n\r\nCAMERA / MICROPHONE (current-user Windows records)\r\n",
+                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nPortable, только чтение. Служба не установлена.\r\nПокрытие неизвестно. Захват экрана и перехват клавиатуры не отслеживаются.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ (последние выборки)\r\n{}\r\n\r\n{}\r\n\r\nКАМЕРА И МИКРОФОН (записи Windows текущего пользователя)\r\n",
                     self.session_status,
                     self.smb_status
                 );
-                text.push_str(&self.consent_status);
+                text.push_str(self.consent_status.overview());
                 text.push_str(crate::tr!("\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n", "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"));
-                text.push_str(&self.inventory_status);
-                text.push_str(crate::tr!("\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n", "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"));
+                text.push_str(self.inventory_status.overview());
+                text.push_str(&crate::trf!(
+                    "\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                    "\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
+                    self.health_events[0], self.health_events[1], self.health_events[2], self.health_events[3]
+                ));
                 if self.recent.is_empty() {
                     text.push_str(crate::tr!(
                         "No live observations yet; coverage is not established.\r\n",
@@ -2187,6 +2187,31 @@ pub(crate) fn assert_native_recovery(
 mod tests {
     use super::*;
     use trivzor_core::{AuditOutcome, EndpointHint, SourceHint};
+
+    #[test]
+    fn overview_uses_cached_compact_samples_and_keeps_details() {
+        let mut view = ActivityView::new("Security fixture".into());
+        view.consent_status = crate::localized!("Detailed camera sentinel", "Подробная камера")
+            .with_overview(|| crate::tr!("Camera summary", "Кратко: камера").into());
+        view.inventory_status = crate::localized!("Detailed inventory sentinel", "Подробная инвентаризация")
+            .with_overview(|| crate::tr!("Inventory summary", "Кратко: инвентаризация").into());
+        let overview = view.page_text(Page::Overview);
+        assert!(overview.contains("Camera summary"));
+        assert!(overview.contains("Inventory summary"));
+        assert!(overview.contains("Screen capture and keyboard interception: not monitored."));
+        assert!(!overview.contains("Detailed camera sentinel"));
+        assert!(!overview.contains("Detailed inventory sentinel"));
+        let coverage = view.page_text(Page::Coverage);
+        assert!(coverage.contains("Detailed camera sentinel"));
+        assert!(coverage.contains("Detailed inventory sentinel"));
+        crate::localization::initialize(Some(crate::localization::Language::Russian));
+        assert!(view.page_text(Page::Overview).contains("Кратко: камера"));
+        assert!(view.page_text(Page::Coverage).contains("Подробная камера"));
+        crate::localization::initialize(Some(crate::localization::Language::English));
+        view.consent_status = SessionKind::Consent.pending();
+        assert!(view.page_text(Page::Overview).contains("pending"));
+        assert!(!view.page_text(Page::Overview).contains("Camera summary"));
+    }
 
     #[test]
     fn session_refresh_coalesces_hints_and_stops_after_timeout() {

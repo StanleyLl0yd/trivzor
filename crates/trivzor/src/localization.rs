@@ -76,6 +76,7 @@ fn with_language<T>(language: Language, render: impl FnOnce() -> T) -> T {
 pub(crate) struct Localized {
     english: String,
     russian: String,
+    overview: Option<(String, String)>,
 }
 
 #[cfg(windows)]
@@ -84,6 +85,23 @@ impl Localized {
         Self {
             english: with_language(Language::English, &render),
             russian: with_language(Language::Russian, render),
+            overview: None,
+        }
+    }
+
+    pub(crate) fn with_overview(mut self, render: impl Fn() -> String) -> Self {
+        self.overview = Some((
+            with_language(Language::English, &render),
+            with_language(Language::Russian, render),
+        ));
+        self
+    }
+
+    pub(crate) fn overview(&self) -> &str {
+        match (&self.overview, current()) {
+            (Some((english, _)), Language::English) => english,
+            (Some((_, russian)), Language::Russian) => russian,
+            (None, _) => self.text(),
         }
     }
 
@@ -117,6 +135,7 @@ impl From<&str> for Localized {
         Self {
             english: value.into(),
             russian: value.into(),
+            overview: None,
         }
     }
 }

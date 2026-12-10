@@ -195,6 +195,10 @@ impl Sample {
     }
 
     fn display(&self, title: &str) -> String {
+        self.display_rows(title, MAX_SHOWN)
+    }
+
+    fn display_rows(&self, title: &str, limit: usize) -> String {
         let state = if self.incomplete {
             crate::tr!("partial or unavailable", "неполная выборка или недоступно")
         } else if self.present {
@@ -207,7 +211,7 @@ impl Sample {
             "{title}: {state}; записи без окончания={}, завершённые={}, некорректные={}\r\n",
             self.open, self.ended, self.invalid
         );
-        for (name, usage) in &self.rows {
+        for (name, usage) in self.rows.iter().take(limit) {
             let row = match usage {
                 Usage::Open(start) => crate::trf!(
                     "{name}: Windows start {}, stop=0 (may be stale)",
@@ -219,8 +223,11 @@ impl Sample {
             };
             let _ = write!(text, "{row}\r\n");
         }
-        if self.open + self.ended > self.rows.len() {
-            text.push_str(crate::tr!("Up to six recent records shown.\r\n", "Показано до шести последних записей.\r\n"));
+        if self.open + self.ended > self.rows.len().min(limit) {
+            text.push_str(crate::tr!(
+                "Additional records omitted from this view.\r\n",
+                "Дополнительные записи не показаны в этом разделе.\r\n"
+            ));
         }
         text
     }
@@ -237,6 +244,17 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
             microphone.display(crate::tr!("Microphone", "Микрофон")),
             crate::tr!("Windows ConsentStore records for the current user; not proof of recording or current use. Coverage unknown.",
                 "Записи Windows ConsentStore текущего пользователя; не доказательство записи или текущего использования. Покрытие неизвестно."))
+    })
+    .with_overview(|| {
+        format!(
+            "{}{}{}",
+            camera.display_rows(crate::tr!("Camera", "Камера"), 1),
+            microphone.display_rows(crate::tr!("Microphone", "Микрофон"), 1),
+            crate::tr!(
+                "Windows usage records; may be stale or incomplete. Not proof of current use or recording.",
+                "Записи Windows; могут быть устаревшими или неполными. Не доказательство текущего использования или записи."
+            )
+        )
     })
 }
 

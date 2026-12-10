@@ -7,6 +7,7 @@
 - Read-only administration prerequisites, privacy manifest health and eleven-probe client report.
 - Candidate camera and microphone Windows usage records in Overview, refreshed while portable UI is open; client validation pending.
 - Candidate local TCP listener, service and known-tool name inventory, publisher unverified; native verification pending.
+- Candidate concise unified Overview with explicit coverage gaps and detailed cached evidence in Coverage & Health.
 - PolyForm Noncommercial 1.0.0 license and portable-first preview plan.
 - No public release yet. Screen capture and keyboard interception remain unverified; no production installed mode or active response.
 
