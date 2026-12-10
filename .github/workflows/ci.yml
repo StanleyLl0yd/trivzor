@@ -131,6 +131,9 @@ jobs:
         if: runner.environment == 'github-hosted'
         shell: pwsh
         run: ./scripts/test-admin-health.ps1 -CliPath .\target\debug\trivzor.exe
+      - name: Read-only remote inventory oracle
+        shell: pwsh
+        run: ./scripts/test-remote-inventory.ps1 -CliPath .\target\debug\trivzor.exe
       - name: Live subscription smoke
         shell: pwsh
         run: |
