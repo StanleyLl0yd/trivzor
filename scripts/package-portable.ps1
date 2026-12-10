@@ -172,6 +172,14 @@ try {
         throw 'Packaged Russian administration prerequisite presentation failed'
     }
     Write-Output 'Extracted CLI: nine read-only administration prerequisite states in English and Russian.'
+    $consent = @(& $unpackedCli --lang=en consent-health)
+    $consentExit = $LASTEXITCODE
+    if ($consentExit -notin @(0,1) -or
+        @($consent | Where-Object { $_ -cmatch '^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2 -or
+        $consent -cnotcontains 'ConsentStore records only; coverage unknown.') {
+        throw 'Packaged ConsentStore aggregate contract failed'
+    }
+    Write-Output 'Extracted CLI: bounded ConsentStore aggregate contract; actual device use not established.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
         throw 'Packaged read-only DXGI metadata health failed'

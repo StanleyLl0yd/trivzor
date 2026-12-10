@@ -1287,6 +1287,7 @@ struct ActivityView {
     admin_status: Localized,
     session_status: Localized,
     smb_status: Localized,
+    consent_status: Localized,
     session_notification_status: Localized,
     startup_history: Localized,
     terminal_history: Localized,
@@ -1319,6 +1320,7 @@ impl ActivityView {
                 "RDP-сеансы: проверка локальных данных…"
             ),
             smb_status: SessionKind::Smb.checking(),
+            consent_status: SessionKind::Consent.checking(),
             session_notification_status: crate::localized!(
                 "WTS refresh notifications: not registered.",
                 "Уведомления WTS: не зарегистрированы."
@@ -1447,7 +1449,7 @@ impl ActivityView {
             self.terminal_live.display(),
             self.rejected
         );
-        format!("{base}\r\n\r\n{}", self.admin_status)
+        format!("{base}\r\n\r\n{}\r\n\r\n{}", self.admin_status, self.consent_status)
     }
 
     fn activity_text(&self) -> String {
@@ -1488,8 +1490,8 @@ impl ActivityView {
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
                 let mut text = crate::trf!(
-                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\n{}\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
-                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\n{}\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
+                    "MONITOR STATUS\r\nTemporary read-only monitoring. No installed service.\r\nCoverage: unknown. No observations does not mean no activity.\r\nProfile controls and 24-hour timeline unavailable in this preview.\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nREMOTE SESSIONS\r\n{}\r\n\r\n{}\r\n\r\nCAMERA / MICROPHONE (current-user Windows records)\r\n",
+                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nВременный мониторинг в режиме чтения. Служба не установлена.\r\nПокрытие неизвестно. Отсутствие наблюдений не означает отсутствие активности.\r\nНастройки профиля и шкала за 24 часа пока недоступны.\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ\r\n{}\r\n\r\n{}\r\n\r\nКАМЕРА И МИКРОФОН (записи Windows текущего пользователя)\r\n",
                     self.health_events[0],
                     self.health_events[1],
                     self.health_events[2],
@@ -1497,6 +1499,8 @@ impl ActivityView {
                     self.session_status,
                     self.smb_status
                 );
+                text.push_str(&self.consent_status);
+                text.push_str(crate::tr!("\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n", "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"));
                 if self.recent.is_empty() {
                     text.push_str(crate::tr!(
                         "No live observations yet; coverage is not established.\r\n",
@@ -1577,6 +1581,7 @@ fn poll_check(
 enum SessionKind {
     Rdp,
     Smb,
+    Consent,
 }
 
 impl SessionKind {
@@ -1584,6 +1589,7 @@ impl SessionKind {
         match self {
             Self::Rdp => crate::tr!("RDP sessions", "RDP-сеансы"),
             Self::Smb => crate::tr!("SMB server sessions", "Сеансы SMB-сервера"),
+            Self::Consent => crate::tr!("Camera and microphone records", "Записи камеры и микрофона"),
         }
     }
 
@@ -1591,6 +1597,7 @@ impl SessionKind {
         match self {
             Self::Rdp => crate::sessions::sample_display,
             Self::Smb => crate::smb_sessions::sample_display,
+            Self::Consent => crate::consent::sample_display,
         }
     }
 
@@ -1797,6 +1804,8 @@ pub(crate) fn run() -> io::Result<()> {
     };
     let mut sessions = SessionRefresh::new(Instant::now(), SessionKind::Rdp);
     let mut smb = SessionRefresh::new(Instant::now(), SessionKind::Smb);
+    let mut consent = SessionRefresh::new(Instant::now(), SessionKind::Consent);
+    let mut consent_due = Instant::now();
     sessions.poll(Instant::now(), &mut view.session_status);
     smb.poll(Instant::now(), &mut view.smb_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
@@ -1941,6 +1950,12 @@ pub(crate) fn run() -> io::Result<()> {
         }
         dirty |= sessions.poll(Instant::now(), &mut view.session_status);
         dirty |= smb.poll(Instant::now(), &mut view.smb_status);
+        let now = Instant::now();
+        if now >= consent_due {
+            consent.hint();
+            consent_due = now + Duration::from_secs(10);
+        }
+        dirty |= consent.poll(now, &mut view.consent_status);
         if TRAY_OPEN.replace(false) && view.tray_available {
             window.restore();
         }
@@ -1994,6 +2009,7 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             2000
         };
+        let base_timeout = if consent.disabled { base_timeout } else { base_timeout.min(2000) };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)

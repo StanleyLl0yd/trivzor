@@ -1,0 +1,275 @@
+//! Current-user Windows capability usage records; not device capture.
+use crate::snapshot::wide;
+use std::fmt::Write as _;
+use std::{io, ptr};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME, SYSTEMTIME};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_QWORD, RegCloseKey, RegEnumKeyExW,
+    RegGetValueW, RegOpenKeyExW,
+};
+use windows_sys::Win32::System::Time::FileTimeToSystemTime;
+
+const ROOT: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
+const LIMIT: u32 = 128;
+const MAX_SHOWN: usize = 6;
+const MAX_FILETIME: u64 = 2_650_467_743_999_999_999; // End of year 9999.
+const START: &str = "LastUsedTimeStart";
+const STOP: &str = "LastUsedTimeStop";
+
+struct Key(HKEY);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        // SAFETY: owned key returned by RegOpenKeyExW, not the predefined root.
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
+fn open(parent: HKEY, name: &str) -> io::Result<Option<Key>> {
+    let name = wide(name);
+    let mut key = ptr::null_mut();
+    // SAFETY: live parent, NUL-terminated name and writable key; read only.
+    let status = unsafe { RegOpenKeyExW(parent, name.as_ptr(), 0, KEY_READ, &mut key) };
+    match status {
+        ERROR_FILE_NOT_FOUND => Ok(None),
+        ERROR_SUCCESS if !key.is_null() => Ok(Some(Key(key))),
+        ERROR_SUCCESS => Err(io::Error::other("missing registry handle")),
+        other => Err(io::Error::from_raw_os_error(other as i32)),
+    }
+}
+
+fn value(key: &Key, name: &str) -> io::Result<Option<u64>> {
+    let name = wide(name);
+    let mut number = 0u64;
+    let mut size = 8u32;
+    // SAFETY: owned key, fixed value name, exact bounded QWORD output.
+    let status = unsafe {
+        RegGetValueW(key.0, ptr::null(), name.as_ptr(), RRF_RT_REG_QWORD, ptr::null_mut(),
+            (&mut number as *mut u64).cast(), &mut size)
+    };
+    match status {
+        ERROR_FILE_NOT_FOUND => Ok(None),
+        ERROR_SUCCESS if size == 8 => Ok(Some(number)),
+        ERROR_SUCCESS => Err(io::Error::other("invalid QWORD size")),
+        other => Err(io::Error::from_raw_os_error(other as i32)),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Usage {
+    None,
+    Open(u64),
+    Ended(u64, u64),
+    Invalid,
+}
+
+fn classify(start: Option<u64>, stop: Option<u64>) -> Usage {
+    match (start, stop) {
+        (None | Some(0), None | Some(0)) => Usage::None,
+        (Some(a), Some(0)) if (1..=MAX_FILETIME).contains(&a) => Usage::Open(a),
+        (Some(a), Some(b)) if (1..=MAX_FILETIME).contains(&a) && (a..=MAX_FILETIME).contains(&b) => Usage::Ended(a, b),
+        _ => Usage::Invalid,
+    }
+}
+
+fn label(name: &str, desktop: bool) -> Option<String> {
+    let name = if desktop { name.rsplit('#').next()? } else { name };
+    if name.is_empty() || name.len() > 255 || name.contains(['\\', '/', ':', '#'])
+        || name.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+fn utc(value: u64) -> String {
+    let file = FILETIME { dwLowDateTime: value as u32, dwHighDateTime: (value >> 32) as u32 };
+    let mut time = SYSTEMTIME::default();
+    // SAFETY: initialized FILETIME and writable SYSTEMTIME; no time-zone conversion.
+    if unsafe { FileTimeToSystemTime(&file, &mut time) } == 0 {
+        return crate::tr!("unknown time", "неизвестное время").into();
+    }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC", time.wYear, time.wMonth, time.wDay,
+        time.wHour, time.wMinute, time.wSecond)
+}
+
+#[derive(Default)]
+struct Sample {
+    present: bool,
+    incomplete: bool,
+    open: usize,
+    ended: usize,
+    invalid: usize,
+    rows: Vec<(String, Usage)>,
+}
+
+impl Sample {
+    fn record(&mut self, key: &Key, name: &str, desktop: bool) {
+        // Re-read both values to reject a detected concurrent update.
+        let pair = || Ok::<_, io::Error>((value(key, START)?, value(key, STOP)?));
+        let usage = match (pair(), pair()) {
+            (Ok(a), Ok(b)) if a == b => classify(a.0, a.1),
+            _ => Usage::Invalid,
+        };
+        match usage {
+            Usage::None => return,
+            Usage::Invalid => {
+                self.invalid += 1;
+                self.incomplete = true;
+                return;
+            }
+            Usage::Open(_) => self.open += 1,
+            Usage::Ended(_, _) => self.ended += 1,
+        }
+        let Some(name) = label(name, desktop) else {
+            self.invalid += 1;
+            self.incomplete = true;
+            return;
+        };
+        self.rows.push((name, usage));
+    }
+
+    fn enumerate(&mut self, root: &Key, desktop: bool) {
+        for index in 0..=LIMIT {
+            let mut buffer = [0u16; 256];
+            let mut length = buffer.len() as u32;
+            // SAFETY: owned key, writable bounded UTF-16 buffer and length.
+            let status = unsafe {
+                RegEnumKeyExW(root.0, index, buffer.as_mut_ptr(), &mut length, ptr::null_mut(),
+                    ptr::null_mut(), ptr::null_mut(), ptr::null_mut())
+            };
+            if status == ERROR_NO_MORE_ITEMS {
+                return;
+            }
+            if status != ERROR_SUCCESS || index == LIMIT || length as usize >= buffer.len() {
+                self.incomplete = true;
+                return;
+            }
+            let Ok(name) = String::from_utf16(&buffer[..length as usize]) else {
+                self.incomplete = true;
+                continue;
+            };
+            if !desktop && name.eq_ignore_ascii_case("NonPackaged") {
+                continue;
+            }
+            if name.contains('\\') {
+                self.incomplete = true;
+                continue;
+            }
+            match open(root.0, &name) {
+                Ok(Some(key)) => self.record(&key, &name, desktop),
+                _ => self.incomplete = true,
+            }
+        }
+    }
+
+    fn read(path: &str) -> Self {
+        let mut sample = Self::default();
+        let root = match open(HKEY_CURRENT_USER, path) {
+            Ok(Some(root)) => root,
+            Ok(None) => return sample,
+            Err(_) => {
+                sample.incomplete = true;
+                return sample;
+            }
+        };
+        sample.present = true;
+        sample.enumerate(&root, false);
+        match open(root.0, "NonPackaged") {
+            Ok(Some(key)) => sample.enumerate(&key, true),
+            Ok(None) => {}
+            Err(_) => sample.incomplete = true,
+        }
+        sample.rows.sort_by_key(|(_, usage)| match usage {
+            Usage::Open(start) => (0, std::cmp::Reverse(*start)),
+            Usage::Ended(start, _) => (1, std::cmp::Reverse(*start)),
+            _ => (2, std::cmp::Reverse(0)),
+        });
+        sample.rows.truncate(MAX_SHOWN);
+        sample
+    }
+
+    fn counts(&self, device: &str) -> String {
+        let state = if self.incomplete { "partial" } else if self.present { "sampled" } else { "missing" };
+        format!("{device}: state={state} open_records={} ended_records={} invalid={}", self.open, self.ended, self.invalid)
+    }
+
+    fn display(&self, title: &str) -> String {
+        let state = if self.incomplete {
+            crate::tr!("partial or unavailable", "неполная выборка или недоступно")
+        } else if self.present {
+            crate::tr!("sampled", "выборка получена")
+        } else {
+            crate::tr!("source missing", "источник отсутствует")
+        };
+        let mut text = crate::trf!(
+            "{title}: {state}; open records={}, ended records={}, invalid={}\r\n",
+            "{title}: {state}; записи без окончания={}, завершённые={}, некорректные={}\r\n",
+            self.open, self.ended, self.invalid
+        );
+        for (name, usage) in &self.rows {
+            let row = match usage {
+                Usage::Open(start) => crate::trf!(
+                    "{name}: Windows start {}, stop=0 (may be stale)",
+                    "{name}: начало по данным Windows {}, окончание не записано (запись может устареть)",
+                    utc(*start)
+                ),
+                Usage::Ended(start, stop) => format!("{name}: {} — {}", utc(*start), utc(*stop)),
+                _ => continue,
+            };
+            let _ = write!(text, "{row}\r\n");
+        }
+        if self.open + self.ended > self.rows.len() {
+            text.push_str(crate::tr!("Up to six recent records shown.\r\n", "Показано до шести последних записей.\r\n"));
+        }
+        text
+    }
+}
+
+fn read() -> [Sample; 2] {
+    ["webcam", "microphone"].map(|capability| Sample::read(&format!(r"{ROOT}\{capability}")))
+}
+
+pub(crate) fn sample_display() -> crate::localization::Localized {
+    let [camera, microphone] = read();
+    crate::localization::Localized::render(|| {
+        format!("{}\r\n{}\r\n{}", camera.display(crate::tr!("Camera", "Камера")),
+            microphone.display(crate::tr!("Microphone", "Микрофон")),
+            crate::tr!("Windows ConsentStore records for the current user; not proof of recording or current use. Coverage unknown.",
+                "Записи Windows ConsentStore текущего пользователя; не доказательство записи или текущего использования. Покрытие неизвестно."))
+    })
+}
+
+pub(crate) fn run() -> io::Result<()> {
+    let [camera, microphone] = read();
+    println!("{}", camera.counts("camera"));
+    println!("{}", microphone.counts("microphone"));
+    println!("ConsentStore records only; coverage unknown.");
+    if camera.incomplete || microphone.incomplete || !camera.present || !microphone.present {
+        return Err(io::Error::other("ConsentStore sample incomplete or missing"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamp_pairs_fail_closed() {
+        assert_eq!(classify(None, None), Usage::None);
+        assert_eq!(classify(Some(1), Some(0)), Usage::Open(1));
+        assert_eq!(classify(Some(1), Some(2)), Usage::Ended(1, 2));
+        for pair in [(Some(2), Some(1)), (Some(1), None), (None, Some(1)), (Some(u64::MAX), Some(0))] {
+            assert_eq!(classify(pair.0, pair.1), Usage::Invalid);
+        }
+    }
+
+    #[test]
+    fn labels_do_not_retain_paths() {
+        assert_eq!(label("C:#Users#Private#app.exe", true).as_deref(), Some("app.exe"));
+        assert!(label("C:\\Private\\app.exe", false).is_none());
+        assert!(label("app\u{202e}.exe", true).is_none());
+        assert_eq!(label("Package_abc", false).as_deref(), Some("Package_abc"));
+    }
+}
