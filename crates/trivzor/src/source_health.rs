@@ -200,45 +200,60 @@ struct AdminSnapshot {
 
 impl AdminSnapshot {
     fn lines(&self) -> impl Iterator<Item = String> + '_ {
-        let services = ADMIN_SERVICES.into_iter().zip(self.services).map(|(name, result)| {
-            let state = match result {
-                Ok(state) => state.label(),
-                Err(Some(SERVICE_NOT_FOUND)) => crate::tr!(
-                    "not installed (Win32 1060)",
-                    "не установлена (Win32 1060)"
-                ).into(),
-                Err(code) => unavailable(code),
-            };
-            crate::trf!(
-                "{name} service (sample): {state}",
-                "Служба {name} (снимок): {state}"
-            )
-        });
-        let channels = ADMIN_CHANNELS.into_iter().zip(self.channels).map(|(name, result)| {
-            let state = match result {
-                Ok(true) => crate::tr!("enabled", "включён").into(),
-                Ok(false) => crate::tr!("disabled", "выключен").into(),
-                Err(Some(CHANNEL_NOT_FOUND)) => crate::tr!(
-                    "not found (Win32 15007)",
-                    "не найден (Win32 15007)"
-                ).into(),
-                Err(code) => unavailable(code),
-            };
-            crate::trf!(
-                "{name} channel (sample): {state}",
-                "Канал {name} (снимок): {state}"
-            )
-        });
+        let services = ADMIN_SERVICES
+            .into_iter()
+            .zip(self.services)
+            .map(|(name, result)| {
+                let state = match result {
+                    Ok(state) => state.label(),
+                    Err(Some(SERVICE_NOT_FOUND)) => {
+                        crate::tr!("not installed (Win32 1060)", "не установлена (Win32 1060)")
+                            .into()
+                    }
+                    Err(code) => unavailable(code),
+                };
+                crate::trf!(
+                    "{name} service (sample): {state}",
+                    "Служба {name} (снимок): {state}"
+                )
+            });
+        let channels = ADMIN_CHANNELS
+            .into_iter()
+            .zip(self.channels)
+            .map(|(name, result)| {
+                let state = match result {
+                    Ok(true) => crate::tr!("enabled", "включён").into(),
+                    Ok(false) => crate::tr!("disabled", "выключен").into(),
+                    Err(Some(CHANNEL_NOT_FOUND)) => {
+                        crate::tr!("not found (Win32 15007)", "не найден (Win32 15007)").into()
+                    }
+                    Err(code) => unavailable(code),
+                };
+                crate::trf!(
+                    "{name} channel (sample): {state}",
+                    "Канал {name} (снимок): {state}"
+                )
+            });
         services.chain(channels)
     }
 
     fn incomplete(&self) -> bool {
-        self.services.iter().any(|result| !matches!(
-            result,
-            Ok(ServiceState::Running | ServiceState::Stopped | ServiceState::Starting |
-                ServiceState::Stopping | ServiceState::Paused | ServiceState::Pausing |
-                ServiceState::Continuing) | Err(Some(SERVICE_NOT_FOUND))
-        )) || self.channels.iter().any(|result| !matches!(result, Ok(_) | Err(Some(CHANNEL_NOT_FOUND))))
+        self.services.iter().any(|result| {
+            !matches!(
+                result,
+                Ok(ServiceState::Running
+                    | ServiceState::Stopped
+                    | ServiceState::Starting
+                    | ServiceState::Stopping
+                    | ServiceState::Paused
+                    | ServiceState::Pausing
+                    | ServiceState::Continuing)
+                    | Err(Some(SERVICE_NOT_FOUND))
+            )
+        }) || self
+            .channels
+            .iter()
+            .any(|result| !matches!(result, Ok(_) | Err(Some(CHANNEL_NOT_FOUND))))
     }
 
     fn display(&self) -> String {
@@ -252,10 +267,12 @@ impl AdminSnapshot {
 
 fn admin_snapshot() -> AdminSnapshot {
     let services = match manager() {
-        Ok(manager) => ADMIN_SERVICES.map(|name| service_state(&manager, name).map_err(|error| error.raw_os_error())),
+        Ok(manager) => ADMIN_SERVICES
+            .map(|name| service_state(&manager, name).map_err(|error| error.raw_os_error())),
         Err(error) => [Err(error.raw_os_error()); ADMIN_SERVICES.len()],
     };
-    let channels = ADMIN_CHANNELS.map(|name| channel_enabled(name).map_err(|error| error.raw_os_error()));
+    let channels =
+        ADMIN_CHANNELS.map(|name| channel_enabled(name).map_err(|error| error.raw_os_error()));
     AdminSnapshot { services, channels }
 }
 

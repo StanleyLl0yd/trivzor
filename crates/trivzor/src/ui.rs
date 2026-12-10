@@ -1850,10 +1850,14 @@ pub(crate) fn run() -> io::Result<()> {
             dirty = true;
         }
         if let Some(status) = admin_health.as_ref().and_then(|receiver| {
-            poll_check(receiver, audit_deadline, (
-                "Remote administration prerequisites",
-                "Предпосылки удалённого администрирования",
-            ))
+            poll_check(
+                receiver,
+                audit_deadline,
+                (
+                    "Remote administration prerequisites",
+                    "Предпосылки удалённого администрирования",
+                ),
+            )
         }) {
             view.admin_status = status;
             admin_health = None;
@@ -2063,9 +2067,18 @@ pub(crate) fn assert_live_observation(item: Observation) {
         .expect("native administration prerequisite worker")
         .recv_timeout(Duration::from_secs(10))
         .expect("bounded native administration prerequisite sample");
-    assert!(view.admin_status.contains("RemoteRegistry service (sample):"));
-    assert!(view.admin_status.contains("Microsoft-Windows-WMI-Activity/Operational channel (sample):"));
-    assert!(view.page_text(Page::Coverage).contains("Remote administration prerequisites"));
+    assert!(
+        view.admin_status
+            .contains("RemoteRegistry service (sample):")
+    );
+    assert!(
+        view.admin_status
+            .contains("Microsoft-Windows-WMI-Activity/Operational channel (sample):")
+    );
+    assert!(
+        view.page_text(Page::Coverage)
+            .contains("Remote administration prerequisites")
+    );
     view.observe(item);
     let history = start_check(crate::snapshot::startup_history_display)
         .expect("native startup history worker")
@@ -2294,7 +2307,10 @@ mod tests {
             window.render(&view, Page::Coverage).unwrap();
             let coverage = view.page_text(Page::Coverage);
             assert!(coverage.contains(heading));
-            assert!(coverage.contains(crate::tr!("Admin sentinel", "Предпосылки администрирования")));
+            assert!(coverage.contains(crate::tr!(
+                "Admin sentinel",
+                "Предпосылки администрирования"
+            )));
             assert!(view.page_text(Page::History).contains(history));
             assert_eq!(
                 (
