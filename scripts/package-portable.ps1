@@ -212,6 +212,10 @@ try {
             throw "Packaged client check incomplete: $name"
         }
     }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=consent-health result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  (camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2) {
+        throw 'Packaged client check missing ConsentStore aggregate rows'
+    }
     foreach ($expectedRow in @(
         "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
         'package_metadata_hashes=matched; publisher authenticity not established',
@@ -229,7 +233,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }
-    Write-Output 'Extracted client check: all eleven bounded probes, provenance, fixed aggregate rows and coverage limitations verified.'
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore aggregate contract, provenance and coverage limitations verified.'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

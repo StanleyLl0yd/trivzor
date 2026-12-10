@@ -58,6 +58,7 @@ $live = "^$($kinds): \d+ \| (?:subscription open|not open|unavailable/interrupte
 $probes = @(
     @{ Name = 'health'; Args = 'health'; Patterns = @("^(?:Event Log service|Security channel) \(sample\): $state$", '^(?:Logon|Other Logon/Logoff Events|File Share|Detailed File Share): (?:success enabled; failure not enabled|failure enabled; success not enabled|success and failure enabled|no auditing configured|zero flags; effective policy unknown|unknown flags \(0x[a-f0-9]{8}\)|unavailable \(Win32 -?\d+\)|unknown \(invalid policy response\))$', $privacy) },
     @{ Name = 'admin-health'; Args = 'admin-health'; Patterns = @("^(?:TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\): $state$", "^Microsoft-Windows-(?:TerminalServices-RemoteConnectionManager|TerminalServices-LocalSessionManager|WinRM|WMI-Activity)/Operational channel \(sample\): $state$") },
+    @{ Name = 'consent-health'; Args = 'consent-health'; Patterns = @('^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$') },
     @{ Name = 'privacy-health'; Args = 'privacy-health'; Patterns = @($privacy, '^Privacy event monitoring: inactive\. Screen recording and keyboard interception coverage unknown\.$') },
     @{ Name = 'sessions'; Args = 'sessions'; Patterns = @('^examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$') },
     @{ Name = 'smb-sessions'; Args = 'smb-sessions'; Patterns = @('^SMB server session entries \(sampled state\): (?:\d+|at least \d+ \(partial; more entries may exist\))$') },
@@ -106,6 +107,7 @@ foreach ($probe in $probes) {
             'health' { 7 }
             'admin-health' { 9 }
             'privacy-health' { 2 }
+            'consent-health' { 2 }
             'sessions-history' { 5 }
             'admin-history' { 3 }
             'snapshot' { 2 }

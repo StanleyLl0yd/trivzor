@@ -254,6 +254,7 @@ pub(crate) fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Registry::{KEY_WRITE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW};
 
     #[test]
     fn timestamp_pairs_fail_closed() {
@@ -271,5 +272,66 @@ mod tests {
         assert!(label("C:\\Private\\app.exe", false).is_none());
         assert!(label("app\u{202e}.exe", true).is_none());
         assert_eq!(label("Package_abc", false).as_deref(), Some("Package_abc"));
+    }
+
+    #[test]
+    fn native_owned_registry_usage_fixture() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = format!(r"Software\TrivzorConsentFixture-{}-{nonce}", std::process::id());
+        fn create(parent: HKEY, path: &str) -> Key {
+            let path = wide(path);
+            let mut key = ptr::null_mut();
+            let mut disposition = 0;
+            // SAFETY: unique owned test key; initialized outputs and name.
+            let status = unsafe { RegCreateKeyExW(parent, path.as_ptr(), 0, ptr::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, ptr::null(), &mut key, &mut disposition) };
+            assert_eq!(status, ERROR_SUCCESS);
+            let key = Key(key);
+            assert_eq!(disposition, REG_CREATED_NEW_KEY);
+            key
+        }
+        fn set(key: &Key, name: &str, value: u64) {
+            let name = wide(name);
+            let bytes = value.to_le_bytes();
+            // SAFETY: owned fixture key, eight initialized QWORD bytes.
+            assert_eq!(unsafe { RegSetValueExW(key.0, name.as_ptr(), 0, REG_QWORD, bytes.as_ptr(), 8) }, ERROR_SUCCESS);
+        }
+        let root = create(HKEY_CURRENT_USER, &path);
+        struct Cleanup(Vec<u16>);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                if !self.0.is_empty() {
+                    // SAFETY: unique owned test subtree, no ConsentStore writes.
+                    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, self.0.as_ptr()) };
+                }
+            }
+        }
+        let mut cleanup = Cleanup(wide(&path));
+        let sample = Sample::read(&path);
+        assert!(sample.present && !sample.incomplete && sample.rows.is_empty());
+        let packaged = create(root.0, "TestPackage_abc");
+        let desktop = create(root.0, "NonPackaged");
+        let app = create(desktop.0, "C:#Private#fixture.exe");
+        let bad = create(root.0, "Malformed");
+        let start = 132_000_000_000_000_000;
+        set(&packaged, START, start);
+        set(&packaged, STOP, start + 10_000_000);
+        set(&app, START, start);
+        set(&app, STOP, 0);
+        set(&bad, START, start);
+        let sample = Sample::read(&path);
+        assert!(sample.present && sample.incomplete);
+        assert_eq!((sample.open, sample.ended, sample.invalid), (1, 1, 1));
+        assert_eq!(sample.rows[0], ("fixture.exe".into(), Usage::Open(start)));
+        assert_eq!(sample.rows[1], ("TestPackage_abc".into(), Usage::Ended(start, start + 10_000_000)));
+        assert!(!sample.display("Camera").contains("Private"));
+        assert!(!sample.counts("camera").contains("fixture.exe"));
+        set(&app, STOP, start + 20_000_000);
+        let sample = Sample::read(&path);
+        assert_eq!((sample.open, sample.ended, sample.invalid), (0, 2, 1));
+        drop((bad, app, desktop, packaged, root));
+        // SAFETY: exact unique test subtree, all owned handles closed.
+        assert_eq!(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, cleanup.0.as_ptr()) }, ERROR_SUCCESS);
+        cleanup.0.clear();
+        assert!(!Sample::read(&path).present);
     }
 }
