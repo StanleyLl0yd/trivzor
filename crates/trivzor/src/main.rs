@@ -133,7 +133,10 @@ fn main() -> std::process::ExitCode {
             None
         };
     let admin_seconds = if args.first().is_some_and(|arg| arg == "admin-watch") && args.len() == 2 {
-        args[1].parse::<u64>().ok().filter(|s| (1..=3600).contains(s))
+        args[1]
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=3600).contains(s))
     } else {
         None
     };

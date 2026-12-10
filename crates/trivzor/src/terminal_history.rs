@@ -85,8 +85,14 @@ pub(crate) const ADMIN_KINDS: [Kind; 3] = [
 ];
 
 pub(crate) const ALL_KINDS: [Kind; KINDS.len() + ADMIN_KINDS.len()] = [
-    KINDS[0], KINDS[1], KINDS[2], KINDS[3], KINDS[4],
-    ADMIN_KINDS[0], ADMIN_KINDS[1], ADMIN_KINDS[2],
+    KINDS[0],
+    KINDS[1],
+    KINDS[2],
+    KINDS[3],
+    KINDS[4],
+    ADMIN_KINDS[0],
+    ADMIN_KINDS[1],
+    ADMIN_KINDS[2],
 ];
 
 impl Kind {
@@ -233,7 +239,10 @@ pub(crate) fn run_admin() -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(8);
     let counts = ADMIN_KINDS.map(|kind| sample_kind(kind, deadline));
     println!("{}", admin_display(&counts));
-    if counts.iter().any(|count| matches!(count, Count::Unavailable(_) | Count::TimedOut)) {
+    if counts
+        .iter()
+        .any(|count| matches!(count, Count::Unavailable(_) | Count::TimedOut))
+    {
         return Err(io::Error::other(crate::tr!(
             "WinRM / WMI sample incomplete",
             "Выборка WinRM / WMI неполная"

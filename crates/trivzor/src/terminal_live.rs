@@ -56,7 +56,11 @@ impl Group {
 
 impl Snapshot {
     pub(crate) fn display(&self) -> String {
-        format!("{}\r\n\r\n{}", self.display_group(Group::Terminal), self.display_group(Group::Admin))
+        format!(
+            "{}\r\n\r\n{}",
+            self.display_group(Group::Terminal),
+            self.display_group(Group::Admin)
+        )
     }
 
     fn display_group(&self, group: Group) -> String {
@@ -70,9 +74,14 @@ impl Snapshot {
                 "Новые записи WinRM / WMI (v0, этот запуск, отдельные счётчики):\r\n"
             ),
             Group::All => return self.display(),
-        }.to_owned();
+        }
+        .to_owned();
         let range = group.range();
-        for (kind, counter) in ALL_KINDS[range.clone()].iter().copied().zip(self.counters[range].iter().copied()) {
+        for (kind, counter) in ALL_KINDS[range.clone()]
+            .iter()
+            .copied()
+            .zip(self.counters[range].iter().copied())
+        {
             let status = match counter.status {
                 Status::NotOpen => crate::tr!("not open", "не открыта").into(),
                 Status::Open => crate::tr!("subscription open", "подписка открыта").into(),
@@ -262,7 +271,13 @@ impl Live {
             signal,
         };
         let range = group.range();
-        for (index, handle_slot) in live._handles.iter_mut().enumerate().take(range.end).skip(range.start) {
+        for (index, handle_slot) in live
+            ._handles
+            .iter_mut()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start)
+        {
             let kind = ALL_KINDS[index];
             let channel = wide(&kind.channel());
             let filter = wide(&kind.filter());
@@ -338,7 +353,9 @@ impl Live {
         } {
             WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
             WAIT_FAILED => Err(io::Error::last_os_error()),
-            _ => Err(io::Error::other("unexpected operational record wait result")),
+            _ => Err(io::Error::other(
+                "unexpected operational record wait result",
+            )),
         }
     }
 }
@@ -354,10 +371,13 @@ pub(crate) fn run_admin(seconds: u64) -> io::Result<()> {
 fn run_group(seconds: u64, group: Group) -> io::Result<()> {
     let live = Live::open_mode(EvtSubscribeToFutureEvents, group)?;
     if matches!(group, Group::Admin) && live.sample()?.complete_open(group) {
-        println!("{}", crate::tr!(
-            "WinRM / WMI subscriptions open; coverage unknown.",
-            "Подписки WinRM / WMI открыты; покрытие неизвестно."
-        ));
+        println!(
+            "{}",
+            crate::tr!(
+                "WinRM / WMI subscriptions open; coverage unknown.",
+                "Подписки WinRM / WMI открыты; покрытие неизвестно."
+            )
+        );
         io::stdout().flush()?;
     }
     let deadline = Instant::now() + Duration::from_secs(seconds);
@@ -441,15 +461,19 @@ mod tests {
     fn verify_existing(group: Group) {
         // Test actual callback delivery from existing records only.
         let deadline = Instant::now() + Duration::from_secs(8);
-        let expected: Vec<u64> = group.range().map(|index| match sample_kind(ALL_KINDS[index], deadline) {
-            Count::Exhausted(n) => n as u64,
-            Count::Bounded => 8,
-            other => panic!("read-only fixture sample unavailable: {other:?}"),
-        }).collect();
+        let expected: Vec<u64> = group
+            .range()
+            .map(|index| match sample_kind(ALL_KINDS[index], deadline) {
+                Count::Exhausted(n) => n as u64,
+                Count::Bounded => 8,
+                other => panic!("read-only fixture sample unavailable: {other:?}"),
+            })
+            .collect();
         let live = Live::open_mode(
             windows_sys::Win32::System::EventLog::EvtSubscribeStartAtOldestRecord,
             group,
-        ).expect("native replay subscription");
+        )
+        .expect("native replay subscription");
         let deadline = Instant::now() + Duration::from_secs(10);
         let snapshot = loop {
             let sample = live.sample().expect("native replay counters");
@@ -491,7 +515,10 @@ mod tests {
             .expect("future-only subscription reopen");
         assert!(future.sample().unwrap().complete_open(group));
         let snapshot = future.sample().unwrap();
-        for index in Group::All.range().filter(|index| !group.range().contains(index)) {
+        for index in Group::All
+            .range()
+            .filter(|index| !group.range().contains(index))
+        {
             assert_eq!(snapshot.counters[index], Counter::default());
         }
     }
