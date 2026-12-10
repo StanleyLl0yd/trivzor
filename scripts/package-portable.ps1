@@ -180,6 +180,14 @@ try {
         throw 'Packaged ConsentStore aggregate contract failed'
     }
     Write-Output 'Extracted CLI: bounded ConsentStore aggregate contract; actual device use not established.'
+    $inventory = @(& $unpackedCli --lang=en remote-inventory)
+    if ($LASTEXITCODE -notin @(0,1) -or
+        @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
+        @($inventory | Where-Object { $_ -cmatch '^.+: process name matches=\d+$' }).Count -ne 7 -or
+        $inventory -cnotcontains 'Sampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.') {
+        throw 'Packaged remote inventory aggregate contract failed'
+    }
+    Write-Output 'Extracted CLI: local listener and name-match inventory; no remote reachability or session claim.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
         throw 'Packaged read-only DXGI metadata health failed'
@@ -216,6 +224,10 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  (camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2) {
         throw 'Packaged client check missing ConsentStore aggregate rows'
     }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=remote-inventory result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5) {
+        throw 'Packaged client check missing remote inventory aggregate rows'
+    }
     foreach ($expectedRow in @(
         "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
         'package_metadata_hashes=matched; publisher authenticity not established',
@@ -233,7 +245,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }
-    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore aggregate contract, provenance and coverage limitations verified.'
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore and remote inventory aggregate contracts, provenance and coverage limitations verified.'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
