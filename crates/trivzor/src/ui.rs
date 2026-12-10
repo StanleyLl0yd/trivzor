@@ -1284,6 +1284,7 @@ impl Recovery {
 struct ActivityView {
     status: Localized,
     audit_status: Localized,
+    admin_status: Localized,
     session_status: Localized,
     smb_status: Localized,
     session_notification_status: Localized,
@@ -1308,6 +1309,10 @@ impl ActivityView {
             audit_status: crate::localized!(
                 "Audit policy and event source: checking startup snapshot...",
                 "Политика аудита и источник событий: проверка при запуске…"
+            ),
+            admin_status: crate::localized!(
+                "Remote administration prerequisites: checking startup snapshot...",
+                "Предпосылки удалённого администрирования: проверка при запуске…"
             ),
             session_status: crate::localized!(
                 "RDP sessions: checking local sample...",
@@ -1413,7 +1418,7 @@ impl ActivityView {
     }
 
     fn coverage_text(&self) -> String {
-        crate::trf!(
+        let base = crate::trf!(
             "{}\r\nCoverage: unknown. Effective audit policy and event loss are not verified.\r\nRemote origin, screen capture and keyboard interception: unverified.\r\nNo observations does not mean no activity.\r\nSubscription interruptions: {} | Automatic reopen attempts: {} / {}\r\nA reopened subscription cannot recover missed events.\r\n\r\n{}\r\n{}\r\nHealth records this run: policy changes={} log cleared={} audit loss={} service shutdown={} (not necessarily malicious)\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\nLive rejected: {}",
             "{}\r\nПокрытие: неизвестно. Действующая политика аудита и потери событий не проверены.\r\nУдалённый источник, захват экрана и перехват клавиатуры не подтверждены.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\nПрерывания подписки: {} | Попытки восстановления: {} / {}\r\nПовторная подписка не восстанавливает пропущенные события.\r\n\r\n{}\r\n{}\r\nСобытия состояния мониторинга: изменения политики={} очистка журнала={} потери аудита={} остановка службы={} (не обязательно вредоносные действия)\r\n\r\n{}\r\n{}\r\n{}\r\n\r\n{}\r\nОтклонено новых записей: {}",
             self.status,
@@ -1441,7 +1446,8 @@ impl ActivityView {
             self.smb_status,
             self.terminal_live.display(),
             self.rejected
-        )
+        );
+        format!("{base}\r\n\r\n{}", self.admin_status)
     }
 
     fn activity_text(&self) -> String {
@@ -1762,6 +1768,16 @@ pub(crate) fn run() -> io::Result<()> {
             None
         }
     };
+    let mut admin_health = match start_check(crate::source_health::admin_display) {
+        Ok(receiver) => Some(receiver),
+        Err(_) => {
+            view.admin_status = crate::localized!(
+                "Remote administration prerequisites unavailable (worker start failed).",
+                "Предпосылки удалённого администрирования недоступны: не удалось запустить проверку."
+            );
+            None
+        }
+    };
     view.session_notification_status = match window.register_session_notifications() {
         Ok(()) => crate::localized!(
             "WTS refresh notifications registered; delivery and visibility unverified.",
@@ -1831,6 +1847,16 @@ pub(crate) fn run() -> io::Result<()> {
         }) {
             view.audit_status = status;
             audit = None;
+            dirty = true;
+        }
+        if let Some(status) = admin_health.as_ref().and_then(|receiver| {
+            poll_check(receiver, audit_deadline, (
+                "Remote administration prerequisites",
+                "Предпосылки удалённого администрирования",
+            ))
+        }) {
+            view.admin_status = status;
+            admin_health = None;
             dirty = true;
         }
         if let Some(status) = history.as_ref().and_then(|receiver| {
@@ -1954,6 +1980,7 @@ pub(crate) fn run() -> io::Result<()> {
         // subscription signal or messages normally wake the UI immediately.
         let base_timeout = if count == 0
             && audit.is_none()
+            && admin_health.is_none()
             && history.is_none()
             && terminal_history.is_none()
             && !sessions.needs_wake()
@@ -2032,6 +2059,13 @@ pub(crate) fn assert_live_observation(item: Observation) {
     assert!(view.audit_status.contains("Detailed File Share:"));
     assert!(view.audit_status.contains("Event Log service (sample):"));
     assert!(view.audit_status.contains("Security channel (sample):"));
+    view.admin_status = start_check(crate::source_health::admin_display)
+        .expect("native administration prerequisite worker")
+        .recv_timeout(Duration::from_secs(10))
+        .expect("bounded native administration prerequisite sample");
+    assert!(view.admin_status.contains("RemoteRegistry service (sample):"));
+    assert!(view.admin_status.contains("Microsoft-Windows-WMI-Activity/Operational channel (sample):"));
+    assert!(view.page_text(Page::Coverage).contains("Remote administration prerequisites"));
     view.observe(item);
     let history = start_check(crate::snapshot::startup_history_display)
         .expect("native startup history worker")
@@ -2227,6 +2261,7 @@ mod tests {
         ));
         view.startup_history = crate::localized!("History sentinel 128", "История 128");
         view.audit_status = crate::localized!("Audit sentinel", "Политика аудита");
+        view.admin_status = crate::localized!("Admin sentinel", "Предпосылки администрирования");
         view.session_status = crate::localized!("Session sentinel", "Сеансы");
         view.examined = 5;
         view.observed = 3;
@@ -2257,7 +2292,9 @@ mod tests {
             assert_eq!(crate::localization::current(), language);
             window.refresh_language().unwrap();
             window.render(&view, Page::Coverage).unwrap();
-            assert!(view.page_text(Page::Coverage).contains(heading));
+            let coverage = view.page_text(Page::Coverage);
+            assert!(coverage.contains(heading));
+            assert!(coverage.contains(crate::tr!("Admin sentinel", "Предпосылки администрирования")));
             assert!(view.page_text(Page::History).contains(history));
             assert_eq!(
                 (

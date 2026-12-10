@@ -161,6 +161,15 @@ try {
         throw 'Packaged Russian health presentation failed'
     }
     Write-Output 'Extracted CLI: explicit Russian and English health presentation verified.'
+    $adminEnglish = @(& $unpackedCli --lang=en admin-health)
+    if ($LASTEXITCODE -ne 0 -or $adminEnglish -notcontains 'Service and channel states do not establish network exposure, remote access, command execution or event delivery. No settings changed.' -or @($adminEnglish | Where-Object { $_ -match ' (service|channel) \(sample\): ' }).Count -ne 9) {
+        throw 'Packaged administration prerequisite sample failed'
+    }
+    $adminRussian = @(& $unpackedCli --lang=ru admin-health)
+    if ($LASTEXITCODE -ne 0 -or @($adminRussian | Where-Object { $_ -match '^(Служба|Канал) .+ \(снимок\): ' }).Count -ne 9) {
+        throw 'Packaged Russian administration prerequisite presentation failed'
+    }
+    Write-Output 'Extracted CLI: nine read-only administration prerequisite states in English and Russian.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
         throw 'Packaged read-only DXGI metadata health failed'

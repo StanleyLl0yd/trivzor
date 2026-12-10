@@ -1,4 +1,4 @@
-//! Read-only startup evidence about the local Security event source.
+//! Read-only startup evidence about fixed local event and administration sources.
 use std::{io, mem::size_of, ptr};
 use windows_sys::Win32::System::EventLog::{
     EVT_VARIANT, EvtChannelConfigEnabled, EvtGetChannelConfigProperty, EvtOpenChannelConfig,
@@ -62,14 +62,17 @@ impl Drop for ScHandle {
     }
 }
 
-fn service_state() -> io::Result<ServiceState> {
+fn manager() -> io::Result<ScHandle> {
     // SAFETY: null machine/database selects the local active SCM. Connect only.
     let manager = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
     if manager.is_null() {
         return Err(io::Error::last_os_error());
     }
-    let manager = ScHandle(manager);
-    let name = crate::snapshot::wide("EventLog");
+    Ok(ScHandle(manager))
+}
+
+fn service_state(manager: &ScHandle, name: &str) -> io::Result<ServiceState> {
+    let name = crate::snapshot::wide(name);
     // SAFETY: live SCM and NUL-terminated fixed service name; query rights only.
     let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
     if service.is_null() {
@@ -92,8 +95,8 @@ fn decode_channel(value: &EVT_VARIANT, used: u32) -> io::Result<bool> {
     Ok(unsafe { value.Anonymous.BooleanVal } != 0)
 }
 
-fn channel_enabled() -> io::Result<bool> {
-    let name = crate::snapshot::wide("Security");
+fn channel_enabled(name: &str) -> io::Result<bool> {
+    let name = crate::snapshot::wide(name);
     // SAFETY: local event service, fixed NUL-terminated channel name, reserved flags zero.
     let handle = unsafe { EvtOpenChannelConfig(0, name.as_ptr(), 0) };
     if handle == 0 {
@@ -165,9 +168,112 @@ impl Snapshot {
 
 pub(crate) fn snapshot() -> Snapshot {
     Snapshot {
-        service: service_state().map_err(|error| error.raw_os_error()),
-        channel: channel_enabled().map_err(|error| error.raw_os_error()),
+        service: manager()
+            .and_then(|manager| service_state(&manager, "EventLog"))
+            .map_err(|error| error.raw_os_error()),
+        channel: channel_enabled("Security").map_err(|error| error.raw_os_error()),
     }
+}
+
+const ADMIN_SERVICES: [&str; 5] = [
+    "TermService",
+    "LanmanServer",
+    "RemoteRegistry",
+    "WinRM",
+    "Winmgmt",
+];
+
+const ADMIN_CHANNELS: [&str; 4] = [
+    "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
+    "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+    "Microsoft-Windows-WinRM/Operational",
+    "Microsoft-Windows-WMI-Activity/Operational",
+];
+
+const SERVICE_NOT_FOUND: i32 = 1060;
+const CHANNEL_NOT_FOUND: i32 = 15007;
+
+struct AdminSnapshot {
+    services: [Result<ServiceState, Option<i32>>; ADMIN_SERVICES.len()],
+    channels: [Result<bool, Option<i32>>; ADMIN_CHANNELS.len()],
+}
+
+impl AdminSnapshot {
+    fn lines(&self) -> impl Iterator<Item = String> + '_ {
+        let services = ADMIN_SERVICES.into_iter().zip(self.services).map(|(name, result)| {
+            let state = match result {
+                Ok(state) => state.label(),
+                Err(Some(SERVICE_NOT_FOUND)) => crate::tr!(
+                    "not installed (Win32 1060)",
+                    "не установлена (Win32 1060)"
+                ).into(),
+                Err(code) => unavailable(code),
+            };
+            crate::trf!(
+                "{name} service (sample): {state}",
+                "Служба {name} (снимок): {state}"
+            )
+        });
+        let channels = ADMIN_CHANNELS.into_iter().zip(self.channels).map(|(name, result)| {
+            let state = match result {
+                Ok(true) => crate::tr!("enabled", "включён").into(),
+                Ok(false) => crate::tr!("disabled", "выключен").into(),
+                Err(Some(CHANNEL_NOT_FOUND)) => crate::tr!(
+                    "not found (Win32 15007)",
+                    "не найден (Win32 15007)"
+                ).into(),
+                Err(code) => unavailable(code),
+            };
+            crate::trf!(
+                "{name} channel (sample): {state}",
+                "Канал {name} (снимок): {state}"
+            )
+        });
+        services.chain(channels)
+    }
+
+    fn incomplete(&self) -> bool {
+        self.services.iter().any(|result| !matches!(
+            result,
+            Ok(ServiceState::Running | ServiceState::Stopped | ServiceState::Starting |
+                ServiceState::Stopping | ServiceState::Paused | ServiceState::Pausing |
+                ServiceState::Continuing) | Err(Some(SERVICE_NOT_FOUND))
+        )) || self.channels.iter().any(|result| !matches!(result, Ok(_) | Err(Some(CHANNEL_NOT_FOUND))))
+    }
+
+    fn display(&self) -> String {
+        let rows = self.lines().collect::<Vec<_>>().join("\r\n");
+        crate::trf!(
+            "Remote administration prerequisites (startup sample, not continuous)\r\n{rows}\r\nService and channel states do not establish network exposure, remote access, command execution or event delivery. No settings changed.",
+            "Предпосылки удалённого администрирования (снимок при запуске, не непрерывная проверка)\r\n{rows}\r\nСостояния служб и каналов не доказывают доступность по сети, удалённый доступ, выполнение команд или доставку событий. Настройки не изменены."
+        )
+    }
+}
+
+fn admin_snapshot() -> AdminSnapshot {
+    let services = match manager() {
+        Ok(manager) => ADMIN_SERVICES.map(|name| service_state(&manager, name).map_err(|error| error.raw_os_error())),
+        Err(error) => [Err(error.raw_os_error()); ADMIN_SERVICES.len()],
+    };
+    let channels = ADMIN_CHANNELS.map(|name| channel_enabled(name).map_err(|error| error.raw_os_error()));
+    AdminSnapshot { services, channels }
+}
+
+pub(crate) fn admin_display() -> crate::localization::Localized {
+    let snapshot = admin_snapshot();
+    crate::localization::Localized::render(|| snapshot.display())
+}
+
+pub(crate) fn run_admin() -> io::Result<()> {
+    let snapshot = admin_snapshot();
+    println!("{}", snapshot.display());
+    if snapshot.incomplete() {
+        return Err(io::Error::other(crate::tr!(
+            "Remote administration prerequisite sample incomplete",
+            "Снимок предпосылок удалённого администрирования неполон"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -208,6 +314,33 @@ mod tests {
         assert!(decode_channel(&value, size).is_err());
         value.Type = 0;
         assert!(decode_channel(&value, size).is_err());
+    }
+
+    #[test]
+    fn admin_state_distinguishes_missing_disabled_and_inaccessible() {
+        let mut sample = AdminSnapshot {
+            services: [Ok(ServiceState::Stopped); ADMIN_SERVICES.len()],
+            channels: [Ok(false); ADMIN_CHANNELS.len()],
+        };
+        sample.services[2] = Err(Some(SERVICE_NOT_FOUND));
+        sample.channels[1] = Err(Some(CHANNEL_NOT_FOUND));
+        assert!(!sample.incomplete());
+        let lines = sample.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 9);
+        assert!(lines[2].contains("RemoteRegistry"));
+        assert!(lines[2].contains("Win32 1060"));
+        assert!(lines[6].contains("Win32 15007"));
+        assert!(lines[5].contains(crate::tr!("disabled", "выключен")));
+        sample.services[0] = Ok(ServiceState::Unknown(0));
+        assert!(sample.incomplete());
+        sample.services[0] = Ok(ServiceState::Running);
+        sample.channels[0] = Err(Some(5));
+        assert!(sample.incomplete());
+        assert!(sample.display().contains("Win32 5"));
+        assert!(sample.display().contains(crate::tr!(
+            "do not establish network exposure",
+            "не доказывают доступность по сети"
+        )));
     }
 
     #[test]
