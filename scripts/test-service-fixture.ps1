@@ -16,6 +16,8 @@ $normal = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -A
 if ($normal.ExitCode -ne 1) { throw 'Default portable binary accepts experimental service command' }
 $normalOwnership = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('service', '--ci-ownership') -NoNewWindow -Wait -PassThru
 if ($normalOwnership.ExitCode -ne 1) { throw 'Default portable binary accepts experimental ownership command' }
+$normalEtw = Start-Process -FilePath (Join-Path $PWD 'target/debug/trivzor.exe') -ArgumentList @('service', '--ci-etw') -NoNewWindow -Wait -PassThru
+if ($normalEtw.ExitCode -ne 1) { throw 'Default portable binary accepts experimental service ETW command' }
 $stage = Join-Path $env:ProgramData ("TrivzorM0Fixture-" + [guid]::NewGuid().ToString('N'))
 $created = $false
 $controller = $null
@@ -211,6 +213,34 @@ try {
     $afterAcl = Get-Acl -LiteralPath $marker
     if ($afterAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $adminSid.Value) { throw 'Protected marker ownership changed' }
     Write-Output 'Same LocalService identity with its fixture service SID: bounded marker read/write passed, administrator ownership retained. No Security or ETW rights granted.'
+
+    $etwPath = '"' + $exe + '" service --ci-etw'
+    & sc.exe config $name binPath= $etwPath
+    if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture command change failed' }
+    $config = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($config.PathName -cne $etwPath -or $config.StartMode -ne 'Manual' -or
+        $config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.State -ne 'Stopped') {
+        throw 'Unexpected ETW fixture configuration'
+    }
+    & sc.exe start $name
+    if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture start failed' }
+    $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
+    & sc.exe stop $name
+    if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture stop failed' }
+    $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+    $stopped = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($stopped.ExitCode -eq 0 -and $stopped.ServiceSpecificExitCode -eq 0) {
+        Write-Output 'LocalService empty ETW session: preflight absent, own start, exact queried handle and mode, own stop and post-stop absence verified. No provider enabled.'
+    } elseif ($stopped.ExitCode -eq 1066 -and $stopped.ServiceSpecificExitCode -eq 9) {
+        Write-Output 'LocalService empty ETW session: native query access denied; no start attempted.'
+    } elseif ($stopped.ExitCode -eq 1066 -and $stopped.ServiceSpecificExitCode -eq 10) {
+        Write-Output 'LocalService empty ETW session: native StartTrace access denied; no session acquired.'
+    } else {
+        throw "Unexpected owned ETW outcome: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
+    }
+    if ([IO.File]::ReadAllText($marker, [Text.Encoding]::ASCII) -cne "TRIVZOR-OWNERSHIP-2`n") {
+        throw 'ETW experiment modified protected marker'
+    }
 } finally {
     if ($controller) { $controller.Dispose() }
     if ($created) {
