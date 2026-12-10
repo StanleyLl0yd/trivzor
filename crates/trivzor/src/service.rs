@@ -165,7 +165,11 @@ fn ownership_marker() -> u32 {
     // Only the precreated administrator-owned fixture marker, never create
     // or replace a file or accept a path from service arguments or IPC.
     let marker = stage.join("ownership").join("marker.txt");
-    let mut file = match std::fs::OpenOptions::new().read(true).write(true).open(marker) {
+    let mut file = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(marker)
+    {
         Ok(file) => file,
         Err(error) if error.raw_os_error() == Some(5) => return OWNERSHIP_DENIED,
         Err(_) => return OWNERSHIP_FAILURE,
