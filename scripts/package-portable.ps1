@@ -63,6 +63,7 @@ try {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage.FullName 'trivzor.exe')
     Copy-Item -LiteralPath $cliExe -Destination (Join-Path $stage.FullName 'trivzor-cli.exe')
     Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
+    Copy-Item -LiteralPath (Join-Path $root 'scripts/client-check.ps1') -Destination (Join-Path $stage.FullName 'CLIENT-CHECK.ps1')
 
     $expected = @('roxmltree@0.20.0', 'windows-link@0.2.1', 'windows-sys@0.61.2')
     $packages = @($metadata.packages | Where-Object { $null -ne $_.source })
@@ -196,6 +197,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
+    $clientReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1'))
+    foreach ($name in @('health','admin-health','privacy-health','sessions','smb-sessions','sessions-history','admin-history','snapshot','security-watch','sessions-watch','admin-watch')) {
+        if (@($clientReport | Where-Object { $_ -ceq "probe=$name result=completed exit=0" }).Count -ne 1) {
+            throw "Packaged client check incomplete: $name"
+        }
+    }
+    foreach ($expectedRow in @(
+        "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
+        'package_metadata_hashes=matched; publisher authenticity not established',
+        '  Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.'
+    )) {
+        if ($clientReport -cnotcontains $expectedRow) { throw 'Client check missing expected provenance or limitation' }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\):' }).Count -ne 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Microsoft-Windows-.+ channel \(sample\):' }).Count -ne 4 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): (?:[0-7]|8\+)$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
+        throw 'Client check missing expected aggregate rows'
+    }
+    Write-Output 'Extracted client check: all eleven bounded probes, provenance, fixed aggregate rows and coverage limitations verified.'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
