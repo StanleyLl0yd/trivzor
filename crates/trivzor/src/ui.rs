@@ -1449,7 +1449,10 @@ impl ActivityView {
             self.terminal_live.display(),
             self.rejected
         );
-        format!("{base}\r\n\r\n{}\r\n\r\n{}", self.admin_status, self.consent_status)
+        format!(
+            "{base}\r\n\r\n{}\r\n\r\n{}",
+            self.admin_status, self.consent_status
+        )
     }
 
     fn activity_text(&self) -> String {
@@ -1500,7 +1503,10 @@ impl ActivityView {
                     self.smb_status
                 );
                 text.push_str(&self.consent_status);
-                text.push_str(crate::tr!("\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n", "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"));
+                text.push_str(crate::tr!(
+                    "\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                    "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"
+                ));
                 if self.recent.is_empty() {
                     text.push_str(crate::tr!(
                         "No live observations yet; coverage is not established.\r\n",
@@ -1589,7 +1595,9 @@ impl SessionKind {
         match self {
             Self::Rdp => crate::tr!("RDP sessions", "RDP-сеансы"),
             Self::Smb => crate::tr!("SMB server sessions", "Сеансы SMB-сервера"),
-            Self::Consent => crate::tr!("Camera and microphone records", "Записи камеры и микрофона"),
+            Self::Consent => {
+                crate::tr!("Camera and microphone records", "Записи камеры и микрофона")
+            }
         }
     }
 
@@ -2009,7 +2017,11 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             2000
         };
-        let base_timeout = if consent.disabled { base_timeout } else { base_timeout.min(2000) };
+        let base_timeout = if consent.disabled {
+            base_timeout
+        } else {
+            base_timeout.min(2000)
+        };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
