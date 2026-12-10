@@ -2,9 +2,9 @@
 use crate::snapshot::wide;
 use std::mem::{offset_of, size_of};
 #[cfg(any(test, feature = "ci-privacy-probe"))]
-use std::time::{SystemTime, UNIX_EPOCH};
-#[cfg(any(test, feature = "ci-privacy-probe"))]
 use std::thread;
+#[cfg(any(test, feature = "ci-privacy-probe"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{io, ptr};
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 use windows_sys::core::GUID;

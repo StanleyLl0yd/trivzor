@@ -9,7 +9,10 @@ mod dxgi_manifest;
 mod dxgi_probe;
 #[cfg(all(windows, any(test, feature = "ci-privacy-probe")))]
 mod dxgi_sensor;
-#[cfg(all(windows, any(test, feature = "ci-privacy-probe", feature = "ci-service-fixture")))]
+#[cfg(all(
+    windows,
+    any(test, feature = "ci-privacy-probe", feature = "ci-service-fixture")
+))]
 mod etw_probe;
 #[cfg(windows)]
 mod health;
