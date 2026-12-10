@@ -71,9 +71,8 @@ impl Snapshot {
             ),
             Group::All => return self.display(),
         }.to_owned();
-        for index in group.range() {
-            let kind = ALL_KINDS[index];
-            let counter = self.counters[index];
+        let range = group.range();
+        for (kind, counter) in ALL_KINDS[range.clone()].iter().copied().zip(self.counters[range].iter().copied()) {
             let status = match counter.status {
                 Status::NotOpen => crate::tr!("not open", "не открыта").into(),
                 Status::Open => crate::tr!("subscription open", "подписка открыта").into(),
@@ -255,9 +254,15 @@ impl Live {
                 snapshot: Snapshot::default(),
             });
         }
-        let registration = Registration(base);
-        let mut handles: [Option<Handle>; ALL_KINDS.len()] = std::array::from_fn(|_| None);
-        for (index, handle_slot) in handles.iter_mut().enumerate().take(group.range().end).skip(group.range().start) {
+        // Construct the owner before opening subscriptions so early errors
+        // also remove registration before closing any native handles.
+        let mut live = Self {
+            registration: Registration(base),
+            _handles: std::array::from_fn(|_| None),
+            signal,
+        };
+        let range = group.range();
+        for (index, handle_slot) in live._handles.iter_mut().enumerate().take(range.end).skip(range.start) {
             let kind = ALL_KINDS[index];
             let channel = wide(&kind.channel());
             let filter = wide(&kind.filter());
@@ -304,11 +309,7 @@ impl Live {
                 *handle_slot = Some(Handle(handle));
             }
         }
-        Ok(Self {
-            registration,
-            _handles: handles,
-            signal,
-        })
+        Ok(live)
     }
 
     pub(crate) fn signal_handle(&self) -> HANDLE {
@@ -410,6 +411,12 @@ mod tests {
         assert!(state.notify(101, EvtSubscribeActionDeliver, 1));
         assert_eq!(state.snapshot.counters[0].status, Status::Failed(None));
         assert_eq!(state.snapshot.counters[0].count, u64::MAX);
+        let admin = KINDS.len();
+        state.snapshot.counters[admin].status = Status::Open;
+        assert!(state.notify(101 + admin, EvtSubscribeActionDeliver, 1));
+        assert_eq!(state.snapshot.counters[admin].count, 1);
+        assert_eq!(state.snapshot.counters[1].count, 1);
+        assert_eq!(state.snapshot.counters[admin + 1], Counter::default());
     }
 
     #[test]

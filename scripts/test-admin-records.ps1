@@ -78,12 +78,18 @@ try {
         # No raw exception or query data emitted.
     }
     if (-not $proc.WaitForExit(16000)) { throw 'Future-only fixture timed out' }
+    $end = [DateTime]::UtcNow
     if ($proc.ExitCode -ne 0) { throw 'Future-only fixture incomplete' }
     $lines = @(Get-Content -LiteralPath $out)
     $lines | Write-Output
     if (@($lines | Where-Object { $_ -match '^.+ \((6|91|5858)\): \d+ \| subscription open$' }).Count -ne 3) { throw 'Future-only status missing' }
     $after = @(Get-HeaderRecords $kinds[2])
-    $new = @($after | Where-Object { $_.TimeCreated.ToUniversalTime() -ge $start -and $_.RecordId -notin $before.RecordId })
+    $new = @($after | Where-Object {
+        $null -ne $_.TimeCreated -and $null -ne $_.RecordId -and
+        $_.TimeCreated.ToUniversalTime() -ge $start -and
+        $_.TimeCreated.ToUniversalTime() -le $end -and
+        $_.RecordId -notin $before.RecordId
+    })
     $live = @($lines | Where-Object { $_ -match '^WMI operation error record \(5858\): \d+ \| subscription open$' })
     if ($live.Count -ne 1) { throw 'WMI future count unavailable' }
     $match = [regex]::Match($live[0], ': (\d+) \|')
@@ -91,7 +97,7 @@ try {
     if (-not $invalidClass -or $new.Count -eq 0) {
         Write-Output 'Controlled WMI failure: INCONCLUSIVE (invalid-class or new matching header unavailable)'
     } elseif ($count -eq 0) {
-        # The independent header may have arrived after the sampled interval.
+        # The process-exit bound includes the final snapshot/exit race.
         Write-Output 'Controlled WMI failure: INCONCLUSIVE (new header not observed during live interval)'
     } else {
         Write-Output 'Controlled WMI invalid-class failure, new independent 5858 header and positive future-only count observed; interval association only, no unique linkage or remote origin.'

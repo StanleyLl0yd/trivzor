@@ -162,8 +162,8 @@ fn main() -> std::process::ExitCode {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1-3600> | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1-3600> | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1-3600 seconds> | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | privacy-health | sessions | smb-sessions | admin-history | admin-watch <1–3600 секунд> | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
