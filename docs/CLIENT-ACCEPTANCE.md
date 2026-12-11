@@ -19,7 +19,7 @@ A positive requires the corresponding Windows usage-record transition observed d
 
 ## Remote-access inventory
 
-- Compare sampled IPv4 and IPv6 listener counts with Windows Get-NetTCPConnection -State Listen (local comparison only). Check conventional ports 22, 445, 3389, 5985 and 5986; group loopback, wildcard and other addresses without sharing addresses or PIDs. Compare only when independently sampled counts are stable before/after Trivzor refresh.
+- Compare sampled IPv4 and IPv6 listener counts with numeric Windows netstat (`netstat -ano -p tcp` and `netstat -ano -p tcpv6`) and Get-NetTCPConnection -State Listen (local comparison only). Hosted CI observed a CIM/netstat discrepancy on three IPv4 wildcard rows; if sources disagree on a client, record it separately rather than silently treating either source as complete. Check conventional ports 22, 445, 3389, 5985 and 5986; group loopback, wildcard and other addresses without sharing addresses or PIDs. Compare only when independently sampled counts are stable before/after Trivzor refresh.
 - Compare fixed SCM name states with Get-Service for the same names. Missing service name is not proof of product absence. Compare known running process basename hints locally; do not start remote tools, enable services or alter configuration for testing.
 - Report unavailable/changed/inconclusive separately. A wildcard or nonloopback listener is not proof of network reachability; a process-name match is not proof of publisher identity or a remote session.
 
@@ -33,7 +33,8 @@ Camera idle control: unchanged | changed | unavailable
 Camera controlled start/end record: observed | not observed | inconclusive
 Microphone idle control: unchanged | changed | unavailable
 Microphone controlled start/end record: observed | not observed | inconclusive
-Stable IPv4/IPv6 fixed listener comparisons: matched count / compared count
+Stable IPv4/IPv6 fixed listener comparisons (netstat): matched count / compared count
+Stable IPv4/IPv6 fixed listener comparisons (CIM): matched count / compared count / source disagreements
 Stable fixed service comparisons: matched count / compared count
 Known-tool name hint comparisons: matched count / compared count
 Coverage limitations visible: yes | no

@@ -17,6 +17,34 @@ $tools = [ordered]@{
     'VNC' = @('winvnc','tvnserver','vncserver','vncserverui')
     'OpenSSH server' = @('sshd')
 }
+# Only the exact hosted cross-interface divergence reproduced in CI 48831075722.
+function Test-DocumentedCimDivergence([string]$Key, [string]$Native, [string]$CimBefore, [string]$CimAfter, [string]$NetstatBefore, [string]$NetstatAfter) {
+    return ($Key -cin @('IPv4 TCP 445 (SMB): ', 'IPv4 TCP 5985 (WinRM HTTP): ', 'IPv4 TCP 5986 (WinRM HTTPS): ') -and
+        $Native -ceq 'loopback=0 wildcard=1 other=0 unknown_owner=0' -and
+        $CimBefore -ceq 'loopback=0 wildcard=0 other=0 unknown_owner=0' -and
+        $CimAfter -ceq $CimBefore -and
+        $NetstatBefore -ceq $Native -and $NetstatAfter -ceq $Native)
+}
+$zero = 'loopback=0 wildcard=0 other=0 unknown_owner=0'
+$one = 'loopback=0 wildcard=1 other=0 unknown_owner=0'
+$other = 'loopback=0 wildcard=0 other=1 unknown_owner=0'
+foreach ($key in @('IPv4 TCP 445 (SMB): ', 'IPv4 TCP 5985 (WinRM HTTP): ', 'IPv4 TCP 5986 (WinRM HTTPS): ')) {
+    if (-not (Test-DocumentedCimDivergence $key $one $zero $zero $one $one) -or
+        (Test-DocumentedCimDivergence $key $zero $one $one $zero $zero) -or
+        (Test-DocumentedCimDivergence $key $other $zero $zero $other $other) -or
+        (Test-DocumentedCimDivergence $key $one $zero $one $one $one) -or
+        (Test-DocumentedCimDivergence $key $one $zero $zero $zero $one) -or
+        (Test-DocumentedCimDivergence $key $one $zero $zero $one $zero) -or
+        (Test-DocumentedCimDivergence $key $one $zero $zero $zero $zero)) {
+        throw 'CIM divergence classifier control failed'
+    }
+}
+foreach ($key in @('IPv4 TCP 3389 (RDP): ', 'IPv6 TCP 445 (SMB): ', 'IPv4 TCP 22 (SSH): ')) {
+    if (Test-DocumentedCimDivergence $key $one $zero $zero $one $one) {
+        throw 'Unexpected CIM divergence classification'
+    }
+}
+Write-Output 'Documented CIM divergence classifier positive and negative controls passed.'
 function Get-NetstatOracle {
     $result = [ordered]@{}
     $counts = @{}
@@ -146,6 +174,7 @@ $mismatched = @{ listeners = 0; services = 0; tools = 0 }
 $netstatMatched = 0
 $netstatChanged = 0
 $netstatMismatched = 0
+$cimDiverged = 0
 foreach ($key in $before.Keys) {
     $row = @($lines | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
     if ($row.Count -ne 1) { throw 'Missing or ambiguous native inventory row' }
@@ -177,6 +206,11 @@ foreach ($key in $before.Keys) {
         continue
     }
     if ($actual -cne $after[$key]) {
+        if ($category -eq 'listeners' -and (Test-DocumentedCimDivergence $key $actual $before[$key] $after[$key] $netstatBefore[$key] $netstatAfter[$key])) {
+            $cimDiverged++
+            Write-Output "Remote inventory documented CIM divergence (not CIM match): $key native=[$actual] CIM=[$($after[$key])] stable netstat confirms native"
+            continue
+        }
         $mismatched[$category]++
         # Fixed row key and validated aggregate values only; no raw endpoints or process IDs.
         Write-Output "Remote inventory mismatch: $key native=[$actual] oracle=[$($after[$key])]"
@@ -195,9 +229,10 @@ if ($lines -cnotcontains 'Sampled listeners and name/service matches only. Publi
     throw 'Missing native inventory limitations'
 }
 Write-Output "Remote inventory netstat oracle: matched=$netstatMatched changed=$netstatChanged mismatched=$netstatMismatched"
+Write-Output "Remote inventory CIM documented divergences=$cimDiverged (not counted as matches)"
 if ($netstatMismatched -ne 0 -or $netstatMatched -eq 0) { throw 'Native inventory netstat comparison failed or inconclusive' }
 foreach ($category in @('listeners','services','tools')) {
     if ($mismatched[$category] -ne 0) { throw "Native inventory differs from stable $category oracle" }
     if ($matched[$category] -eq 0) { throw "No stable $category comparisons; inconclusive" }
 }
-Write-Output 'Independent stable aggregate comparisons only; no publisher identity, active remote session or network reachability established.'
+Write-Output 'Stable native/netstat comparisons and separately classified CIM divergences only; no publisher identity, active remote session or network reachability established.'
