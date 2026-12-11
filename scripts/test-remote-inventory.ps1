@@ -17,6 +17,57 @@ $tools = [ordered]@{
     'VNC' = @('winvnc','tvnserver','vncserver','vncserverui')
     'OpenSSH server' = @('sshd')
 }
+function Get-NetstatOracle {
+    $result = [ordered]@{}
+    $counts = @{}
+    $exe = Join-Path ([Environment]::SystemDirectory) 'netstat.exe'
+    foreach ($case in @(@{ Family = 'IPv4'; Protocol = 'tcp' }, @{ Family = 'IPv6'; Protocol = 'tcpv6' })) {
+        $family = $case.Family
+        foreach ($port in $ports.Keys) {
+            $counts["$family TCP $port ($($ports[$port])): "] = @{ loopback = 0; wildcard = 0; other = 0; unknown_owner = 0 }
+        }
+        $rows = @(& $exe -ano -p $case.Protocol 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $rows.Count -gt 65536) {
+            throw 'Netstat listener oracle unavailable or over limit'
+        }
+        foreach ($line in $rows) {
+            if ($line -notmatch '^\s*TCP\s+') { continue }
+            if ($line -notmatch '^\s*TCP\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s*$') {
+                throw 'Malformed netstat TCP row'
+            }
+            $endpoint = $Matches[1]
+            $state = $Matches[3]
+            $owner = [uint32]$Matches[4]
+            if ($state -cne 'LISTENING') { continue }
+            if ($endpoint -notmatch '^(?:\[([^\]]+)\]|([^:]+)):(\d+)$') {
+                throw 'Malformed netstat local listener endpoint'
+            }
+            $address = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            $port = [string]([uint16]$Matches[3])
+            if (-not $ports.Contains($port)) { continue }
+            $ip = $null
+            if (-not [Net.IPAddress]::TryParse($address, [ref]$ip)) {
+                throw 'Invalid netstat listener address'
+            }
+            if (($family -eq 'IPv4' -and $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) -or
+                ($family -eq 'IPv6' -and $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetworkV6)) {
+                throw 'Unexpected netstat listener family'
+            }
+            if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+            $scope = if ([Net.IPAddress]::IsLoopback($ip)) { 'loopback' }
+                elseif ($ip.Equals([Net.IPAddress]::Any) -or $ip.Equals([Net.IPAddress]::IPv6Any)) { 'wildcard' }
+                else { 'other' }
+            $row = $counts["$family TCP $port ($($ports[$port])): "]
+            $row[$scope]++
+            if ($owner -eq 0) { $row.unknown_owner++ }
+        }
+    }
+    foreach ($key in $counts.Keys) {
+        $row = $counts[$key]
+        $result[$key] = "loopback=$($row.loopback) wildcard=$($row.wildcard) other=$($row.other) unknown_owner=$($row.unknown_owner)"
+    }
+    return $result
+}
 function Get-Oracle {
     $result = [ordered]@{}
     $counts = @{}
@@ -83,13 +134,18 @@ function Get-Oracle {
     return $result
 }
 $before = Get-Oracle
+$netstatBefore = Get-NetstatOracle
 $lines = @(& $CliPath --lang=en remote-inventory)
 if ($LASTEXITCODE -ne 0) { throw 'Native remote inventory sample incomplete on hosted runner' }
+$netstatAfter = Get-NetstatOracle
 $after = Get-Oracle
-if ($before.Count -ne 28 -or $after.Count -ne 28) { throw 'Independent inventory sample incomplete' }
+if ($before.Count -ne 28 -or $after.Count -ne 28 -or $netstatBefore.Count -ne 10 -or $netstatAfter.Count -ne 10) { throw 'Independent inventory sample incomplete' }
 $matched = @{ listeners = 0; services = 0; tools = 0 }
 $changed = @{ listeners = 0; services = 0; tools = 0 }
 $mismatched = @{ listeners = 0; services = 0; tools = 0 }
+$netstatMatched = 0
+$netstatChanged = 0
+$netstatMismatched = 0
 foreach ($key in $before.Keys) {
     $row = @($lines | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
     if ($row.Count -ne 1) { throw 'Missing or ambiguous native inventory row' }
@@ -103,6 +159,19 @@ foreach ($key in $before.Keys) {
         tools { $actual -cmatch '^\d+$' }
     }
     if (-not $valid) { throw 'Malformed native inventory state' }
+    if ($category -eq 'listeners') {
+        if (-not $netstatBefore.Contains($key) -or -not $netstatAfter.Contains($key)) {
+            throw 'Missing netstat aggregate'
+        }
+        if ($netstatBefore[$key] -cne $netstatAfter[$key]) {
+            $netstatChanged++
+        } elseif ($actual -cne $netstatAfter[$key]) {
+            $netstatMismatched++
+            Write-Output "Remote inventory netstat mismatch: $key native=[$actual] netstat=[$($netstatAfter[$key])]"
+        } else {
+            $netstatMatched++
+        }
+    }
     if ($before[$key] -cne $after[$key]) {
         $changed[$category]++
         continue
@@ -111,6 +180,10 @@ foreach ($key in $before.Keys) {
         $mismatched[$category]++
         # Fixed row key and validated aggregate values only; no raw endpoints or process IDs.
         Write-Output "Remote inventory mismatch: $key native=[$actual] oracle=[$($after[$key])]"
+        if ($category -eq 'listeners') {
+            $stable = $netstatBefore[$key] -ceq $netstatAfter[$key]
+            Write-Output "Remote inventory third source: $key netstat=[$($netstatAfter[$key])] stable=$stable"
+        }
         continue
     }
     $matched[$category]++
@@ -121,6 +194,8 @@ foreach ($category in @('listeners','services','tools')) {
 if ($lines -cnotcontains 'Sampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.') {
     throw 'Missing native inventory limitations'
 }
+Write-Output "Remote inventory netstat oracle: matched=$netstatMatched changed=$netstatChanged mismatched=$netstatMismatched"
+if ($netstatMismatched -ne 0 -or $netstatMatched -eq 0) { throw 'Native inventory netstat comparison failed or inconclusive' }
 foreach ($category in @('listeners','services','tools')) {
     if ($mismatched[$category] -ne 0) { throw "Native inventory differs from stable $category oracle" }
     if ($matched[$category] -eq 0) { throw "No stable $category comparisons; inconclusive" }
