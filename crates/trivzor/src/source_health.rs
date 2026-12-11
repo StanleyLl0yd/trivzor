@@ -311,8 +311,12 @@ pub(crate) struct InventoryServices([Result<ServiceState, Option<i32>>; INVENTOR
 
 impl InventoryServices {
     pub(crate) fn overview(&self) -> String {
-        let running = INVENTORY_SERVICES.into_iter().zip(self.0)
-            .filter_map(|(name, result)| matches!(result, Ok(ServiceState::Running)).then_some(name))
+        let running = INVENTORY_SERVICES
+            .into_iter()
+            .zip(self.0)
+            .filter_map(|(name, result)| {
+                matches!(result, Ok(ServiceState::Running)).then_some(name)
+            })
             .collect::<Vec<_>>();
         let names = if running.is_empty() {
             crate::tr!("none in sample", "нет в выборке").into()
@@ -324,7 +328,10 @@ impl InventoryServices {
         } else {
             ""
         };
-        crate::trf!("Running fixed service names: {names}{limitation}", "Работающие службы из списка: {names}{limitation}")
+        crate::trf!(
+            "Running fixed service names: {names}{limitation}",
+            "Работающие службы из списка: {names}{limitation}"
+        )
     }
 
     pub(crate) fn incomplete(&self) -> bool {

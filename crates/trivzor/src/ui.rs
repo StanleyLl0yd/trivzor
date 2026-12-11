@@ -1501,7 +1501,10 @@ impl ActivityView {
                     self.smb_status
                 );
                 text.push_str(self.consent_status.overview());
-                text.push_str(crate::tr!("\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n", "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"));
+                text.push_str(crate::tr!(
+                    "\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n",
+                    "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"
+                ));
                 text.push_str(self.inventory_status.overview());
                 text.push_str(&crate::trf!(
                     "\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
@@ -2205,8 +2208,9 @@ mod tests {
         let mut view = ActivityView::new("Security fixture".into());
         view.consent_status = crate::localized!("Detailed camera sentinel", "Подробная камера")
             .with_overview(|| crate::tr!("Camera summary", "Кратко: камера").into());
-        view.inventory_status = crate::localized!("Detailed inventory sentinel", "Подробная инвентаризация")
-            .with_overview(|| crate::tr!("Inventory summary", "Кратко: инвентаризация").into());
+        view.inventory_status =
+            crate::localized!("Detailed inventory sentinel", "Подробная инвентаризация")
+                .with_overview(|| crate::tr!("Inventory summary", "Кратко: инвентаризация").into());
         let overview = view.page_text(Page::Overview);
         assert!(overview.contains("Camera summary"));
         assert!(overview.contains("Inventory summary"));
