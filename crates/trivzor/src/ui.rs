@@ -1288,6 +1288,7 @@ struct ActivityView {
     session_status: Localized,
     smb_status: Localized,
     consent_status: Localized,
+    inventory_status: Localized,
     session_notification_status: Localized,
     startup_history: Localized,
     terminal_history: Localized,
@@ -1321,6 +1322,7 @@ impl ActivityView {
             ),
             smb_status: SessionKind::Smb.checking(),
             consent_status: SessionKind::Consent.checking(),
+            inventory_status: SessionKind::Inventory.checking(),
             session_notification_status: crate::localized!(
                 "WTS refresh notifications: not registered.",
                 "Уведомления WTS: не зарегистрированы."
@@ -1450,8 +1452,8 @@ impl ActivityView {
             self.rejected
         );
         format!(
-            "{base}\r\n\r\n{}\r\n\r\n{}",
-            self.admin_status, self.consent_status
+            "{base}\r\n\r\n{}\r\n\r\n{}\r\n\r\n{}",
+            self.admin_status, self.consent_status, self.inventory_status
         )
     }
 
@@ -1503,6 +1505,11 @@ impl ActivityView {
                     self.smb_status
                 );
                 text.push_str(&self.consent_status);
+                text.push_str(crate::tr!(
+                    "\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n",
+                    "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"
+                ));
+                text.push_str(&self.inventory_status);
                 text.push_str(crate::tr!(
                     "\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
                     "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"
@@ -1588,6 +1595,7 @@ enum SessionKind {
     Rdp,
     Smb,
     Consent,
+    Inventory,
 }
 
 impl SessionKind {
@@ -1598,6 +1606,10 @@ impl SessionKind {
             Self::Consent => {
                 crate::tr!("Camera and microphone records", "Записи камеры и микрофона")
             }
+            Self::Inventory => crate::tr!(
+                "Remote access inventory",
+                "Инвентаризация удалённого доступа"
+            ),
         }
     }
 
@@ -1606,6 +1618,7 @@ impl SessionKind {
             Self::Rdp => crate::sessions::sample_display,
             Self::Smb => crate::smb_sessions::sample_display,
             Self::Consent => crate::consent::sample_display,
+            Self::Inventory => crate::inventory::sample_display,
         }
     }
 
@@ -1814,6 +1827,8 @@ pub(crate) fn run() -> io::Result<()> {
     let mut smb = SessionRefresh::new(Instant::now(), SessionKind::Smb);
     let mut consent = SessionRefresh::new(Instant::now(), SessionKind::Consent);
     let mut consent_due = Instant::now();
+    let mut inventory = SessionRefresh::new(Instant::now(), SessionKind::Inventory);
+    let mut inventory_due = Instant::now();
     sessions.poll(Instant::now(), &mut view.session_status);
     smb.poll(Instant::now(), &mut view.smb_status);
     let audit_deadline = Instant::now() + Duration::from_secs(10);
@@ -1964,6 +1979,11 @@ pub(crate) fn run() -> io::Result<()> {
             consent_due = now + Duration::from_secs(10);
         }
         dirty |= consent.poll(now, &mut view.consent_status);
+        if now >= inventory_due {
+            inventory.hint();
+            inventory_due = now + Duration::from_secs(30);
+        }
+        dirty |= inventory.poll(now, &mut view.inventory_status);
         if TRAY_OPEN.replace(false) && view.tray_available {
             window.restore();
         }
@@ -2017,7 +2037,7 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             2000
         };
-        let base_timeout = if consent.disabled {
+        let base_timeout = if consent.disabled && inventory.disabled {
             base_timeout
         } else {
             base_timeout.min(2000)

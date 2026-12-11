@@ -18,6 +18,8 @@ mod dxgi_sensor;
 mod etw_probe;
 #[cfg(windows)]
 mod health;
+#[cfg(windows)]
+mod inventory;
 mod localization;
 #[cfg(windows)]
 mod preferences;
@@ -109,6 +111,7 @@ fn main() -> std::process::ExitCode {
     let admin_health = args == ["admin-health"];
     let privacy_health = args == ["privacy-health"];
     let consent = args == ["consent-health"];
+    let inventory = args == ["remote-inventory"];
     let sessions = args == ["sessions"];
     let smb_sessions = args == ["smb-sessions"];
     let terminal_history = args == ["sessions-history"];
@@ -166,6 +169,7 @@ fn main() -> std::process::ExitCode {
         && !admin_health
         && !privacy_health
         && !consent
+        && !inventory
         && !sessions
         && !smb_sessions
         && !terminal_history
@@ -177,8 +181,8 @@ fn main() -> std::process::ExitCode {
         eprintln!(
             "{}",
             crate::tr!(
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | admin-health | privacy-health | consent-health | sessions | smb-sessions | admin-history | admin-watch <1-3600 seconds> | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
-                "M0: trivzor [--lang=en|ru|system] [ui] | health | admin-health | privacy-health | consent-health | sessions | smb-sessions | admin-history | admin-watch <1–3600 секунд> | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | admin-health | privacy-health | consent-health | remote-inventory | sessions | smb-sessions | admin-history | admin-watch <1-3600 seconds> | sessions-history | sessions-watch <1-3600 seconds> | snapshot [--counts-only] | watch <1-3600 seconds> [--counts-only]",
+                "M0: trivzor [--lang=en|ru|system] [ui] | health | admin-health | privacy-health | consent-health | remote-inventory | sessions | smb-sessions | admin-history | admin-watch <1–3600 секунд> | sessions-history | sessions-watch <1–3600 секунд> | snapshot [--counts-only] | watch <1–3600 секунд> [--counts-only]"
             )
         );
         return std::process::ExitCode::FAILURE;
@@ -196,6 +200,8 @@ fn main() -> std::process::ExitCode {
             dxgi_manifest::run()
         } else if consent {
             consent::run()
+        } else if inventory {
+            inventory::run()
         } else if sessions {
             sessions::run()
         } else if smb_sessions {
