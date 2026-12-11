@@ -17,6 +17,10 @@ Use the exact extracted candidate on a Windows 10/11 machine that you own or are
 
 A positive requires the corresponding Windows usage-record transition observed during the controlled action; idle non-change is a negative control for that selected app only. This is method-specific metadata evidence, not proof of recording or full coverage.
 
+## Release identity
+
+For v0.1.0, execute physical and visual acceptance after publication using the exact published ZIP and checksum. Record its release version and BUILD.txt identity. Hosted artifacts can support engineering validation but do not substitute for acceptance of the published build. Report limitations and failures; do not change the published artifact.
+
 ## Remote-access inventory
 
 - Compare sampled IPv4 and IPv6 listener counts with numeric Windows netstat (`netstat -ano -p tcp` and `netstat -ano -p tcpv6`) and Get-NetTCPConnection -State Listen (local comparison only). Hosted CI observed a CIM/netstat discrepancy on three IPv4 wildcard rows; if sources disagree on a client, record it separately rather than silently treating either source as complete. Check conventional ports 22, 445, 3389, 5985 and 5986; group loopback, wildcard and other addresses without sharing addresses or PIDs. Compare only when independently sampled counts are stable before/after Trivzor refresh.

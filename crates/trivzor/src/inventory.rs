@@ -324,6 +324,77 @@ impl Inventory {
             || self.services.incomplete()
     }
 
+    fn overview(&self) -> String {
+        let mut text = String::new();
+        let families = usize::from(self.ipv4.is_ok()) + usize::from(self.ipv6.is_ok());
+        let _ = write!(
+            text,
+            "{} {families}/2\r\n",
+            crate::tr!("IP families sampled:", "Проверено семейств IP:")
+        );
+        for (name, port) in PORTS {
+            if families == 0 {
+                let _ = write!(
+                    text,
+                    "{name} ({port}): {}\r\n",
+                    crate::tr!("unknown", "неизвестно")
+                );
+                continue;
+            }
+            let mut loopback = 0;
+            let mut other = 0;
+            for rows in [&self.ipv4, &self.ipv6]
+                .into_iter()
+                .filter_map(|sample| sample.as_ref().ok())
+            {
+                let counts = Counts::from_rows(rows, port);
+                loopback += counts.loopback;
+                other += counts.wildcard + counts.other;
+            }
+            let _ = write!(
+                text,
+                "{name} ({port}): {}={loopback}, {}={other}{}\r\n",
+                crate::tr!("loopback", "loopback"),
+                crate::tr!("non-loopback", "вне loopback"),
+                if families == 1 {
+                    crate::tr!(" (partial)", " (неполная выборка)")
+                } else {
+                    ""
+                }
+            );
+        }
+        let names = match &self.tools {
+            Ok(counts) => {
+                let names = TOOLS
+                    .into_iter()
+                    .zip(counts)
+                    .filter(|(_, count)| **count != 0)
+                    .map(|((name, _), _)| name)
+                    .collect::<Vec<_>>();
+                if names.is_empty() {
+                    crate::tr!("none in sample", "нет в выборке").into()
+                } else {
+                    names.join(", ")
+                }
+            }
+            Err(_) => crate::tr!("unknown", "неизвестно").into(),
+        };
+        let _ = write!(
+            text,
+            "{} {names}\r\n{}\r\n{}",
+            crate::tr!(
+                "Remote tool name hints:",
+                "Совпадения имён удалённых инструментов:"
+            ),
+            self.services.overview(),
+            crate::tr!(
+                "Publisher unverified; listener and name hints do not establish remote reachability or active sessions.",
+                "Издатель не проверен; сокеты и совпадения имён не доказывают сетевую доступность или активные сеансы."
+            )
+        );
+        text
+    }
+
     fn display(&self, local_details: bool) -> String {
         let mut text = String::new();
         for (family, sample) in [("IPv4", &self.ipv4), ("IPv6", &self.ipv6)] {
@@ -382,6 +453,7 @@ impl Inventory {
 pub(crate) fn sample_display() -> crate::localization::Localized {
     let inventory = Inventory::read();
     crate::localization::Localized::render(|| inventory.display(true))
+        .with_overview(|| inventory.overview())
 }
 
 pub(crate) fn run() -> io::Result<()> {
