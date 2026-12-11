@@ -1451,7 +1451,10 @@ impl ActivityView {
             self.terminal_live.display(),
             self.rejected
         );
-        format!("{base}\r\n\r\n{}\r\n\r\n{}\r\n\r\n{}", self.admin_status, self.consent_status, self.inventory_status)
+        format!(
+            "{base}\r\n\r\n{}\r\n\r\n{}\r\n\r\n{}",
+            self.admin_status, self.consent_status, self.inventory_status
+        )
     }
 
     fn activity_text(&self) -> String {
@@ -1594,8 +1597,13 @@ impl SessionKind {
         match self {
             Self::Rdp => crate::tr!("RDP sessions", "RDP-сеансы"),
             Self::Smb => crate::tr!("SMB server sessions", "Сеансы SMB-сервера"),
-            Self::Consent => crate::tr!("Camera and microphone records", "Записи камеры и микрофона"),
-            Self::Inventory => crate::tr!("Remote access inventory", "Инвентаризация удалённого доступа"),
+            Self::Consent => {
+                crate::tr!("Camera and microphone records", "Записи камеры и микрофона")
+            }
+            Self::Inventory => crate::tr!(
+                "Remote access inventory",
+                "Инвентаризация удалённого доступа"
+            ),
         }
     }
 
@@ -2023,7 +2031,11 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             2000
         };
-        let base_timeout = if consent.disabled && inventory.disabled { base_timeout } else { base_timeout.min(2000) };
+        let base_timeout = if consent.disabled && inventory.disabled {
+            base_timeout
+        } else {
+            base_timeout.min(2000)
+        };
         let timeout = view.recovery.wait_timeout(Instant::now(), base_timeout);
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(count, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE)

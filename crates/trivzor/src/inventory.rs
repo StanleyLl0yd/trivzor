@@ -8,25 +8,49 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN, TCP_TABLE_OWNER_PID_LISTENER,
+    GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 
-const PORTS: [(&str, u16); 5] = [("SSH", 22), ("SMB", 445), ("RDP", 3389), ("WinRM HTTP", 5985), ("WinRM HTTPS", 5986)];
+const PORTS: [(&str, u16); 5] = [
+    ("SSH", 22),
+    ("SMB", 445),
+    ("RDP", 3389),
+    ("WinRM HTTP", 5985),
+    ("WinRM HTTPS", 5986),
+];
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROCESSES: usize = 4096;
 const MAX_OWNERS: usize = 8;
 const TOOLS: [(&str, &[&str]); 7] = [
     ("AnyDesk", &["anydesk.exe"]),
     ("RustDesk", &["rustdesk.exe"]),
-    ("TeamViewer", &["teamviewer.exe", "teamviewer_service.exe", "teamviewer_desktop.exe"]),
-    ("Chrome Remote Desktop", &["remoting_host.exe", "remoting_desktop.exe"]),
+    (
+        "TeamViewer",
+        &[
+            "teamviewer.exe",
+            "teamviewer_service.exe",
+            "teamviewer_desktop.exe",
+        ],
+    ),
+    (
+        "Chrome Remote Desktop",
+        &["remoting_host.exe", "remoting_desktop.exe"],
+    ),
     ("Quick Assist", &["quickassist.exe"]),
-    ("VNC", &["winvnc.exe", "tvnserver.exe", "vncserver.exe", "vncserverui.exe"]),
+    (
+        "VNC",
+        &[
+            "winvnc.exe",
+            "tvnserver.exe",
+            "vncserver.exe",
+            "vncserverui.exe",
+        ],
+    ),
     ("OpenSSH server", &["sshd.exe"]),
 ];
 
@@ -39,9 +63,13 @@ enum Scope {
 
 fn scope_v4(address: [u8; 4]) -> Scope {
     let address = Ipv4Addr::from(address);
-    if address.is_loopback() { Scope::Loopback }
-    else if address.is_unspecified() { Scope::Wildcard }
-    else { Scope::Other }
+    if address.is_loopback() {
+        Scope::Loopback
+    } else if address.is_unspecified() {
+        Scope::Wildcard
+    } else {
+        Scope::Other
+    }
 }
 
 fn scope_v6(address: [u8; 16]) -> Scope {
@@ -49,9 +77,13 @@ fn scope_v6(address: [u8; 16]) -> Scope {
     if let Some(mapped) = address.to_ipv4_mapped() {
         return scope_v4(mapped.octets());
     }
-    if address.is_loopback() { Scope::Loopback }
-    else if address.is_unspecified() { Scope::Wildcard }
-    else { Scope::Other }
+    if address.is_loopback() {
+        Scope::Loopback
+    } else if address.is_unspecified() {
+        Scope::Wildcard
+    } else {
+        Scope::Other
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,20 +101,37 @@ fn v4(row: MIB_TCPROW_OWNER_PID) -> io::Result<Listener> {
     if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
         return Err(io::Error::other("unexpected TCP listener state"));
     }
-    Ok(Listener { port: decode_port(row.dwLocalPort), scope: scope_v4(row.dwLocalAddr.to_ne_bytes()), pid: row.dwOwningPid })
+    Ok(Listener {
+        port: decode_port(row.dwLocalPort),
+        scope: scope_v4(row.dwLocalAddr.to_ne_bytes()),
+        pid: row.dwOwningPid,
+    })
 }
 
 fn v6(row: MIB_TCP6ROW_OWNER_PID) -> io::Result<Listener> {
     if row.dwState != MIB_TCP_STATE_LISTEN as u32 {
         return Err(io::Error::other("unexpected TCP listener state"));
     }
-    Ok(Listener { port: decode_port(row.dwLocalPort), scope: scope_v6(row.ucLocalAddr), pid: row.dwOwningPid })
+    Ok(Listener {
+        port: decode_port(row.dwLocalPort),
+        scope: scope_v6(row.ucLocalAddr),
+        pid: row.dwOwningPid,
+    })
 }
 
 fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
     let mut bytes = 0u32;
     // SAFETY: null sizing request; local listener table only.
-    let result = unsafe { GetExtendedTcpTable(ptr::null_mut(), &mut bytes, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+    let result = unsafe {
+        GetExtendedTcpTable(
+            ptr::null_mut(),
+            &mut bytes,
+            0,
+            family,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        )
+    };
     if result != ERROR_INSUFFICIENT_BUFFER {
         return Err(io::Error::from_raw_os_error(result as i32));
     }
@@ -93,7 +142,16 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
         let mut buffer = vec![0u32; (bytes as usize).div_ceil(4)];
         let capacity = buffer.len() * 4;
         // SAFETY: aligned, initialized allocation of at least the advertised size.
-        let result = unsafe { GetExtendedTcpTable(buffer.as_mut_ptr().cast(), &mut bytes, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+        let result = unsafe {
+            GetExtendedTcpTable(
+                buffer.as_mut_ptr().cast(),
+                &mut bytes,
+                0,
+                family,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
         if result == ERROR_INSUFFICIENT_BUFFER {
             continue;
         }
@@ -107,11 +165,19 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
         let count = buffer[0] as usize;
         let base = buffer.as_ptr().cast::<u8>();
         let (offset, stride) = if family == u32::from(AF_INET) {
-            (offset_of!(MIB_TCPTABLE_OWNER_PID, table), size_of::<MIB_TCPROW_OWNER_PID>())
+            (
+                offset_of!(MIB_TCPTABLE_OWNER_PID, table),
+                size_of::<MIB_TCPROW_OWNER_PID>(),
+            )
         } else {
-            (offset_of!(MIB_TCP6TABLE_OWNER_PID, table), size_of::<MIB_TCP6ROW_OWNER_PID>())
+            (
+                offset_of!(MIB_TCP6TABLE_OWNER_PID, table),
+                size_of::<MIB_TCP6ROW_OWNER_PID>(),
+            )
         };
-        let end = count.checked_mul(stride).and_then(|n| n.checked_add(offset));
+        let end = count
+            .checked_mul(stride)
+            .and_then(|n| n.checked_add(offset));
         if !matches!(end, Some(n) if n <= returned) {
             return Err(io::Error::other("invalid TCP listener row count"));
         }
@@ -132,7 +198,9 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
         }
         return Ok(rows);
     }
-    Err(io::Error::other("TCP listener table changed during sampling"))
+    Err(io::Error::other(
+        "TCP listener table changed during sampling",
+    ))
 }
 
 #[derive(Default)]
@@ -155,8 +223,11 @@ impl Counts {
         if row.pid == 0 {
             self.unknown_owner += 1;
         } else if !self.owners.contains(&row.pid) {
-            if self.owners.len() < MAX_OWNERS { self.owners.push(row.pid); }
-            else { self.owner_limit = true; }
+            if self.owners.len() < MAX_OWNERS {
+                self.owners.push(row.pid);
+            } else {
+                self.owner_limit = true;
+            }
         }
     }
 
@@ -178,7 +249,11 @@ impl Drop for ProcessSnapshot {
 }
 
 fn tool_index(name: &str) -> Option<usize> {
-    TOOLS.iter().position(|(_, names)| names.iter().any(|candidate| name.eq_ignore_ascii_case(candidate)))
+    TOOLS.iter().position(|(_, names)| {
+        names
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
+    })
 }
 
 fn processes() -> io::Result<[usize; TOOLS.len()]> {
@@ -188,16 +263,27 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
         return Err(io::Error::last_os_error());
     }
     let snapshot = ProcessSnapshot(raw);
-    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
     let mut counts = [0; TOOLS.len()];
     // SAFETY: live snapshot and initialized writable entry.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     for _ in 0..MAX_PROCESSES {
         if ok == 0 {
             let error = io::Error::last_os_error();
-            return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { Ok(counts) } else { Err(error) };
+            return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                Ok(counts)
+            } else {
+                Err(error)
+            };
         }
-        let end = entry.szExeFile.iter().position(|unit| *unit == 0).ok_or_else(|| io::Error::other("invalid process basename"))?;
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|unit| *unit == 0)
+            .ok_or_else(|| io::Error::other("invalid process basename"))?;
         let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
         if let Some(index) = tool_index(&name) {
             counts[index] += 1;
@@ -208,7 +294,9 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
     if ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
         return Ok(counts);
     }
-    Err(io::Error::other("process snapshot incomplete or over limit"))
+    Err(io::Error::other(
+        "process snapshot incomplete or over limit",
+    ))
 }
 
 struct Inventory {
@@ -230,7 +318,10 @@ impl Inventory {
     }
 
     fn incomplete(&self) -> bool {
-        self.ipv4.is_err() || self.ipv6.is_err() || self.tools.is_err() || self.services.incomplete()
+        self.ipv4.is_err()
+            || self.ipv6.is_err()
+            || self.tools.is_err()
+            || self.services.incomplete()
     }
 
     fn overview(&self) -> String {
@@ -278,21 +369,45 @@ impl Inventory {
             if let Ok(rows) = sample {
                 for (name, port) in PORTS {
                     let c = Counts::from_rows(rows, port);
-                    let _ = write!(text, "{family} TCP {port} ({name}): loopback={} wildcard={} other={} unknown_owner={}\r\n", c.loopback, c.wildcard, c.other, c.unknown_owner);
+                    let _ = write!(
+                        text,
+                        "{family} TCP {port} ({name}): loopback={} wildcard={} other={} unknown_owner={}\r\n",
+                        c.loopback, c.wildcard, c.other, c.unknown_owner
+                    );
                     if local_details && !c.owners.is_empty() {
-                        let _ = writeln!(text, "  {} {:?}{}\r", crate::tr!("Sampled owner PIDs:", "PID владельцев в выборке:"), c.owners, if c.owner_limit { " +" } else { "" });
+                        let _ = writeln!(
+                            text,
+                            "  {} {:?}{}\r",
+                            crate::tr!("Sampled owner PIDs:", "PID владельцев в выборке:"),
+                            c.owners,
+                            if c.owner_limit { " +" } else { "" }
+                        );
                     }
                 }
             } else {
-                let _ = write!(text, "{family}: {}\r\n", crate::tr!("listener sample unavailable", "выборка слушающих сокетов недоступна"));
+                let _ = write!(
+                    text,
+                    "{family}: {}\r\n",
+                    crate::tr!(
+                        "listener sample unavailable",
+                        "выборка слушающих сокетов недоступна"
+                    )
+                );
             }
         }
         if let Ok(counts) = &self.tools {
             for ((name, _), count) in TOOLS.into_iter().zip(counts) {
-                let _ = write!(text, "{name}: {}={count}\r\n", crate::tr!("process name matches", "совпадений имени процесса"));
+                let _ = write!(
+                    text,
+                    "{name}: {}={count}\r\n",
+                    crate::tr!("process name matches", "совпадений имени процесса")
+                );
             }
         } else {
-            text.push_str(crate::tr!("Process name sample unavailable.\r\n", "Выборка имён процессов недоступна.\r\n"));
+            text.push_str(crate::tr!(
+                "Process name sample unavailable.\r\n",
+                "Выборка имён процессов недоступна.\r\n"
+            ));
         }
         text.push_str(&self.services.display());
         text.push_str(crate::tr!(
@@ -333,24 +448,35 @@ mod tests {
         assert_eq!(scope_v4([10, 0, 0, 1]), Scope::Other);
         assert_eq!(scope_v6(Ipv6Addr::LOCALHOST.octets()), Scope::Loopback);
         assert_eq!(scope_v6(Ipv6Addr::UNSPECIFIED.octets()), Scope::Wildcard);
-        assert_eq!(scope_v6(Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets()), Scope::Loopback);
+        assert_eq!(
+            scope_v6(Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets()),
+            Scope::Loopback
+        );
         assert_eq!(decode_port(u32::from(3389u16.to_be())), 3389);
         assert_eq!(decode_port(0xabcd0000 | u32::from(3389u16.to_be())), 3389);
     }
 
     #[test]
     fn native_owned_loopback_listeners() {
-        for (address, family) in [("127.0.0.1:0", u32::from(AF_INET)), ("[::1]:0", u32::from(AF_INET6))] {
+        for (address, family) in [
+            ("127.0.0.1:0", u32::from(AF_INET)),
+            ("[::1]:0", u32::from(AF_INET6)),
+        ] {
             let listener = TcpListener::bind(address).expect("owned loopback listener");
             let port = listener.local_addr().unwrap().port();
             let pid = std::process::id();
-            let matches = |rows: Vec<Listener>| rows.into_iter().any(|row| row.port == port && row.pid == pid && row.scope == Scope::Loopback);
+            let matches = |rows: Vec<Listener>| {
+                rows.into_iter()
+                    .any(|row| row.port == port && row.pid == pid && row.scope == Scope::Loopback)
+            };
             let selected = table(family, &[port]).expect("native listener table");
             assert!(selected.iter().all(|row| row.port == port));
             assert!(matches(selected));
             assert!(table(family, &[]).expect("empty port selection").is_empty());
             drop(listener);
-            assert!(!matches(table(family, &[port]).expect("native post-close listener table")));
+            assert!(!matches(
+                table(family, &[port]).expect("native post-close listener table")
+            ));
         }
     }
 
@@ -358,7 +484,11 @@ mod tests {
     fn owner_list_is_bounded() {
         let mut counts = Counts::default();
         for pid in 1..=16 {
-            counts.record(Listener { port: 3389, scope: Scope::Loopback, pid });
+            counts.record(Listener {
+                port: 3389,
+                scope: Scope::Loopback,
+                pid,
+            });
         }
         assert_eq!(counts.loopback, 16);
         assert_eq!(counts.owners.len(), MAX_OWNERS);
