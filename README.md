@@ -54,7 +54,7 @@ A native diagnostic window already displays selected Windows Security observatio
 
 Those experiments do not establish remote origin, screen recording detection, comprehensive coverage or Windows 10/11 client compatibility. There is no downloadable release or installer yet.
 
-The next destination is **v0.1.0 Technical Preview**: a background service, system tray, history, notifications and the first verified sensors. Later milestones will expand privacy monitoring, contextual analysis and user-authorized response, leading toward **v1.0.0**.
+The next destination is **v0.1.0 Technical Preview**: a useful portable monitor with camera/microphone usage records, remote-access inventory, a unified overview and explicit coverage limits. Later milestones will expand privacy monitoring, contextual analysis and user-authorized response, leading toward **v1.0.0**.
 
 [Roadmap](ROADMAP.md) · [Detection coverage and evidence](DETECTION_MATRIX.md) · [Releases](https://github.com/StanleyLl0yd/trivzor/releases)
 
@@ -66,7 +66,7 @@ The next destination is **v0.1.0 Technical Preview**: a background service, syst
 
 [Building and contributing](CONTRIBUTING.md) · [Testing](TESTING.md) · [Dependencies](DEPENDENCIES.md) · [Release process](RELEASING.md) · [Changelog](CHANGELOG.md)
 
-The project license has not yet been decided. A public repository does not, by itself, grant permission to redistribute its contents.
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Source is available for permitted noncommercial purposes; commercial use requires separate authorization unless permitted by the license.
 
 ---
 

@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased — M0 candidate
+## Unreleased — v0.1.0 Technical Preview
 
-- Initial roadmap, product/security/privacy/design contracts and detection matrix.
-- Candidate read-only Windows Security snapshot and synthetic evidence tests.
-- Initial brand vector and design tokens.
-- Compact development/build, dependency, testing and release/lifecycle documentation.
-- No released product or runtime-verified coverage yet.
+- Native bilingual portable UI, tray and explicit coverage limits.
+- Security audit observations and monitoring health; sampled WTS and SMB state; Terminal Services and WinRM/WMI record counts.
+- Read-only administration prerequisites, privacy manifest health and eleven-probe client report.
+- Candidate camera and microphone Windows usage records in Overview, refreshed while portable UI is open; client validation pending.
+- PolyForm Noncommercial 1.0.0 license and portable-first preview plan.
+- No public release yet. Screen capture and keyboard interception remain unverified; no production installed mode or active response.
 
-- Candidate independent audit outcome, IPC endpoint and coarse source-address hints for local Security diagnostics; no RPC-completion or remote-host claims.
+Technical evidence: [TESTING.md](TESTING.md), [DETECTION_MATRIX.md](DETECTION_MATRIX.md), [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2).

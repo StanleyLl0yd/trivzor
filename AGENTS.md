@@ -2,9 +2,9 @@
 
 Trivzor is an independent Rust-native Windows 10/11 x64 Personal Security & Privacy Monitor.
 
-**Product-First, Detection-Driven, Evidence-Based, Security-by-Design, Autonomous, Release-Oriented.**
+**Product-First, Product-Maturity-First, Portable-First, Detection-Driven, Evidence-Based, Security-by-Design, Autonomous, Release-Oriented.**
 
-Prioritize correct evidence and explicit coverage, security/privacy/system integrity, working user-visible monitoring and controls, reliability, accessibility and measured efficiency. Build coherent vertical slices early. Investigate difficult P0 sensors in M0 in parallel with feasible functionality. No endless research, speculative abstractions, micro-PRs, redundant checks or documentation for its own sake.
+Prioritize correct evidence and explicit coverage, security/privacy/system integrity, working user-visible monitoring and controls, reliability, accessibility and measured efficiency. Build coherent vertical slices early. For the first public preview prioritize the four ordered portable product slices in ROADMAP.md. Defer additional ETW privacy/service/IPC/managed configuration/response work until after preview feedback; preserve verified groundwork and explicit coverage gaps. No endless research, speculative abstractions, micro-PRs, redundant checks or documentation for its own sake.
 
 At session start reconcile [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2) with actual protected main, branches, PRs, CI and release status. Do not assume continuity of local checkouts, previous chats, Windows/macOS hosts or installed tools. Preserve completed work. Update the single checkpoint at meaningful boundaries. Follow ROADMAP.md and the applicable PRODUCT.md, ARCHITECTURE.md, SECURITY.md, THREAT_MODEL.md, PRIVACY.md, DETECTION_MATRIX.md, BRAND.md and DESIGN.md. CONTRIBUTING.md defines build and engineering workflow; DEPENDENCIES.md, TESTING.md and RELEASING.md define their respective gates.
 

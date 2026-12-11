@@ -7,12 +7,12 @@ ROADMAP.md defines v0.1.0 Technical Preview, v0.2.0 Privacy Monitor, v0.3.0 Cont
 - Reconcile milestone exit criteria, security findings, actual coverage, documented limitations and supported modes.
 - Use reviewed Cargo.lock, exact protected-main revision and recorded stable toolchain. Build Windows x64 release; version, executable version output and tag must agree once implemented.
 - Pass normal CI, applicable native runtime and lifecycle checks; verify launch and clean exit, then re-extract and retest the package. Actual Windows 10/11 acceptance is mandatory for production.
-- Deliver portable ZIP and appropriate native installer for the supported milestone, release notes, checksums, usage/limitations and required third-party notices. Record source head/build checkout, target, toolchain and lockfile identity; PR merge checkout and source head may differ.
-- Verify archive integrity, SHA-256, executable and provenance; clearly distinguish signed/unsigned and preview/beta/production. No fabricated signing, unsupported functionality or release status. Publish authorized releases only after exact-main verification. If signing credentials or project license are unresolved, record applicable blocker without inventing either.
+- Deliver portable ZIP (no installer required for v0.1.0) and appropriate native installer for later supported milestones, release notes, checksums, usage/limitations and required third-party notices. Record source head/build checkout, target, toolchain and lockfile identity; PR merge checkout and source head may differ.
+- Verify archive integrity, SHA-256, executable and provenance; clearly distinguish signed/unsigned and preview/beta/production. No fabricated signing, unsupported functionality or release status. Publish authorized releases only after exact-main verification. Include the approved PolyForm Noncommercial 1.0.0 project license and third-party notices. If signing credentials are unavailable, explicitly label the authorized portable technical preview unsigned; production signing requirements remain unchanged.
 
 ## Installation and removal acceptance
 
-Installed Mode is the primary product: visible native service, automatic startup, recovery, session-aware monitoring before login/after logout where supported, ordinary-user UI/tray and history. Closing UI does not stop monitoring. Use restrictive ACLs and authenticated authorized IPC. Administrator must be able to stop/configure/uninstall through supported mechanisms.
+Installed Mode remains a long-term product goal, deferred beyond the first portable preview: visible native service, automatic startup, recovery, session-aware monitoring before login/after logout where supported, ordinary-user UI/tray and history. Closing UI does not stop monitoring. Use restrictive ACLs and authenticated authorized IPC. Administrator must be able to stop/configure/uninstall through supported mechanisms.
 
 Portable Mode is temporary, with explicit privilege/coverage limits, no silent service registration or permanent changes, clear cleanup. M0 snapshot is not the completed mode.
 

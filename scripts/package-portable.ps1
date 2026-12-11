@@ -62,6 +62,7 @@ try {
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage.FullName 'trivzor.exe')
     Copy-Item -LiteralPath $cliExe -Destination (Join-Path $stage.FullName 'trivzor-cli.exe')
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage.FullName 'LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
     Copy-Item -LiteralPath (Join-Path $root 'scripts/client-check.ps1') -Destination (Join-Path $stage.FullName 'CLIENT-CHECK.ps1')
 
@@ -171,6 +172,14 @@ try {
         throw 'Packaged Russian administration prerequisite presentation failed'
     }
     Write-Output 'Extracted CLI: nine read-only administration prerequisite states in English and Russian.'
+    $consent = @(& $unpackedCli --lang=en consent-health)
+    $consentExit = $LASTEXITCODE
+    if ($consentExit -notin @(0,1) -or
+        @($consent | Where-Object { $_ -cmatch '^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2 -or
+        $consent -cnotcontains 'ConsentStore records only; coverage unknown.') {
+        throw 'Packaged ConsentStore aggregate contract failed'
+    }
+    Write-Output 'Extracted CLI: bounded ConsentStore aggregate contract; actual device use not established.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
         throw 'Packaged read-only DXGI metadata health failed'
@@ -203,6 +212,10 @@ try {
             throw "Packaged client check incomplete: $name"
         }
     }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=consent-health result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  (camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2) {
+        throw 'Packaged client check missing ConsentStore aggregate rows'
+    }
     foreach ($expectedRow in @(
         "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
         'package_metadata_hashes=matched; publisher authenticity not established',
@@ -220,7 +233,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }
-    Write-Output 'Extracted client check: all eleven bounded probes, provenance, fixed aggregate rows and coverage limitations verified.'
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore aggregate contract, provenance and coverage limitations verified.'
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
