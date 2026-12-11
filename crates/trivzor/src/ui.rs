@@ -1504,7 +1504,10 @@ impl ActivityView {
                 text.push_str(&self.consent_status);
                 text.push_str(crate::tr!("\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n", "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"));
                 text.push_str(&self.inventory_status);
-                text.push_str(crate::tr!("\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n", "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"));
+                text.push_str(crate::tr!(
+                    "\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
+                    "\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n"
+                ));
                 if self.recent.is_empty() {
                     text.push_str(crate::tr!(
                         "No live observations yet; coverage is not established.\r\n",
@@ -1594,7 +1597,9 @@ impl SessionKind {
         match self {
             Self::Rdp => crate::tr!("RDP sessions", "RDP-сеансы"),
             Self::Smb => crate::tr!("SMB server sessions", "Сеансы SMB-сервера"),
-            Self::Consent => crate::tr!("Camera and microphone records", "Записи камеры и микрофона"),
+            Self::Consent => {
+                crate::tr!("Camera and microphone records", "Записи камеры и микрофона")
+            }
             Self::Inventory => crate::tr!("Remote access inventory", "Инвентаризация удалённого доступа"),
         }
     }
