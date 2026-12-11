@@ -89,6 +89,7 @@ $after = Get-Oracle
 if ($before.Count -ne 28 -or $after.Count -ne 28) { throw 'Independent inventory sample incomplete' }
 $matched = @{ listeners = 0; services = 0; tools = 0 }
 $changed = @{ listeners = 0; services = 0; tools = 0 }
+$mismatched = @{ listeners = 0; services = 0; tools = 0 }
 foreach ($key in $before.Keys) {
     $row = @($lines | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
     if ($row.Count -ne 1) { throw 'Missing or ambiguous native inventory row' }
@@ -106,14 +107,22 @@ foreach ($key in $before.Keys) {
         $changed[$category]++
         continue
     }
-    if ($actual -cne $after[$key]) { throw "Native inventory differs from stable oracle: $category ($key)" }
+    if ($actual -cne $after[$key]) {
+        $mismatched[$category]++
+        # Fixed row key and validated aggregate values only; no raw endpoints or process IDs.
+        Write-Output "Remote inventory mismatch: $key native=[$actual] oracle=[$($after[$key])]"
+        continue
+    }
     $matched[$category]++
 }
 foreach ($category in @('listeners','services','tools')) {
-    if ($matched[$category] -eq 0) { throw "No stable $category comparisons; inconclusive" }
-    Write-Output "Remote inventory oracle: $category matched=$($matched[$category]) changed=$($changed[$category])"
+    Write-Output "Remote inventory oracle: $category matched=$($matched[$category]) changed=$($changed[$category]) mismatched=$($mismatched[$category])"
 }
 if ($lines -cnotcontains 'Sampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.') {
     throw 'Missing native inventory limitations'
+}
+foreach ($category in @('listeners','services','tools')) {
+    if ($mismatched[$category] -ne 0) { throw "Native inventory differs from stable $category oracle" }
+    if ($matched[$category] -eq 0) { throw "No stable $category comparisons; inconclusive" }
 }
 Write-Output 'Independent stable aggregate comparisons only; no publisher identity, active remote session or network reachability established.'
