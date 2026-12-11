@@ -294,32 +294,57 @@ pub(crate) fn run_admin() -> io::Result<()> {
 }
 
 const INVENTORY_SERVICES: [&str; 11] = [
-    "TermService", "LanmanServer", "WinRM", "RemoteRegistry", "Winmgmt", "sshd",
-    "AnyDesk", "RustDesk", "TeamViewer", "chromoting", "tvnserver",
+    "TermService",
+    "LanmanServer",
+    "WinRM",
+    "RemoteRegistry",
+    "Winmgmt",
+    "sshd",
+    "AnyDesk",
+    "RustDesk",
+    "TeamViewer",
+    "chromoting",
+    "tvnserver",
 ];
 
 pub(crate) struct InventoryServices([Result<ServiceState, Option<i32>>; INVENTORY_SERVICES.len()]);
 
 impl InventoryServices {
     pub(crate) fn incomplete(&self) -> bool {
-        self.0.iter().any(|result| !matches!(result, Ok(state) if !matches!(state, ServiceState::Unknown(_))) && !matches!(result, Err(Some(SERVICE_NOT_FOUND))))
+        self.0.iter().any(|result| {
+            !matches!(result, Ok(state) if !matches!(state, ServiceState::Unknown(_)))
+                && !matches!(result, Err(Some(SERVICE_NOT_FOUND)))
+        })
     }
 
     pub(crate) fn display(&self) -> String {
-        INVENTORY_SERVICES.into_iter().zip(self.0).map(|(name, result)| {
-            let state = match result {
-                Ok(state) => state.label(),
-                Err(Some(SERVICE_NOT_FOUND)) => crate::tr!("service name not found (Win32 1060)", "имя службы не найдено (Win32 1060)").into(),
-                Err(code) => unavailable(code),
-            };
-            crate::trf!("Inventory {name} service (sample): {state}", "Инвентаризация: служба {name} (снимок): {state}")
-        }).collect::<Vec<_>>().join("\r\n")
+        INVENTORY_SERVICES
+            .into_iter()
+            .zip(self.0)
+            .map(|(name, result)| {
+                let state = match result {
+                    Ok(state) => state.label(),
+                    Err(Some(SERVICE_NOT_FOUND)) => crate::tr!(
+                        "service name not found (Win32 1060)",
+                        "имя службы не найдено (Win32 1060)"
+                    )
+                    .into(),
+                    Err(code) => unavailable(code),
+                };
+                crate::trf!(
+                    "Inventory {name} service (sample): {state}",
+                    "Инвентаризация: служба {name} (снимок): {state}"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
     }
 }
 
 pub(crate) fn inventory_services() -> InventoryServices {
     InventoryServices(match manager() {
-        Ok(manager) => INVENTORY_SERVICES.map(|name| service_state(&manager, name).map_err(|error| error.raw_os_error())),
+        Ok(manager) => INVENTORY_SERVICES
+            .map(|name| service_state(&manager, name).map_err(|error| error.raw_os_error())),
         Err(error) => [Err(error.raw_os_error()); INVENTORY_SERVICES.len()],
     })
 }
