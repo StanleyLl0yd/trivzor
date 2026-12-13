@@ -1,15 +1,15 @@
 //! Hosted-fixture-only acquisition and Authenticode binding experiment.
 #![cfg(test)]
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_NO_RECALL,
-    FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    NtCreateFile,
 };
 use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
 use windows_sys::Win32::Security::Cryptography::{
@@ -23,7 +23,8 @@ use windows_sys::Win32::Security::WinTrust::{
     WinVerifyTrust,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
     GetDriveTypeW, GetFileType, GetVolumeNameForVolumeMountPointW, SYNCHRONIZE,
 };
@@ -75,15 +76,19 @@ fn local_volume(root: &str) -> Option<String> {
     let root = wide(root);
     let mut buffer = [0u16; 64];
     // SAFETY: bounded NUL-terminated drive root, writable output.
-    if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED_KIND
-        || unsafe {
-            GetVolumeNameForVolumeMountPointW(
-                root.as_ptr(),
-                buffer.as_mut_ptr(),
-                buffer.len() as u32,
-            )
-        } == 0
+    if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED_KIND {
+        eprintln!("publisher fixture: drive is not fixed");
+        return None;
+    }
+    // SAFETY: bounded NUL-terminated drive root, writable output.
+    if unsafe {
+        GetVolumeNameForVolumeMountPointW(root.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+    } == 0
     {
+        eprintln!(
+            "publisher fixture: volume lookup failed, Win32={:?}",
+            std::io::Error::last_os_error().raw_os_error()
+        );
         return None;
     }
     let end = buffer.iter().position(|v| *v == 0)?;
@@ -121,12 +126,9 @@ const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 const OBJ_CASE_INSENSITIVE_FLAG: u32 = 0x40;
 const OBJ_DONT_REPARSE_FLAG: u32 = 0x1000;
 
-// Absolute opens are limited to the validated volume-GUID root. All subsequent
-// opens use one validated component and a live directory handle.
-fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<File> {
-    if parent.is_some()
-        && (name.is_empty() || name.contains(['\\', '/', ':']) || name.ends_with(['.', ' ']))
-    {
+// Relative opens use exactly one component and a live directory handle.
+fn open_component(parent: &File, name: &str, directory: bool) -> Option<File> {
+    if name.is_empty() || name.contains(['\\', '/', ':']) || name.ends_with(['.', ' ']) {
         return None;
     }
     let mut units: Vec<u16> = name.encode_utf16().collect();
@@ -138,14 +140,9 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
     };
     let attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
-        RootDirectory: parent.map_or(ptr::null_mut(), |f| f.as_raw_handle() as HANDLE),
+        RootDirectory: parent.as_raw_handle() as HANDLE,
         ObjectName: &object_name,
-        Attributes: OBJ_CASE_INSENSITIVE_FLAG
-            | if parent.is_some() {
-                OBJ_DONT_REPARSE_FLAG
-            } else {
-                0
-            },
+        Attributes: OBJ_CASE_INSENSITIVE_FLAG | OBJ_DONT_REPARSE_FLAG,
         ..Default::default()
     };
     let mut raw = ptr::null_mut();
@@ -157,14 +154,9 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
         } else {
             FILE_READ_DATA
         };
-    let options = FILE_OPEN_REPARSE_POINT
-        | FILE_OPEN_NO_RECALL
-        | FILE_SYNCHRONOUS_IO_NONALERT
-        | if directory {
-            FILE_DIRECTORY_FILE
-        } else {
-            FILE_NON_DIRECTORY_FILE
-        };
+    // FILE_DIRECTORY_FILE does not document compatibility with
+    // FILE_OPEN_REPARSE_POINT. Check the type on the acquired handle instead.
+    let options = FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL | FILE_SYNCHRONOUS_IO_NONALERT;
     // SAFETY: counted UTF-16 name, live optional parent, synchronous open,
     // initialized output, existing objects only, read access and full sharing.
     let status = unsafe {
@@ -182,7 +174,11 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
             0,
         )
     };
-    if status < 0 || raw.is_null() {
+    if status != 0 || raw.is_null() {
+        eprintln!(
+            "publisher fixture: relative open failed, directory={directory}, NTSTATUS=0x{:08x}",
+            status as u32
+        );
         return None;
     }
     // SAFETY: successful native open returned an owned file handle.
@@ -191,6 +187,40 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
     if unsafe { GetFileType(file.as_raw_handle() as HANDLE) } != FILE_TYPE_DISK
         || !admissible(&file, directory)
     {
+        eprintln!(
+            "publisher fixture: relative handle metadata/type rejected, directory={directory}"
+        );
+        return None;
+    }
+    Some(file)
+}
+
+// A volume GUID with its trailing separator names the filesystem root for
+// CreateFileW. Use the standard Win32 directory-open path only for this root.
+fn open_root(root: &str) -> Option<File> {
+    let volume = local_volume(root)?;
+    let file = match OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE)
+        .share_mode(SHARE_ALL)
+        .custom_flags(
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL,
+        )
+        .open(&volume)
+    {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!(
+                "publisher fixture: root open failed, Win32={:?}",
+                error.raw_os_error()
+            );
+            return None;
+        }
+    };
+    // SAFETY: live owned handle, scalar query.
+    if unsafe { GetFileType(file.as_raw_handle() as HANDLE) } != FILE_TYPE_DISK
+        || !admissible(&file, true)
+    {
+        eprintln!("publisher fixture: root handle metadata/type rejected");
         return None;
     }
     Some(file)
@@ -198,11 +228,13 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
 
 fn acquire(path: &str) -> Option<File> {
     let (root, parts) = components(path)?;
-    let volume = local_volume(root)?;
-    let native_root = format!(r"\??\{}", volume.strip_prefix(r"\\?\")?);
-    let mut parent = open_component(None, &native_root, true)?;
+    let mut parent = open_root(root)?;
     for (index, part) in parts.iter().enumerate() {
-        parent = open_component(Some(&parent), part, index + 1 < parts.len())?;
+        let Some(next) = open_component(&parent, part, index + 1 < parts.len()) else {
+            eprintln!("publisher fixture: acquisition failed at component {index}");
+            return None;
+        };
+        parent = next;
     }
     Some(parent)
 }
@@ -371,18 +403,23 @@ mod tests {
         std::fs::create_dir(&original).unwrap();
         std::fs::write(original.join("sample.exe"), b"replacement").unwrap();
         std::fs::write(moved.join("sample.exe"), b"original").unwrap();
-        let mut file = open_component(Some(&directory), "sample.exe", false).unwrap();
+        let mut file = open_component(&directory, "sample.exe", false).unwrap();
         let mut bytes = Vec::new();
         (&mut file).take(16).read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"original");
         let old_file = moved.join("sample.exe");
         let renamed_file = moved.join("renamed.exe");
-        let writer = OpenOptions::new()
+        let mut writer = OpenOptions::new()
             .write(true)
             .share_mode(SHARE_ALL)
             .open(&old_file)
             .expect("concurrent write access");
+        writer.write_all(b"changed!").expect("concurrent write");
         drop(writer);
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let mut bytes = [0; 8];
+        file.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"changed!");
         std::fs::rename(&old_file, &renamed_file).expect("concurrent file rename");
         std::fs::remove_file(&renamed_file).expect("concurrent file delete");
         drop(file);
@@ -392,6 +429,11 @@ mod tests {
         std::os::windows::fs::symlink_dir(&original, &link).expect("hosted reparse fixture");
         assert!(acquire(link.join("sample.exe").to_str().unwrap()).is_none());
         std::fs::remove_dir(&link).unwrap();
+        let link = fixture.0.join("link.exe");
+        std::os::windows::fs::symlink_file(original.join("sample.exe"), &link)
+            .expect("hosted final-component reparse fixture");
+        assert!(acquire(link.to_str().unwrap()).is_none());
+        std::fs::remove_file(&link).unwrap();
         assert!(acquire(fixture.0.join("missing.exe").to_str().unwrap()).is_none());
 
         // Copy only the explicitly known hosted fixture, never a sampled application.
@@ -443,11 +485,9 @@ mod tests {
 
     fn acquire_directory(path: &str) -> Option<File> {
         let (root, parts) = components(path)?;
-        let volume = local_volume(root)?;
-        let native_root = format!(r"\??\{}", volume.strip_prefix(r"\\?\")?);
-        let mut parent = open_component(None, &native_root, true)?;
+        let mut parent = open_root(root)?;
         for part in parts {
-            parent = open_component(Some(&parent), part, true)?;
+            parent = open_component(&parent, part, true)?;
         }
         Some(parent)
     }
