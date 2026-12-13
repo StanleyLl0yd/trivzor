@@ -492,7 +492,9 @@ mod tests {
             Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID).expect("own controller");
         let created = owned.handle.Value;
         assert_eq!(
-            query_owned(&FIXTURE_GUID).expect("query owned session").map(|h| h.Value),
+            query_owned(&FIXTURE_GUID)
+                .expect("query owned session")
+                .map(|h| h.Value),
             Some(created)
         );
         let child = Command::new(std::env::current_exe().unwrap())
@@ -519,10 +521,18 @@ mod tests {
             })
             .expect("owned receipt reader");
         let result = (|| -> io::Result<Duration> {
-            let mut input = child.0.stdin.take().ok_or_else(|| io::Error::other("missing gate"))?;
+            let mut input = child
+                .0
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("missing gate"))?;
             input.write_all(&[1])?;
             drop(input);
-            if receive.recv_timeout(Duration::from_secs(5)).map_err(io::Error::other)?? != 0xa1 {
+            if receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??
+                != 0xa1
+            {
                 return Err(io::Error::other("invalid consumer receipt"));
             }
             if child.0.try_wait()?.is_some() {
@@ -555,7 +565,10 @@ mod tests {
         drop(child);
         reader.join().expect("owned receipt reader");
         let elapsed = result.expect("active provider cleanup after consumer death");
-        assert!(elapsed <= Duration::from_secs(5), "native stop exceeded observation budget");
+        assert!(
+            elapsed <= Duration::from_secs(5),
+            "native stop exceeded observation budget"
+        );
         println!(
             "Owned active DXGI controller stopped after owned consumer death; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
             elapsed.as_millis()
