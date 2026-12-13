@@ -1,6 +1,10 @@
 //! Test-only DXGI object lifecycle, without any frame acquisition or pixel access.
 use std::ffi::c_void;
+use std::io::{Read, Write};
 use std::mem::{offset_of, size_of};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 use std::{io, ptr};
 use windows_sys::core::GUID;
 
@@ -200,4 +204,99 @@ fn controlled_dxgi_lifecycle() {
         "successful API action lacks lifecycle observations"
     );
     println!("DXGI lifecycle header candidates observed; attribution and linkage unverified.");
+    controlled_external_process(&scope);
+}
+
+struct FixtureChild(Child);
+
+impl Drop for FixtureChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn external_interval(
+    scope: &crate::dxgi_manifest::Scope,
+    mode: &str,
+) -> io::Result<([u32; 6], io::Result<()>)> {
+    let child = Command::new(std::env::current_exe()?)
+        .args(["--exact", "dxgi_probe::external_fixture_child", "--ignored"])
+        .env("TRIVZOR_CI_DXGI_CHILD", mode)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut child = FixtureChild(child);
+    let pid = child.0.id();
+    crate::dxgi_sensor::sample_for(scope, pid, || {
+        let mut input = child
+            .0
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("missing fixture control pipe"))?;
+        input.write_all(&[1])?;
+        drop(input);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.0.try_wait()? {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(io::Error::from_raw_os_error(status.code().unwrap_or(-1)));
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "DXGI child timeout"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    })
+}
+
+fn controlled_external_process(scope: &crate::dxgi_manifest::Scope) {
+    let (control, result) = external_interval(scope, "device").expect("external control interval");
+    if result.as_ref().is_err_and(|e| e.raw_os_error() == Some(77)) {
+        println!("External DXGI lifecycle INCONCLUSIVE: child graphics unavailable");
+        return;
+    }
+    result.expect("external device-only control");
+    assert_eq!((control[0], control[3]), (0, 0));
+    let (positive, result) =
+        external_interval(scope, "duplicate").expect("external duplication interval");
+    if result.as_ref().is_err_and(|e| e.raw_os_error() == Some(77)) {
+        println!("External DXGI lifecycle INCONCLUSIVE: child duplication unavailable");
+        return;
+    }
+    result.expect("external duplication action");
+    assert_eq!((positive[0], positive[3]), (1, 1));
+    println!(
+        "External DXGI lifecycle: device-only target=0/0, duplicate target=1/1; no name or signer filter, no frames acquired"
+    );
+}
+
+#[test]
+#[ignore = "owned child of controlled hosted DXGI test only"]
+fn external_fixture_child() {
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let mode = std::env::var("TRIVZOR_CI_DXGI_CHILD").expect("fixture action");
+    let mut gate = [0];
+    io::stdin().read_exact(&mut gate).expect("parent control");
+    assert_eq!(gate, [1]);
+    let result = match mode.as_str() {
+        "device" => open_output().map(drop),
+        "duplicate" => create_and_release(),
+        _ => panic!("invalid fixture action"),
+    };
+    if let Err(error) = result {
+        if unavailable(&error) {
+            std::process::exit(77);
+        }
+        panic!("unexpected fixture graphics error: {error}");
+    }
 }

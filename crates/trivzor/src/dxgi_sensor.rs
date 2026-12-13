@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Diagnostics::Etw::{EVENT_DESCRIPTOR, EVENT_RECOR
 struct Aggregate {
     descriptors: [EVENT_DESCRIPTOR; 2],
     counts: [u32; 6],
-    own_pid: u32,
+    target_pid: u32,
 }
 
 static SAMPLE_LOCK: Mutex<()> = Mutex::new(());
@@ -57,7 +57,7 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         reject();
         return;
     }
-    let class = if header.ProcessId == state.own_pid {
+    let class = if header.ProcessId == state.target_pid {
         0
     } else if header.ProcessId == 4 {
         1
@@ -72,6 +72,17 @@ pub(crate) fn sample(
     scope: &Scope,
     action: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<([u32; 6], io::Result<()>)> {
+    sample_for(scope, std::process::id(), action)
+}
+
+pub(crate) fn sample_for(
+    scope: &Scope,
+    target_pid: u32,
+    action: impl FnOnce() -> io::Result<()>,
+) -> io::Result<([u32; 6], io::Result<()>)> {
+    if target_pid == 0 || target_pid == 4 {
+        return Err(io::Error::other("invalid DXGI fixture target"));
+    }
     let _guard = SAMPLE_LOCK
         .try_lock()
         .map_err(|_| io::Error::other("DXGI sample already active or unavailable"))?;
@@ -83,7 +94,7 @@ pub(crate) fn sample(
         *active = Some(Aggregate {
             descriptors: scope.descriptors,
             counts: [0; 6],
-            own_pid: std::process::id(),
+            target_pid,
         });
     }
     let interval =
@@ -97,7 +108,7 @@ pub(crate) fn sample(
     let (loss, result) = interval?;
     let rejected = REJECTED.load(Ordering::Relaxed);
     println!(
-        "DXGI lifecycle headers (create own/System/other, destroy own/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
+        "DXGI lifecycle headers (create target/System/other, destroy target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
     );
     if loss != (0, 0, 0) || rejected != 0 {
         return Err(io::Error::other("DXGI ETW interval incomplete"));
