@@ -569,6 +569,21 @@ mod tests {
     }
 
     #[test]
+    fn publisher_aggregate_bounds_and_local_only_subject() {
+        let sample = ProcessSample {
+            counts: [6, 0, 0, 0, 0, 0, 0],
+            publishers: vec![
+                (0, crate::publisher::Status::Verified("Test Vendor".into())),
+                (0, crate::publisher::Status::NotVerified),
+                (0, crate::publisher::Status::Unavailable),
+            ],
+        };
+        assert_eq!(sample.publisher_counts(), (1, 1, 1, 3));
+        assert!(sample.publisher_display(true).contains("Test Vendor"));
+        assert!(!sample.publisher_display(false).contains("Test Vendor"));
+    }
+
+    #[test]
     fn owner_list_is_bounded() {
         let mut counts = Counts::default();
         for pid in 1..=16 {

@@ -225,7 +225,7 @@ mod tests {
     fn native_unsigned_owned_image() {
         let path = std::env::current_exe().unwrap();
         let path = path.to_str().unwrap();
-        assert!(!matches!(verify_path(path), Status::Verified(_)));
+        assert_eq!(verify_path(path), Status::NotVerified);
         assert_eq!(sample(0, "test.exe"), Status::Unavailable);
         assert_eq!(sample(std::process::id(), "not-the-test.exe"), Status::Unavailable);
     }

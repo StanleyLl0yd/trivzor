@@ -229,7 +229,8 @@ try {
     }
     if (@($clientReport | Where-Object { $_ -cmatch '^probe=remote-inventory result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
-        @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
+        @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Publisher file checks: verified=\d+ not_verified=\d+ unavailable=\d+ skipped=\d+$' }).Count -ne 1) {
         throw 'Packaged client check missing remote inventory aggregate rows'
     }
     foreach ($expectedRow in @(

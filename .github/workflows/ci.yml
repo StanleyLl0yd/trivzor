@@ -134,6 +134,14 @@ jobs:
       - name: Read-only remote inventory oracle
         shell: pwsh
         run: ./scripts/test-remote-inventory.ps1 -CliPath .\target\debug\trivzor.exe
+      - name: Cache-only signed executable publisher fixture
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:TRIVZOR_CI_SIGNED_FIXTURE = Join-Path $PSHOME 'pwsh.exe'
+          cargo test --locked -p trivzor native_signed_fixture -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Signed-file cache-only verification fixture failed' }
       - name: Live subscription smoke
         shell: pwsh
         run: |

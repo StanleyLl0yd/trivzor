@@ -167,6 +167,22 @@ $lines = @(& $CliPath --lang=en remote-inventory)
 if ($LASTEXITCODE -ne 0) { throw 'Native remote inventory sample incomplete on hosted runner' }
 $netstatAfter = Get-NetstatOracle
 $after = Get-Oracle
+$publisherRows = @($lines | Where-Object { $_ -cmatch '^Publisher file checks: verified=\d+ not_verified=\d+ unavailable=\d+ skipped=\d+$' })
+if ($publisherRows.Count -ne 1 -or $publisherRows[0] -cnotmatch '^Publisher file checks: verified=(\d+) not_verified=(\d+) unavailable=(\d+) skipped=(\d+)$') {
+    throw 'Missing or malformed publisher file aggregate'
+}
+$checked = [int]$Matches[1] + [int]$Matches[2] + [int]$Matches[3]
+$skipped = [int]$Matches[4]
+$toolTotal = 0
+foreach ($line in $lines) {
+    if ($line -cmatch '^(AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=(\d+)$') {
+        $toolTotal += [int]$Matches[2]
+    }
+}
+if ($checked -gt 4 -or $checked + $skipped -ne $toolTotal -or @($lines | Where-Object { $_ -match 'verified file certificate subject:' }).Count -ne 0) {
+    throw 'Publisher aggregate bounds or privacy contract failed'
+}
+Write-Output "Publisher file aggregate: checked=$checked skipped=$skipped; no subjects in CLI"
 if ($before.Count -ne 28 -or $after.Count -ne 28 -or $netstatBefore.Count -ne 10 -or $netstatAfter.Count -ne 10) { throw 'Independent inventory sample incomplete' }
 $matched = @{ listeners = 0; services = 0; tools = 0 }
 $changed = @{ listeners = 0; services = 0; tools = 0 }
