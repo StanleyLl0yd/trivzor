@@ -23,6 +23,8 @@ mod inventory;
 mod localization;
 #[cfg(windows)]
 mod preferences;
+#[cfg(windows)]
+mod publisher;
 #[cfg(all(windows, test))]
 mod rpc_probe;
 #[cfg(all(windows, feature = "ci-service-fixture"))]

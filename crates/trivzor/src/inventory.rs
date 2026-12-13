@@ -256,7 +256,12 @@ fn tool_index(name: &str) -> Option<usize> {
     })
 }
 
-fn processes() -> io::Result<[usize; TOOLS.len()]> {
+#[derive(Default)]
+struct ProcessSample {
+    counts: [usize; TOOLS.len()],
+}
+
+fn processes() -> io::Result<ProcessSample> {
     // SAFETY: local process metadata snapshot, no process open or memory access.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE || raw.is_null() {
@@ -267,14 +272,14 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-    let mut counts = [0; TOOLS.len()];
+    let mut sample = ProcessSample::default();
     // SAFETY: live snapshot and initialized writable entry.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     for _ in 0..MAX_PROCESSES {
         if ok == 0 {
             let error = io::Error::last_os_error();
             return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                Ok(counts)
+                Ok(sample)
             } else {
                 Err(error)
             };
@@ -286,23 +291,33 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
             .ok_or_else(|| io::Error::other("invalid process basename"))?;
         let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
         if let Some(index) = tool_index(&name) {
-            counts[index] += 1;
+            sample.counts[index] += 1;
         }
         // SAFETY: same live snapshot and entry.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
     if ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-        return Ok(counts);
+        return Ok(sample);
     }
     Err(io::Error::other(
         "process snapshot incomplete or over limit",
     ))
 }
 
+impl ProcessSample {
+    fn publisher_display(&self) -> String {
+        let skipped = self.counts.iter().sum::<usize>();
+        crate::trf!(
+            "Publisher file checks: verified=0 not_verified=0 unavailable=0 skipped={skipped}\r\n",
+            "Проверка издателей файлов: подтверждено=0, не подтверждено=0, недоступно=0, пропущено={skipped}\r\n"
+        )
+    }
+}
+
 struct Inventory {
     ipv4: io::Result<Vec<Listener>>,
     ipv6: io::Result<Vec<Listener>>,
-    tools: io::Result<[usize; TOOLS.len()]>,
+    tools: io::Result<ProcessSample>,
     services: crate::source_health::InventoryServices,
 }
 
@@ -364,10 +379,10 @@ impl Inventory {
             );
         }
         let names = match &self.tools {
-            Ok(counts) => {
+            Ok(sample) => {
                 let names = TOOLS
                     .into_iter()
-                    .zip(counts)
+                    .zip(&sample.counts)
                     .filter(|(_, count)| **count != 0)
                     .map(|((name, _), _)| name)
                     .collect::<Vec<_>>();
@@ -379,6 +394,9 @@ impl Inventory {
             }
             Err(_) => crate::tr!("unknown", "неизвестно").into(),
         };
+        if let Ok(sample) = &self.tools {
+            text.push_str(&sample.publisher_display());
+        }
         let _ = write!(
             text,
             "{} {names}\r\n{}\r\n{}",
@@ -388,8 +406,8 @@ impl Inventory {
             ),
             self.services.overview(),
             crate::tr!(
-                "Publisher unverified; listener and name hints do not establish remote reachability or active sessions.",
-                "Издатель не проверен; сокеты и совпадения имён не доказывают сетевую доступность или активные сеансы."
+                "Publisher verification is inactive pending safe file binding. Listener and name hints do not establish remote reachability or active sessions.",
+                "Проверка издателей неактивна до подтверждения безопасной привязки к файлу. Сокеты и имена не доказывают сетевую доступность или активные сеансы."
             )
         );
         text
@@ -427,8 +445,8 @@ impl Inventory {
                 );
             }
         }
-        if let Ok(counts) = &self.tools {
-            for ((name, _), count) in TOOLS.into_iter().zip(counts) {
+        if let Ok(sample) = &self.tools {
+            for ((name, _), count) in TOOLS.into_iter().zip(&sample.counts) {
                 let _ = write!(
                     text,
                     "{name}: {}={count}\r\n",
@@ -441,10 +459,13 @@ impl Inventory {
                 "Выборка имён процессов недоступна.\r\n"
             ));
         }
+        if let Ok(sample) = &self.tools {
+            text.push_str(&sample.publisher_display());
+        }
         text.push_str(&self.services.display());
         text.push_str(crate::tr!(
-            "\r\nSampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.",
-            "\r\nТолько выборка слушающих сокетов и совпадений имён процессов/служб. Издатель не проверен. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
+            "\r\nSampled listeners and name/service matches. Publisher verification inactive pending safe file binding. No proof of network reachability, installation completeness or active remote sessions.",
+            "\r\nВыборка слушающих сокетов и совпадений имён процессов/служб. Проверка издателей неактивна до подтверждения безопасной привязки к файлу. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
         ));
         text
     }
@@ -510,6 +531,18 @@ mod tests {
                 table(family, &[port]).expect("native post-close listener table")
             ));
         }
+    }
+
+    #[test]
+    fn publisher_aggregate_is_explicitly_inactive() {
+        let sample = ProcessSample {
+            counts: [6, 0, 0, 0, 0, 0, 0],
+        };
+        let display = sample.publisher_display();
+        assert!(
+            display.contains("verified=0 not_verified=0 unavailable=0 skipped=6")
+                || display.contains("подтверждено=0, не подтверждено=0, недоступно=0, пропущено=6")
+        );
     }
 
     #[test]

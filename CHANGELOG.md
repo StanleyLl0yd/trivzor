@@ -12,3 +12,5 @@
 - No public release yet. Screen capture and keyboard interception remain unverified; no production installed mode or active response.
 
 Technical evidence: [TESTING.md](TESTING.md), [DETECTION_MATRIX.md](DETECTION_MATRIX.md), [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2).
+
+- Explicitly inactive publisher-status checks while non-intrusive handle-based acquisition and signature binding are validated on hosted fixtures; name and listener evidence remains available.
