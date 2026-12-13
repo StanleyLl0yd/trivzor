@@ -20,6 +20,8 @@ mod etw_probe;
 mod health;
 #[cfg(windows)]
 mod inventory;
+#[cfg(windows)]
+mod publisher;
 mod localization;
 #[cfg(windows)]
 mod preferences;

@@ -256,7 +256,15 @@ fn tool_index(name: &str) -> Option<usize> {
     })
 }
 
-fn processes() -> io::Result<[usize; TOOLS.len()]> {
+const MAX_PUBLISHERS: usize = 4;
+
+#[derive(Default)]
+struct ProcessSample {
+    counts: [usize; TOOLS.len()],
+    publishers: Vec<(usize, crate::publisher::Status)>,
+}
+
+fn processes() -> io::Result<ProcessSample> {
     // SAFETY: local process metadata snapshot, no process open or memory access.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE || raw.is_null() {
@@ -267,14 +275,15 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-    let mut counts = [0; TOOLS.len()];
+    let mut sample = ProcessSample::default();
+    let mut candidates = Vec::new();
     // SAFETY: live snapshot and initialized writable entry.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     for _ in 0..MAX_PROCESSES {
         if ok == 0 {
             let error = io::Error::last_os_error();
             return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                Ok(counts)
+                Ok(finish_process_sample(sample, candidates))
             } else {
                 Err(error)
             };
@@ -286,23 +295,64 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
             .ok_or_else(|| io::Error::other("invalid process basename"))?;
         let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
         if let Some(index) = tool_index(&name) {
-            counts[index] += 1;
+            sample.counts[index] += 1;
+            if candidates.len() < MAX_PUBLISHERS {
+                candidates.push((index, entry.th32ProcessID, name));
+            }
         }
         // SAFETY: same live snapshot and entry.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
     if ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-        return Ok(counts);
+        return Ok(finish_process_sample(sample, candidates));
     }
     Err(io::Error::other(
         "process snapshot incomplete or over limit",
     ))
 }
 
+fn finish_process_sample(mut sample: ProcessSample, candidates: Vec<(usize, u32, String)>) -> ProcessSample {
+    let start = std::time::Instant::now();
+    for (index, pid, basename) in candidates {
+        if start.elapsed() >= std::time::Duration::from_secs(2) {
+            break;
+        }
+        sample.publishers.push((index, crate::publisher::sample(pid, &basename)));
+    }
+    sample
+}
+
+impl ProcessSample {
+    fn publisher_counts(&self) -> (usize, usize, usize, usize) {
+        let verified = self.publishers.iter().filter(|(_, s)| matches!(s, crate::publisher::Status::Verified(_))).count();
+        let not_verified = self.publishers.iter().filter(|(_, s)| matches!(s, crate::publisher::Status::NotVerified)).count();
+        let unavailable = self.publishers.len() - verified - not_verified;
+        let skipped = self.counts.iter().sum::<usize>() - self.publishers.len();
+        (verified, not_verified, unavailable, skipped)
+    }
+
+    fn publisher_display(&self, local_details: bool) -> String {
+        let (verified, not_verified, unavailable, skipped) = self.publisher_counts();
+        let mut text = crate::trf!(
+            "Publisher file checks: verified={verified} not_verified={not_verified} unavailable={unavailable} skipped={skipped}\r\n",
+            "Проверка издателей файлов: подтверждено={verified}, не подтверждено={not_verified}, недоступно={unavailable}, пропущено={skipped}\r\n"
+        );
+        if local_details {
+            for (index, status) in &self.publishers {
+                if let crate::publisher::Status::Verified(subject) = status {
+                    let _ = write!(text, "{}: {} {subject}\r\n", TOOLS[*index].0,
+                        crate::tr!("verified file certificate subject:", "имя в проверенном сертификате файла:"));
+                }
+            }
+        }
+        text
+    }
+}
+
 struct Inventory {
     ipv4: io::Result<Vec<Listener>>,
     ipv6: io::Result<Vec<Listener>>,
-    tools: io::Result<[usize; TOOLS.len()]>,
+    tools: io::Result<ProcessSample>,
     services: crate::source_health::InventoryServices,
 }
 
@@ -364,10 +414,10 @@ impl Inventory {
             );
         }
         let names = match &self.tools {
-            Ok(counts) => {
+            Ok(sample) => {
                 let names = TOOLS
                     .into_iter()
-                    .zip(counts)
+                    .zip(&sample.counts)
                     .filter(|(_, count)| **count != 0)
                     .map(|((name, _), _)| name)
                     .collect::<Vec<_>>();
@@ -379,6 +429,9 @@ impl Inventory {
             }
             Err(_) => crate::tr!("unknown", "неизвестно").into(),
         };
+        if let Ok(sample) = &self.tools {
+            text.push_str(&sample.publisher_display(false));
+        }
         let _ = write!(
             text,
             "{} {names}\r\n{}\r\n{}",
@@ -388,8 +441,8 @@ impl Inventory {
             ),
             self.services.overview(),
             crate::tr!(
-                "Publisher unverified; listener and name hints do not establish remote reachability or active sessions.",
-                "Издатель не проверен; сокеты и совпадения имён не доказывают сетевую доступность или активные сеансы."
+                "File signature checks are cache-only, without revocation checking; not running-image identity or vendor match. Listener and name hints do not establish remote reachability or active sessions.",
+                "Подписи файлов проверяются по локальному кэшу без проверки отзыва; это не подтверждает исполняемый образ или соответствие издателю. Сокеты и имена не доказывают сетевую доступность или активные сеансы."
             )
         );
         text
@@ -427,8 +480,8 @@ impl Inventory {
                 );
             }
         }
-        if let Ok(counts) = &self.tools {
-            for ((name, _), count) in TOOLS.into_iter().zip(counts) {
+        if let Ok(sample) = &self.tools {
+            for ((name, _), count) in TOOLS.into_iter().zip(&sample.counts) {
                 let _ = write!(
                     text,
                     "{name}: {}={count}\r\n",
@@ -441,10 +494,13 @@ impl Inventory {
                 "Выборка имён процессов недоступна.\r\n"
             ));
         }
+        if let Ok(sample) = &self.tools {
+            text.push_str(&sample.publisher_display(local_details));
+        }
         text.push_str(&self.services.display());
         text.push_str(crate::tr!(
-            "\r\nSampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.",
-            "\r\nТолько выборка слушающих сокетов и совпадений имён процессов/служб. Издатель не проверен. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
+            "\r\nSampled listeners and name/service matches. Cache-only file signatures without revocation checks; not running-image identity or expected vendor match. No proof of network reachability, installation completeness or active remote sessions.",
+            "\r\nВыборка слушающих сокетов и совпадений имён процессов/служб. Подписи файлов по локальному кэшу без проверки отзыва; не доказательство исполняемого образа или соответствия издателю. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
         ));
         text
     }
