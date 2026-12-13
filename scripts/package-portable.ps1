@@ -186,10 +186,11 @@ try {
         @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
         @($inventory | Where-Object { $_ -cmatch '^(AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$' }).Count -ne 7 -or
         @($inventory | Where-Object { $_ -cmatch '^Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11 -or
-        $inventory -cnotcontains 'Sampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.') {
+        @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        $inventory -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
         throw 'Packaged remote inventory aggregate contract failed'
     }
-    Write-Output 'Extracted CLI: local listener and name-match inventory; no remote reachability or session claim.'
+    Write-Output 'Extracted CLI: local listener, established endpoint and name-match inventory; no remote reachability or session claim.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
         throw 'Packaged read-only DXGI metadata health failed'
@@ -228,6 +229,7 @@ try {
     }
     if (@($clientReport | Where-Object { $_ -cmatch '^probe=remote-inventory result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^  IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
         @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
         throw 'Packaged client check missing remote inventory aggregate rows'
     }
