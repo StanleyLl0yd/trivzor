@@ -433,10 +433,10 @@ mod tests {
         fn drop(&mut self) {
             // Hosted-only freshly created tree; Windows remove_dir_all does not
             // traverse directory symlinks. No foreign file is changed.
-            if let Err(error) = std::fs::remove_dir_all(&self.0) {
-                if !std::thread::panicking() {
-                    panic!("owned publisher fixture cleanup failed: {error}");
-                }
+            if let Err(error) = std::fs::remove_dir_all(&self.0)
+                && !std::thread::panicking()
+            {
+                panic!("owned publisher fixture cleanup failed: {error}");
             }
         }
     }
