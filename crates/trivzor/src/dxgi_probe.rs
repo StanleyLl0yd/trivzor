@@ -92,7 +92,7 @@ struct FrameInfo {
 const _: () = {
     assert!(size_of::<FrameInfo>() == 48);
     assert!(offset_of!(FrameInfo, metadata_size) == 40);
-    assert!(offset_of!(Duplication, acquire) == 8 * size_of::<usize>());
+    assert!(offset_of!(Duplication, acquire) == size_of::<[usize; 8]>());
     assert!(offset_of!(Duplication, release_frame) == 14 * size_of::<usize>());
     assert!(offset_of!(Unknown, release) == 2 * size_of::<usize>());
     assert!(offset_of!(Device, get_adapter) == 7 * size_of::<usize>());
