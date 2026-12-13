@@ -2,7 +2,7 @@
 //! No frames, event payloads, strings or external process IDs retained.
 #[cfg(feature = "ci-privacy-probe")]
 use crate::dxgi_manifest::scope;
-use crate::dxgi_manifest::{DXGKRNL, IDS, Scope, same_event, same_guid};
+use crate::dxgi_manifest::{DXGKRNL, Scope, same_event, same_guid};
 use std::io;
 use std::sync::Mutex;
 #[cfg(feature = "ci-privacy-probe")]
@@ -42,15 +42,19 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
     if !same_guid(&header.ProviderId, &DXGKRNL) {
         return;
     }
-    let Some(index) = IDS.iter().position(|id| *id == header.EventDescriptor.Id) else {
-        return;
-    };
     let Ok(mut active) = ACTIVE.try_lock() else {
         reject();
         return;
     };
     let Some(state) = active.as_mut() else {
         reject();
+        return;
+    };
+    let Some(index) = state
+        .descriptors
+        .iter()
+        .position(|item| item.Id == header.EventDescriptor.Id)
+    else {
         return;
     };
     if !same_event(&header.EventDescriptor, &state.descriptors[index]) {
@@ -97,8 +101,9 @@ pub(crate) fn sample_for(
             target_pid,
         });
     }
+    let ids = scope.descriptors.map(|item| item.Id);
     let interval =
-        crate::etw_probe::interval(&DXGKRNL, IDS, None, scope.keyword(), Some(record), action);
+        crate::etw_probe::interval(&DXGKRNL, ids, None, scope.keyword(), Some(record), action);
     let counts = ACTIVE
         .lock()
         .map_err(|_| io::Error::other("DXGI state unavailable"))?
@@ -108,7 +113,7 @@ pub(crate) fn sample_for(
     let (loss, result) = interval?;
     let rejected = REJECTED.load(Ordering::Relaxed);
     println!(
-        "DXGI lifecycle headers (create target/System/other, destroy target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
+        "DXGI headers (IDs {ids:?}, each target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
     );
     if loss != (0, 0, 0) || rejected != 0 {
         return Err(io::Error::other("DXGI ETW interval incomplete"));

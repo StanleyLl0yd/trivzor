@@ -1,4 +1,4 @@
-//! Test-only DXGI object lifecycle, without any frame acquisition or pixel access.
+//! Hosted-only DXGI lifecycle and one opaque frame-resource fixture; no pixel access.
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::mem::{offset_of, size_of};
@@ -63,7 +63,37 @@ struct Output1 {
     duplicate_output: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32,
 }
 
+// SDK IDXGIOutputDuplication: GetDesc, AcquireNextFrame, four metadata/map
+// methods, UnMapDesktopSurface, ReleaseFrame. No callable pixel methods.
+#[repr(C)]
+struct Duplication {
+    object: Object,
+    get_desc: usize,
+    acquire: unsafe extern "system" fn(*mut c_void, u32, *mut FrameInfo, *mut *mut c_void) -> i32,
+    unused: [usize; 5],
+    release_frame: unsafe extern "system" fn(*mut c_void) -> i32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct FrameInfo {
+    last_present: i64,
+    last_mouse_update: i64,
+    accumulated_frames: u32,
+    rects_coalesced: i32,
+    protected_content_masked: i32,
+    pointer_x: i32,
+    pointer_y: i32,
+    pointer_visible: i32,
+    metadata_size: u32,
+    pointer_shape_size: u32,
+}
+
 const _: () = {
+    assert!(size_of::<FrameInfo>() == 48);
+    assert!(offset_of!(FrameInfo, metadata_size) == 40);
+    assert!(offset_of!(Duplication, acquire) == 8 * size_of::<usize>());
+    assert!(offset_of!(Duplication, release_frame) == 14 * size_of::<usize>());
     assert!(offset_of!(Unknown, release) == 2 * size_of::<usize>());
     assert!(offset_of!(Device, get_adapter) == 7 * size_of::<usize>());
     assert!(offset_of!(Adapter, enum_outputs) == 7 * size_of::<usize>());
@@ -148,6 +178,37 @@ fn create_and_release() -> io::Result<()> {
     Ok(())
 }
 
+fn frame_and_release() -> io::Result<()> {
+    let (device, output) = open_output()?;
+    let mut raw = ptr::null_mut();
+    // SAFETY: live output and matching device, owned duplication interface.
+    let status =
+        unsafe { (output.table::<Output1>().duplicate_output)(output.0, device.0, &mut raw) };
+    let duplication = Com::from_result(status, raw)?;
+    let mut info = FrameInfo::default();
+    let mut resource = ptr::null_mut();
+    // SAFETY: exact SDK ABI, bounded 500 ms wait, initialized outputs.
+    // The returned resource is opaque; never map, copy, inspect or save it.
+    let status = unsafe {
+        (duplication.table::<Duplication>().acquire)(duplication.0, 500, &mut info, &mut resource)
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    let frame = Com::from_result(0, resource);
+    let acquired = frame.is_ok();
+    drop(frame);
+    // SAFETY: AcquireNextFrame succeeded; release once even if resource was null.
+    let status = unsafe { (duplication.table::<Duplication>().release_frame)(duplication.0) };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    if !acquired {
+        return Err(io::Error::other("missing acquired frame resource"));
+    }
+    Ok(())
+}
+
 fn unavailable(error: &io::Error) -> bool {
     matches!(
         error.raw_os_error().map(|value| value as u32),
@@ -205,6 +266,7 @@ fn controlled_dxgi_lifecycle() {
     );
     println!("DXGI lifecycle header candidates observed; attribution and linkage unverified.");
     controlled_external_process(&scope);
+    controlled_external_frame();
 }
 
 struct FixtureChild(Child);
@@ -279,6 +341,45 @@ fn controlled_external_process(scope: &crate::dxgi_manifest::Scope) {
     );
 }
 
+fn controlled_external_frame() {
+    let scope = match crate::dxgi_manifest::frame_scope() {
+        Ok(scope) => scope,
+        Err(_) => {
+            println!("External DXGI frame experiment INCONCLUSIVE: unsupported frame schema");
+            return;
+        }
+    };
+    let (control, result) =
+        external_interval(&scope, "duplicate").expect("frame lifecycle-only control interval");
+    if result.as_ref().is_err_and(|e| e.raw_os_error() == Some(77)) {
+        println!("External DXGI frame experiment INCONCLUSIVE: control unavailable");
+        return;
+    }
+    result.expect("frame lifecycle-only control");
+    let (positive, result) = external_interval(&scope, "frame").expect("external frame interval");
+    let outcome = match result {
+        Ok(()) => "acquired-and-released",
+        Err(error) if error.raw_os_error() == Some(78) => "wait-timeout",
+        Err(error) if error.raw_os_error() == Some(77) => "unavailable",
+        Err(error) => panic!("unexpected external frame action: {error}"),
+    };
+    println!(
+        "External DXGI frame experiment: API={outcome}; lifecycle-only target={}/{}; frame target={}/{}; no pixel access",
+        control[0], control[3], positive[0], positive[3]
+    );
+    if outcome == "acquired-and-released"
+        && (control[0], control[3]) == (0, 0)
+        && positive[0] > 0
+        && positive[3] > 0
+    {
+        println!(
+            "External DXGI frame header association observed; not an event-level outcome oracle"
+        );
+    } else {
+        println!("External DXGI frame association INCONCLUSIVE; no coverage claim");
+    }
+}
+
 #[test]
 #[ignore = "owned child of controlled hosted DXGI test only"]
 fn external_fixture_child() {
@@ -294,9 +395,13 @@ fn external_fixture_child() {
     let result = match mode.as_str() {
         "device" => open_output().map(drop),
         "duplicate" => create_and_release(),
+        "frame" => frame_and_release(),
         _ => panic!("invalid fixture action"),
     };
     if let Err(error) = result {
+        if mode == "frame" && error.raw_os_error().map(|value| value as u32) == Some(0x887a0027) {
+            std::process::exit(78);
+        }
         if unavailable(&error) {
             std::process::exit(77);
         }
