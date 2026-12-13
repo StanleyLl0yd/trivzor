@@ -241,8 +241,9 @@ fn acquire(path: &str) -> Option<File> {
     Some(parent)
 }
 
-fn subject_name(state: HANDLE) -> Option<String> {
-    // SAFETY: returned pointers are borrowed from the live WinTrust state.
+// SAFETY: the returned certificate pointer is borrowed from live provider state.
+unsafe fn provider_certificate(state: HANDLE) -> Option<*const windows_sys::Win32::Security::Cryptography::CERT_CONTEXT> {
+    // SAFETY: caller keeps the verified WinTrust state alive.
     unsafe {
         let data = WTHelperProvDataFromStateData(state);
         if data.is_null() {
@@ -256,8 +257,16 @@ fn subject_name(state: HANDLE) -> Option<String> {
         if cert.is_null() || (*cert).pCert.is_null() {
             return None;
         }
+        Some((*cert).pCert)
+    }
+}
+
+fn subject_name(state: HANDLE) -> Option<String> {
+    // SAFETY: returned pointers are borrowed from the live WinTrust state.
+    unsafe {
+        let cert = provider_certificate(state)?;
         let count = CertGetNameStringW(
-            (*cert).pCert,
+            cert,
             CERT_NAME_SIMPLE_DISPLAY_TYPE,
             0,
             ptr::null_mut(),
@@ -269,7 +278,7 @@ fn subject_name(state: HANDLE) -> Option<String> {
             return None;
         }
         let written = CertGetNameStringW(
-            (*cert).pCert,
+            cert,
             CERT_NAME_SIMPLE_DISPLAY_TYPE,
             0,
             ptr::null_mut(),
