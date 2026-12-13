@@ -248,7 +248,10 @@ fn external_interval(
                 return Err(io::Error::from_raw_os_error(status.code().unwrap_or(-1)));
             }
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "DXGI child timeout"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "DXGI child timeout",
+                ));
             }
             thread::sleep(Duration::from_millis(20));
         }
