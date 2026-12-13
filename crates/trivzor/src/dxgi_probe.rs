@@ -405,7 +405,12 @@ fn accept_fixture(listener: &TcpListener, child: &mut FixtureChild) -> io::Resul
     }
 }
 
-fn wait_tcp_pair(pid: u32, parent_port: u16, child_port: u16, expected: [usize; 2]) -> io::Result<()> {
+fn wait_tcp_pair(
+    pid: u32,
+    parent_port: u16,
+    child_port: u16,
+    expected: [usize; 2],
+) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         let actual = crate::inventory::fixture_tcp_pair(pid, parent_port, child_port)?;
@@ -413,7 +418,9 @@ fn wait_tcp_pair(pid: u32, parent_port: u16, child_port: u16, expected: [usize; 
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(io::Error::other("owned TCP pair did not reach expected state"));
+            return Err(io::Error::other(
+                "owned TCP pair did not reach expected state",
+            ));
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -533,9 +540,7 @@ fn tcp_fixture_child(mode: &str) {
         "tcp-only" => 0xa0,
         "tcp-frame" => match frame_and_release() {
             Ok(()) => 0xa1,
-            Err(error)
-                if error.raw_os_error().map(|value| value as u32) == Some(0x887a0027) =>
-            {
+            Err(error) if error.raw_os_error().map(|value| value as u32) == Some(0x887a0027) => {
                 0xa2
             }
             Err(error) if unavailable(&error) => 0xa3,
