@@ -270,6 +270,42 @@ fn established(family: u32, include: impl Fn(u32, u16) -> bool) -> io::Result<Es
     Ok(counts)
 }
 
+// Test-only, exact owned IPv4 loopback endpoint pair. No endpoint data leaves
+// this fixture, and the production inventory retains its aggregate contract.
+#[cfg(test)]
+pub(crate) fn fixture_tcp_pair(
+    child_pid: u32,
+    parent_port: u16,
+    child_port: u16,
+) -> io::Result<[usize; 2]> {
+    let mut counts = [0; 2];
+    let parent_pid = std::process::id();
+    if child_pid == 0 || child_pid == parent_pid || parent_port == child_port {
+        return Err(io::Error::other("invalid owned TCP fixture identity"));
+    }
+    visit_table(u32::from(AF_INET), TCP_TABLE_OWNER_PID_CONNECTIONS, |row| {
+        let TcpRow::V4(row) = row else {
+            return Err(io::Error::other("unexpected TCP fixture family"));
+        };
+        if row.dwState != MIB_TCP_STATE_ESTAB as u32
+            || scope_v4(row.dwLocalAddr.to_ne_bytes()) != Scope::Loopback
+            || scope_v4(row.dwRemoteAddr.to_ne_bytes()) != Scope::Loopback
+        {
+            return Ok(());
+        }
+        let local = decode_port(row.dwLocalPort);
+        let remote = decode_port(row.dwRemotePort);
+        if row.dwOwningPid == child_pid && local == child_port && remote == parent_port {
+            counts[0] += 1;
+        }
+        if row.dwOwningPid == parent_pid && local == parent_port && remote == child_port {
+            counts[1] += 1;
+        }
+        Ok(())
+    })?;
+    Ok(counts)
+}
+
 #[derive(Default)]
 struct Counts {
     loopback: usize,
