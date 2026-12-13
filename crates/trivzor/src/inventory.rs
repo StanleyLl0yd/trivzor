@@ -311,21 +311,34 @@ fn processes() -> io::Result<ProcessSample> {
     ))
 }
 
-fn finish_process_sample(mut sample: ProcessSample, candidates: Vec<(usize, u32, String)>) -> ProcessSample {
+fn finish_process_sample(
+    mut sample: ProcessSample,
+    candidates: Vec<(usize, u32, String)>,
+) -> ProcessSample {
     let start = std::time::Instant::now();
     for (index, pid, basename) in candidates {
         if start.elapsed() >= std::time::Duration::from_secs(2) {
             break;
         }
-        sample.publishers.push((index, crate::publisher::sample(pid, &basename)));
+        sample
+            .publishers
+            .push((index, crate::publisher::sample(pid, &basename)));
     }
     sample
 }
 
 impl ProcessSample {
     fn publisher_counts(&self) -> (usize, usize, usize, usize) {
-        let verified = self.publishers.iter().filter(|(_, s)| matches!(s, crate::publisher::Status::Verified(_))).count();
-        let not_verified = self.publishers.iter().filter(|(_, s)| matches!(s, crate::publisher::Status::NotVerified)).count();
+        let verified = self
+            .publishers
+            .iter()
+            .filter(|(_, s)| matches!(s, crate::publisher::Status::Verified(_)))
+            .count();
+        let not_verified = self
+            .publishers
+            .iter()
+            .filter(|(_, s)| matches!(s, crate::publisher::Status::NotVerified))
+            .count();
         let unavailable = self.publishers.len() - verified - not_verified;
         let skipped = self.counts.iter().sum::<usize>() - self.publishers.len();
         (verified, not_verified, unavailable, skipped)
@@ -340,8 +353,15 @@ impl ProcessSample {
         if local_details {
             for (index, status) in &self.publishers {
                 if let crate::publisher::Status::Verified(subject) = status {
-                    let _ = write!(text, "{}: {} {subject}\r\n", TOOLS[*index].0,
-                        crate::tr!("verified file certificate subject:", "имя в проверенном сертификате файла:"));
+                    let _ = write!(
+                        text,
+                        "{}: {} {subject}\r\n",
+                        TOOLS[*index].0,
+                        crate::tr!(
+                            "verified file certificate subject:",
+                            "имя в проверенном сертификате файла:"
+                        )
+                    );
                 }
             }
         }

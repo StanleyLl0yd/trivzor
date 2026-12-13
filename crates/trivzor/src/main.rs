@@ -20,11 +20,11 @@ mod etw_probe;
 mod health;
 #[cfg(windows)]
 mod inventory;
-#[cfg(windows)]
-mod publisher;
 mod localization;
 #[cfg(windows)]
 mod preferences;
+#[cfg(windows)]
+mod publisher;
 #[cfg(all(windows, test))]
 mod rpc_probe;
 #[cfg(all(windows, feature = "ci-service-fixture"))]
