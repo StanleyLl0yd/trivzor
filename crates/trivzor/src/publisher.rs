@@ -350,7 +350,6 @@ fn verify_fixture(path: &str, file: &File) -> Status {
 mod tests {
     use super::*;
 
-
     #[test]
     fn path_and_subject_controls() {
         assert!(components(r"C:\Program Files\Tool\tool.exe").is_some());

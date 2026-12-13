@@ -1,13 +1,12 @@
 //! Test-only independent file-handle digest and signed-message experiment.
-use super::{wide, HANDLE};
+use super::{HANDLE, wide};
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::mem::{offset_of, size_of};
 use std::os::windows::io::AsRawHandle;
 use std::{ptr, slice};
 use windows_sys::Win32::Security::Cryptography::Catalog::{
-    CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
-    CryptCATAdminReleaseContext,
+    CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2, CryptCATAdminReleaseContext,
 };
 use windows_sys::Win32::Security::Cryptography::{
     CRYPT_VERIFY_MESSAGE_PARA, CryptDecodeObject, CryptVerifyMessageSignature, PKCS_7_ASN_ENCODING,
@@ -204,5 +203,7 @@ pub(super) fn compare_fixtures(signed: &File, damaged: &File) {
     let expected = signed_sha256(&content).expect("native decoded SHA256 PE indirect digest");
     assert_eq!(good_hash, expected);
     assert_ne!(bad_hash, expected);
-    println!("Handle-only SHA256 PE binding: signed match, damaged mismatch, embedded message unchanged; no trust-policy or concurrent-mutation proof");
+    println!(
+        "Handle-only SHA256 PE binding: signed match, damaged mismatch, embedded message unchanged; no trust-policy or concurrent-mutation proof"
+    );
 }
