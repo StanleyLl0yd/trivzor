@@ -2,7 +2,9 @@
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::mem::{offset_of, size_of};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{io, ptr};
@@ -267,6 +269,7 @@ fn controlled_dxgi_lifecycle() {
     println!("DXGI lifecycle header candidates observed; attribution and linkage unverified.");
     controlled_external_process(&scope);
     controlled_external_frame();
+    controlled_tcp_frame();
 }
 
 struct FixtureChild(Child);
@@ -277,6 +280,25 @@ impl Drop for FixtureChild {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+}
+
+fn wait_fixture_child(child: &mut FixtureChild) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.0.try_wait()? {
+            if status.success() {
+                return Ok(());
+            }
+            return Err(io::Error::from_raw_os_error(status.code().unwrap_or(-1)));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "DXGI child timeout",
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -301,22 +323,7 @@ fn external_interval(
             .ok_or_else(|| io::Error::other("missing fixture control pipe"))?;
         input.write_all(&[1])?;
         drop(input);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(status) = child.0.try_wait()? {
-                if status.success() {
-                    return Ok(());
-                }
-                return Err(io::Error::from_raw_os_error(status.code().unwrap_or(-1)));
-            }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "DXGI child timeout",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        wait_fixture_child(&mut child)
     })
 }
 
@@ -380,6 +387,170 @@ fn controlled_external_frame() {
     }
 }
 
+// The parent owns both the child and the loopback listener. The network
+// stream carries no bytes; the separate inherited pipe carries fixture status.
+fn accept_fixture(listener: &TcpListener, child: &mut FixtureChild) -> io::Result<TcpStream> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match listener.accept() {
+            Ok((socket, peer)) if peer.ip().is_loopback() => return Ok(socket),
+            Ok(_) => return Err(io::Error::other("unexpected fixture peer")),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if child.0.try_wait()?.is_some() || Instant::now() >= deadline {
+            return Err(io::Error::other("owned connection unavailable"));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_tcp_pair(pid: u32, parent_port: u16, child_port: u16, expected: [usize; 2]) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let actual = crate::inventory::fixture_tcp_pair(pid, parent_port, child_port)?;
+        if actual == expected {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("owned TCP pair did not reach expected state"));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn tcp_frame_interval(
+    scope: &crate::dxgi_manifest::Scope,
+    mode: &str,
+) -> io::Result<([u32; 6], u8)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    let parent_port = listener.local_addr()?.port();
+    let child = Command::new(std::env::current_exe()?)
+        .args(["--exact", "dxgi_probe::external_fixture_child", "--ignored"])
+        .env("TRIVZOR_CI_DXGI_CHILD", mode)
+        .env("TRIVZOR_CI_DXGI_PORT", parent_port.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut child = FixtureChild(child);
+    let pid = child.0.id();
+    let mut input = child
+        .0
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("missing fixture control pipe"))?;
+    let mut receipt = child
+        .0
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("missing fixture receipt pipe"))?;
+    let (send, receive) = mpsc::sync_channel(1);
+    let reader = thread::Builder::new().spawn(move || {
+        let mut byte = [0u8];
+        let result = receipt.read_exact(&mut byte).map(|()| byte[0]);
+        let _ = send.send(result);
+    })?;
+    let mut outcome = None;
+    let observed = crate::dxgi_sensor::sample_for(scope, pid, || {
+        input.write_all(&[1])?;
+        let socket = accept_fixture(&listener, &mut child)?;
+        let child_port = socket.peer_addr()?.port();
+        wait_tcp_pair(pid, parent_port, child_port, [1, 1])?;
+        if child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("fixture exited before action"));
+        }
+        input.write_all(&[2])?;
+        let value = receive
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)??;
+        if !matches!(value, 0xa0..=0xa3) {
+            return Err(io::Error::other("invalid fixture receipt"));
+        }
+        wait_tcp_pair(pid, parent_port, child_port, [1, 1])?;
+        if child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("fixture exited before revalidation"));
+        }
+        input.write_all(&[3])?;
+        wait_fixture_child(&mut child)?;
+        drop(socket);
+        wait_tcp_pair(pid, parent_port, child_port, [0, 0])?;
+        outcome = Some(value);
+        Ok(())
+    });
+    drop(input);
+    // On any failure terminate only the directly spawned child before waiting
+    // for the one-byte pipe reader. No descendant or arbitrary PID is used.
+    drop(child);
+    reader
+        .join()
+        .map_err(|_| io::Error::other("fixture receipt reader panicked"))?;
+    let (counts, result) = observed?;
+    result?;
+    Ok((
+        counts,
+        outcome.ok_or_else(|| io::Error::other("missing fixture outcome"))?,
+    ))
+}
+
+fn controlled_tcp_frame() {
+    let Ok(scope) = crate::dxgi_manifest::frame_scope() else {
+        println!("TCP/DXGI correlation INCONCLUSIVE: unsupported frame schema");
+        return;
+    };
+    let (control, outcome) = tcp_frame_interval(&scope, "tcp-only").expect("TCP-only control");
+    assert_eq!(outcome, 0xa0);
+    assert_eq!((control[0], control[3]), (0, 0));
+    let (positive, outcome) = tcp_frame_interval(&scope, "tcp-frame").expect("TCP/frame interval");
+    println!(
+        "TCP/DXGI fixture: owned endpoint pair before/after action=1/1, after exit=0/0; control frame=0/0, combined={}/{}; no network or pixel content",
+        positive[0], positive[3]
+    );
+    match outcome {
+        0xa1 => {
+            assert_eq!((positive[0], positive[3]), (1, 1));
+            println!("TCP/DXGI same-child association confirmed; loopback is not remote control");
+        }
+        0xa2 | 0xa3 => println!("TCP/DXGI correlation INCONCLUSIVE: frame timeout or unavailable"),
+        _ => panic!("unexpected combined fixture outcome"),
+    }
+}
+
+fn tcp_fixture_child(mode: &str) {
+    let port: u16 = std::env::var("TRIVZOR_CI_DXGI_PORT")
+        .expect("owned fixture port")
+        .parse()
+        .expect("numeric fixture port");
+    assert_ne!(port, 0);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let connection =
+        TcpStream::connect_timeout(&address, Duration::from_secs(2)).expect("owned loopback peer");
+    let mut gate = [0];
+    io::stdin().read_exact(&mut gate).expect("action gate");
+    assert_eq!(gate, [2]);
+    let outcome = match mode {
+        "tcp-only" => 0xa0,
+        "tcp-frame" => match frame_and_release() {
+            Ok(()) => 0xa1,
+            Err(error)
+                if error.raw_os_error().map(|value| value as u32) == Some(0x887a0027) =>
+            {
+                0xa2
+            }
+            Err(error) if unavailable(&error) => 0xa3,
+            Err(error) => panic!("unexpected fixture graphics error: {error}"),
+        },
+        _ => panic!("invalid TCP fixture mode"),
+    };
+    let mut receipt = io::stderr().lock();
+    receipt.write_all(&[outcome]).expect("fixture outcome");
+    receipt.flush().expect("flush fixture outcome");
+    io::stdin().read_exact(&mut gate).expect("release gate");
+    assert_eq!(gate, [3]);
+    drop(connection);
+}
+
 #[test]
 #[ignore = "owned child of controlled hosted DXGI test only"]
 fn external_fixture_child() {
@@ -392,6 +563,10 @@ fn external_fixture_child() {
     let mut gate = [0];
     io::stdin().read_exact(&mut gate).expect("parent control");
     assert_eq!(gate, [1]);
+    if matches!(mode.as_str(), "tcp-only" | "tcp-frame") {
+        tcp_fixture_child(&mode);
+        return;
+    }
     let result = match mode.as_str() {
         "device" => open_output().map(drop),
         "duplicate" => create_and_release(),
