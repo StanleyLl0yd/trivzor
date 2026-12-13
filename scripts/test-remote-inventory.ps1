@@ -179,7 +179,7 @@ foreach ($line in $lines) {
         $toolTotal += [int]$Matches[2]
     }
 }
-if ($checked -gt 4 -or $checked + $skipped -ne $toolTotal -or @($lines | Where-Object { $_ -match 'verified file certificate subject:' }).Count -ne 0) {
+if ($checked -ne 0 -or $skipped -ne $toolTotal -or @($lines | Where-Object { $_ -match 'verified file certificate subject:' }).Count -ne 0) {
     throw 'Publisher aggregate bounds or privacy contract failed'
 }
 Write-Output "Publisher file aggregate: checked=$checked skipped=$skipped; no subjects in CLI"

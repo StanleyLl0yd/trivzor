@@ -539,8 +539,10 @@ mod tests {
             counts: [6, 0, 0, 0, 0, 0, 0],
         };
         let display = sample.publisher_display();
-        assert!(display.contains("verified=0 not_verified=0 unavailable=0 skipped=6")
-            || display.contains("подтверждено=0, не подтверждено=0, недоступно=0, пропущено=6"));
+        assert!(
+            display.contains("verified=0 not_verified=0 unavailable=0 skipped=6")
+                || display.contains("подтверждено=0, не подтверждено=0, недоступно=0, пропущено=6")
+        );
     }
 
     #[test]

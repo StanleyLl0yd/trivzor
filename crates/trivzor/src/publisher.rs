@@ -24,8 +24,8 @@ use windows_sys::Win32::Security::WinTrust::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, GetDriveTypeW,
-    GetFileType, GetVolumeNameForVolumeMountPointW, SYNCHRONIZE,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK,
+    GetDriveTypeW, GetFileType, GetVolumeNameForVolumeMountPointW, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -152,7 +152,11 @@ fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<
     let mut io = IO_STATUS_BLOCK::default();
     let access = FILE_READ_ATTRIBUTES
         | SYNCHRONIZE
-        | if directory { FILE_TRAVERSE } else { FILE_READ_DATA };
+        | if directory {
+            FILE_TRAVERSE
+        } else {
+            FILE_READ_DATA
+        };
     let options = FILE_OPEN_REPARSE_POINT
         | FILE_OPEN_NO_RECALL
         | FILE_SYNCHRONOUS_IO_NONALERT
@@ -394,7 +398,10 @@ mod tests {
         let mut signed = signed;
         signed.seek(SeekFrom::Start(0)).unwrap();
         let mut bytes = Vec::new();
-        (&mut signed).take(MAX_BYTES + 1).read_to_end(&mut bytes).unwrap();
+        (&mut signed)
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .unwrap();
         assert!(bytes.len() as u64 <= MAX_BYTES && bytes.len() > 0x40);
         let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
         assert!(pe > 0x40 && pe < bytes.len());
@@ -414,11 +421,10 @@ mod tests {
             verify_fixture(unsigned_path, &signed),
             Status::Verified(ref subject) if subject == "Microsoft Corporation"
         );
-        let follows_signed_name = matches!(
-            verify_fixture(&path, &unsigned),
-            Status::Verified(_)
+        let follows_signed_name = matches!(verify_fixture(&path, &unsigned), Status::Verified(_));
+        println!(
+            "WinTrust contradictory fixture inputs: signed_handle={follows_signed_handle} signed_name={follows_signed_name}; production binding unproven"
         );
-        println!("WinTrust contradictory fixture inputs: signed_handle={follows_signed_handle} signed_name={follows_signed_name}; production binding unproven");
     }
 
     struct Fixture(std::path::PathBuf);
