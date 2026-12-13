@@ -135,16 +135,7 @@ fn visit_table(
     }
     let mut bytes = 0u32;
     // SAFETY: null sizing request; read-only local TCP table.
-    let result = unsafe {
-        GetExtendedTcpTable(
-            ptr::null_mut(),
-            &mut bytes,
-            0,
-            family,
-            kind,
-            0,
-        )
-    };
+    let result = unsafe { GetExtendedTcpTable(ptr::null_mut(), &mut bytes, 0, family, kind, 0) };
     if result != ERROR_INSUFFICIENT_BUFFER {
         return Err(io::Error::from_raw_os_error(result as i32));
     }
@@ -156,14 +147,7 @@ fn visit_table(
         let capacity = buffer.len() * 4;
         // SAFETY: aligned, initialized allocation of at least the advertised size.
         let result = unsafe {
-            GetExtendedTcpTable(
-                buffer.as_mut_ptr().cast(),
-                &mut bytes,
-                0,
-                family,
-                kind,
-                0,
-            )
+            GetExtendedTcpTable(buffer.as_mut_ptr().cast(), &mut bytes, 0, family, kind, 0)
         };
         if result == ERROR_INSUFFICIENT_BUFFER {
             continue;
@@ -696,7 +680,10 @@ mod tests {
             drop(server);
             let deadline = Instant::now() + Duration::from_secs(2);
             while sample(&ports).total() != 0 {
-                assert!(Instant::now() < deadline, "owned TCP endpoints did not close");
+                assert!(
+                    Instant::now() < deadline,
+                    "owned TCP endpoints did not close"
+                );
                 thread::sleep(Duration::from_millis(20));
             }
         }

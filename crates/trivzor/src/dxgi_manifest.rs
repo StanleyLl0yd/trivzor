@@ -106,6 +106,21 @@ impl Scope {
 }
 
 pub(crate) fn scope() -> io::Result<Scope> {
+    checked_scope(IDS, TASKS)
+}
+
+#[cfg(test)]
+pub(crate) fn frame_scope() -> io::Result<Scope> {
+    checked_scope(
+        [1074, 1075],
+        [
+            "OutputDuplicationGetFrameInfo",
+            "OutputDuplicationReleaseFrame",
+        ],
+    )
+}
+
+fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
     let mut provider = DXGKRNL;
     let provider_ptr = ptr::addr_of_mut!(provider);
     let list = metadata(|buffer, size| {
@@ -130,7 +145,7 @@ pub(crate) fn scope() -> io::Result<Scope> {
         if item.Version != 0 {
             continue;
         }
-        let Some(slot) = IDS.iter().position(|id| *id == item.Id) else {
+        let Some(slot) = ids.iter().position(|id| *id == item.Id) else {
             continue;
         };
         if selected[slot].replace(item).is_some() {
@@ -172,7 +187,7 @@ pub(crate) fn scope() -> io::Result<Scope> {
             .ok_or_else(|| io::Error::other("missing DXGI task name"))? as usize;
         if !same_guid(&actual_provider, &DXGKRNL)
             || !same_event(&actual, item)
-            || !task_matches(info_bytes, task, TASKS[index])
+            || !task_matches(info_bytes, task, tasks[index])
         {
             return Err(io::Error::other(
                 "DXGI lifecycle manifest identity mismatch",
