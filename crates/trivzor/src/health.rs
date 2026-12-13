@@ -112,7 +112,7 @@ pub(crate) struct Snapshot {
     policies: [Result<Policy, Option<i32>>; 4],
     incomplete: bool,
     source: crate::source_health::Snapshot,
-    privacy: io::Result<crate::dxgi_manifest::Scope>,
+    privacy: crate::dxgi_manifest::Health,
 }
 
 impl Snapshot {
@@ -133,7 +133,7 @@ impl Snapshot {
                 )
             },
             self.source.lines().join("\r\n"),
-            crate::dxgi_manifest::health_display(&self.privacy)
+            self.privacy.display()
         )
     }
 }
@@ -177,7 +177,7 @@ pub(crate) fn snapshot() -> Snapshot {
         policies,
         incomplete,
         source: crate::source_health::snapshot(),
-        privacy: crate::dxgi_manifest::scope(),
+        privacy: crate::dxgi_manifest::Health::read(),
     }
 }
 
@@ -200,10 +200,7 @@ pub(crate) fn run() -> io::Result<()> {
             "Доступность политики и источника не означает подтверждённое покрытие. Настройки не изменены."
         )
     );
-    println!(
-        "{}",
-        crate::dxgi_manifest::health_display(&snapshot.privacy)
-    );
+    println!("{}", snapshot.privacy.display());
     if snapshot.incomplete {
         return Err(io::Error::other(crate::tr!(
             "system audit policy incomplete or unknown",

@@ -335,10 +335,25 @@ jobs:
             }
             $mask = $mask -bor $eventMask
           }
+          $frameMask = [uint64]0
+          foreach ($id in @(1074, 1075)) {
+            $schemas = @($provider.Events | Where-Object { $_.Id -eq $id -and $_.Version -eq 0 })
+            if ($schemas.Count -ne 1) { throw 'DXGI frame schema unavailable' }
+            $expectedTask = if ($id -eq 1074) { 'OutputDuplicationGetFrameInfo' } else { 'OutputDuplicationReleaseFrame' }
+            if ($schemas[0].Task.Name -ne $expectedTask) { throw 'DXGI frame schema mismatch' }
+            $eventMask = [uint64]0
+            foreach ($keyword in $schemas[0].Keywords) {
+              $bits = [BitConverter]::ToUInt64([BitConverter]::GetBytes([int64]$keyword.Value), 0)
+              $eventMask = $eventMask -bor ($bits -band [uint64]0x0000FFFFFFFFFFFF)
+            }
+            if ($eventMask -eq 0) { throw 'DXGI frame provider-specific keyword unavailable' }
+            $frameMask = $frameMask -bor $eventMask
+          }
           $normalHealth = @(& .\target\debug\trivzor.exe --lang=en privacy-health)
           if ($LASTEXITCODE -ne 0) { throw 'Read-only DXGI health query failed' }
           $expected = "DXGI lifecycle manifest: available (2 descriptors; keyword 0x$($mask.ToString('x16')))."
-          if ($normalHealth -notcontains $expected -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
+          $expectedFrame = "DXGI frame manifest: available (2 descriptors; keyword 0x$($frameMask.ToString('x16')))."
+          if ($normalHealth.Count -ne 3 -or $normalHealth -notcontains $expected -or $normalHealth -notcontains $expectedFrame -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
             throw 'DXGI health differs from independent manifest oracle or misstates coverage'
           }
           Write-Output 'Default application DXGI metadata matched independent oracle; event monitoring inactive.'

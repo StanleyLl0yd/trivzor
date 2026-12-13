@@ -192,11 +192,11 @@ try {
     }
     Write-Output 'Extracted CLI: local listener, established endpoint and name-match inventory; no remote reachability or session claim.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
-    if ($LASTEXITCODE -ne 0 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or -not ($privacyHealth -match '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$')) {
+    if ($LASTEXITCODE -ne 0 -or $privacyHealth.Count -ne 3 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1 -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI frame manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
         throw 'Packaged read-only DXGI metadata health failed'
     }
     $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
-    if ($LASTEXITCODE -ne 0 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.') {
+    if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 3 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
         throw 'Packaged Russian privacy health presentation failed'
     }
     $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru

@@ -2108,6 +2108,10 @@ pub(crate) fn assert_live_observation(item: Observation) {
     assert!(view.audit_status.contains("Detailed File Share:"));
     assert!(view.audit_status.contains("Event Log service (sample):"));
     assert!(view.audit_status.contains("Security channel (sample):"));
+    assert!(view.audit_status.contains("DXGI lifecycle manifest:"));
+    assert!(view.audit_status.contains("DXGI frame manifest:"));
+    assert!(view.audit_status.contains("Privacy event monitoring: inactive."));
+    assert!(view.page_text(Page::Coverage).contains("DXGI frame manifest:"));
     view.admin_status = start_check(crate::source_health::admin_display)
         .expect("native administration prerequisite worker")
         .recv_timeout(Duration::from_secs(10))
