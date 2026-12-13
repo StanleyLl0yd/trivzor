@@ -1,4 +1,4 @@
-//! Passive local listener and remote-tool name inventory.
+//! Passive TCP state and remote-tool name inventory; not session attribution.
 use std::fmt::Write as _;
 use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -8,8 +8,9 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
-    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+    GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID,
+    MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_CLASS,
+    TCP_TABLE_OWNER_PID_CONNECTIONS, TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -119,16 +120,28 @@ fn v6(row: MIB_TCP6ROW_OWNER_PID) -> io::Result<Listener> {
     })
 }
 
-fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
+enum TcpRow {
+    V4(MIB_TCPROW_OWNER_PID),
+    V6(MIB_TCP6ROW_OWNER_PID),
+}
+
+fn visit_table(
+    family: u32,
+    kind: TCP_TABLE_CLASS,
+    mut visit: impl FnMut(TcpRow) -> io::Result<()>,
+) -> io::Result<()> {
+    if family != u32::from(AF_INET) && family != u32::from(AF_INET6) {
+        return Err(io::Error::other("unsupported TCP family"));
+    }
     let mut bytes = 0u32;
-    // SAFETY: null sizing request; local listener table only.
+    // SAFETY: null sizing request; read-only local TCP table.
     let result = unsafe {
         GetExtendedTcpTable(
             ptr::null_mut(),
             &mut bytes,
             0,
             family,
-            TCP_TABLE_OWNER_PID_LISTENER,
+            kind,
             0,
         )
     };
@@ -137,7 +150,7 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
     }
     for _ in 0..3 {
         if !(4..=MAX_BYTES).contains(&(bytes as usize)) {
-            return Err(io::Error::other("TCP listener table size outside limit"));
+            return Err(io::Error::other("TCP table size outside limit"));
         }
         let mut buffer = vec![0u32; (bytes as usize).div_ceil(4)];
         let capacity = buffer.len() * 4;
@@ -148,7 +161,7 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
                 &mut bytes,
                 0,
                 family,
-                TCP_TABLE_OWNER_PID_LISTENER,
+                kind,
                 0,
             )
         };
@@ -160,7 +173,7 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
         }
         let returned = bytes as usize;
         if returned < 4 || returned > capacity {
-            return Err(io::Error::other("invalid TCP listener table length"));
+            return Err(io::Error::other("invalid TCP table length"));
         }
         let count = buffer[0] as usize;
         let base = buffer.as_ptr().cast::<u8>();
@@ -179,28 +192,98 @@ fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
             .checked_mul(stride)
             .and_then(|n| n.checked_add(offset));
         if !matches!(end, Some(n) if n <= returned) {
-            return Err(io::Error::other("invalid TCP listener row count"));
+            return Err(io::Error::other("invalid TCP row count"));
         }
-        let mut rows = Vec::new();
         for index in 0..count {
             // SAFETY: checked complete row range in initialized buffer; C integer-only structs.
             let row = unsafe {
                 let row = base.add(offset + index * stride);
                 if family == u32::from(AF_INET) {
-                    v4(ptr::read_unaligned(row.cast::<MIB_TCPROW_OWNER_PID>()))
+                    TcpRow::V4(ptr::read_unaligned(row.cast::<MIB_TCPROW_OWNER_PID>()))
                 } else {
-                    v6(ptr::read_unaligned(row.cast::<MIB_TCP6ROW_OWNER_PID>()))
+                    TcpRow::V6(ptr::read_unaligned(row.cast::<MIB_TCP6ROW_OWNER_PID>()))
                 }
-            }?;
-            if ports.contains(&row.port) {
-                rows.push(row);
+            };
+            visit(row)?;
+        }
+        return Ok(());
+    }
+    Err(io::Error::other("TCP table changed during sampling"))
+}
+
+fn table(family: u32, ports: &[u16]) -> io::Result<Vec<Listener>> {
+    let mut rows = Vec::new();
+    visit_table(family, TCP_TABLE_OWNER_PID_LISTENER, |row| {
+        let row = match row {
+            TcpRow::V4(row) => v4(row),
+            TcpRow::V6(row) => v6(row),
+        }?;
+        if ports.contains(&row.port) {
+            rows.push(row);
+        }
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+#[derive(Default)]
+struct Established {
+    loopback: usize,
+    non_loopback: usize,
+    unknown_peer: usize,
+    unknown_owner: usize,
+    owners: Vec<u32>,
+    owner_limit: bool,
+}
+
+impl Established {
+    fn record(&mut self, peer: Scope, pid: u32) {
+        match peer {
+            Scope::Loopback => self.loopback += 1,
+            Scope::Wildcard => self.unknown_peer += 1,
+            Scope::Other => self.non_loopback += 1,
+        }
+        if pid == 0 {
+            self.unknown_owner += 1;
+        } else if peer == Scope::Other && !self.owners.contains(&pid) {
+            if self.owners.len() < MAX_OWNERS {
+                self.owners.push(pid);
+            } else {
+                self.owner_limit = true;
             }
         }
-        return Ok(rows);
     }
-    Err(io::Error::other(
-        "TCP listener table changed during sampling",
-    ))
+
+    fn total(&self) -> usize {
+        self.loopback + self.non_loopback + self.unknown_peer
+    }
+}
+
+// Select only ESTABLISHED rows. The selector isolates owned ephemeral
+// endpoints in tests; production includes all rows.
+fn established(family: u32, include: impl Fn(u32, u16) -> bool) -> io::Result<Established> {
+    let mut counts = Established::default();
+    visit_table(family, TCP_TABLE_OWNER_PID_CONNECTIONS, |row| {
+        let (state, pid, port, peer) = match row {
+            TcpRow::V4(row) => (
+                row.dwState,
+                row.dwOwningPid,
+                decode_port(row.dwLocalPort),
+                scope_v4(row.dwRemoteAddr.to_ne_bytes()),
+            ),
+            TcpRow::V6(row) => (
+                row.dwState,
+                row.dwOwningPid,
+                decode_port(row.dwLocalPort),
+                scope_v6(row.ucRemoteAddr),
+            ),
+        };
+        if state == MIB_TCP_STATE_ESTAB as u32 && include(pid, port) {
+            counts.record(peer, pid);
+        }
+        Ok(())
+    })?;
+    Ok(counts)
 }
 
 #[derive(Default)]
@@ -302,6 +385,8 @@ fn processes() -> io::Result<[usize; TOOLS.len()]> {
 struct Inventory {
     ipv4: io::Result<Vec<Listener>>,
     ipv6: io::Result<Vec<Listener>>,
+    connections_v4: io::Result<Established>,
+    connections_v6: io::Result<Established>,
     tools: io::Result<[usize; TOOLS.len()]>,
     services: crate::source_health::InventoryServices,
 }
@@ -312,6 +397,8 @@ impl Inventory {
         Self {
             ipv4: table(u32::from(AF_INET), &ports),
             ipv6: table(u32::from(AF_INET6), &ports),
+            connections_v4: established(u32::from(AF_INET), |_, _| true),
+            connections_v6: established(u32::from(AF_INET6), |_, _| true),
             tools: processes(),
             services: crate::source_health::inventory_services(),
         }
@@ -320,6 +407,8 @@ impl Inventory {
     fn incomplete(&self) -> bool {
         self.ipv4.is_err()
             || self.ipv6.is_err()
+            || self.connections_v4.is_err()
+            || self.connections_v6.is_err()
             || self.tools.is_err()
             || self.services.incomplete()
     }
@@ -363,6 +452,32 @@ impl Inventory {
                 }
             );
         }
+        let mut total = 0;
+        let mut non_loopback = 0;
+        let mut sampled = 0;
+        for counts in [&self.connections_v4, &self.connections_v6]
+            .into_iter()
+            .filter_map(|result| result.as_ref().ok())
+        {
+            total += counts.total();
+            non_loopback += counts.non_loopback;
+            sampled += 1;
+        }
+        let _ = write!(
+            text,
+            "{} ",
+            crate::tr!("Established TCP:", "Установленные TCP-соединения:")
+        );
+        if sampled == 0 {
+            let _ = writeln!(text, "{}\r", crate::tr!("unknown", "неизвестно"));
+        } else {
+            let _ = writeln!(
+                text,
+                "{}={total}, {}={non_loopback} ({sampled}/2 IP)\r",
+                crate::tr!("endpoints", "конечных точек"),
+                crate::tr!("non-loopback peers", "узлов вне loopback")
+            );
+        }
         let names = match &self.tools {
             Ok(counts) => {
                 let names = TOOLS
@@ -388,8 +503,8 @@ impl Inventory {
             ),
             self.services.overview(),
             crate::tr!(
-                "Publisher unverified; listener and name hints do not establish remote reachability or active sessions.",
-                "Издатель не проверен; сокеты и совпадения имён не доказывают сетевую доступность или активные сеансы."
+                "TCP state and name hints are not proof of remote control. Publisher unverified.",
+                "Состояние TCP и совпадения имён не доказывают удалённое управление. Издатель не проверен."
             )
         );
         text
@@ -427,6 +542,46 @@ impl Inventory {
                 );
             }
         }
+        for (family, sample) in [
+            ("IPv4", &self.connections_v4),
+            ("IPv6", &self.connections_v6),
+        ] {
+            if let Ok(counts) = sample {
+                let _ = write!(
+                    text,
+                    "{family} {}: loopback={} non_loopback={} unknown_peer={} unknown_owner={}\r\n",
+                    crate::tr!(
+                        "TCP established (sampled peer scope)",
+                        "TCP установленные (выборка типов узлов)"
+                    ),
+                    counts.loopback,
+                    counts.non_loopback,
+                    counts.unknown_peer,
+                    counts.unknown_owner
+                );
+                if local_details && !counts.owners.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "  {} {:?}{}\r",
+                        crate::tr!(
+                            "Sampled non-loopback owner PIDs:",
+                            "PID владельцев соединений вне loopback:"
+                        ),
+                        counts.owners,
+                        if counts.owner_limit { " +" } else { "" }
+                    );
+                }
+            } else {
+                let _ = writeln!(
+                    text,
+                    "{family}: {}\r",
+                    crate::tr!(
+                        "established TCP sample unavailable",
+                        "выборка установленных TCP-соединений недоступна"
+                    )
+                );
+            }
+        }
         if let Ok(counts) = &self.tools {
             for ((name, _), count) in TOOLS.into_iter().zip(counts) {
                 let _ = write!(
@@ -443,8 +598,8 @@ impl Inventory {
         }
         text.push_str(&self.services.display());
         text.push_str(crate::tr!(
-            "\r\nSampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.",
-            "\r\nТолько выборка слушающих сокетов и совпадений имён процессов/служб. Издатель не проверен. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
+            "\r\nSampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.",
+            "\r\nВыборка слушающих и установленных TCP-сокетов, совпадений имён процессов/служб. Издатель не проверен. Не доказательство удалённого управления, сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
         ));
         text
     }
@@ -469,7 +624,9 @@ pub(crate) fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn exact_names_and_scopes() {
@@ -510,6 +667,56 @@ mod tests {
                 table(family, &[port]).expect("native post-close listener table")
             ));
         }
+    }
+
+    #[test]
+    fn native_owned_established_endpoints() {
+        for (address, family) in [
+            ("127.0.0.1:0", u32::from(AF_INET)),
+            ("[::1]:0", u32::from(AF_INET6)),
+        ] {
+            let listener = TcpListener::bind(address).expect("owned loopback listener");
+            let endpoint = listener.local_addr().unwrap();
+            let pid = std::process::id();
+            let sample = |ports: &[u16]| {
+                established(family, |owner, port| owner == pid && ports.contains(&port))
+                    .expect("native established table")
+            };
+            assert_eq!(sample(&[endpoint.port()]).total(), 0);
+            let client = TcpStream::connect_timeout(&endpoint, Duration::from_secs(2))
+                .expect("owned connection");
+            let (server, _) = listener.accept().expect("owned accepted endpoint");
+            let ports = [endpoint.port(), client.local_addr().unwrap().port()];
+            let counts = sample(&ports);
+            assert_eq!(counts.loopback, 2);
+            assert_eq!(counts.total(), 2);
+            assert_eq!(counts.unknown_owner, 0);
+            assert!(counts.owners.is_empty());
+            drop(client);
+            drop(server);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while sample(&ports).total() != 0 {
+                assert!(Instant::now() < deadline, "owned TCP endpoints did not close");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[test]
+    fn established_scope_and_owner_bounds() {
+        let mut counts = Established::default();
+        counts.record(Scope::Loopback, 7);
+        counts.record(Scope::Wildcard, 0);
+        for pid in 1..=16 {
+            counts.record(Scope::Other, pid);
+        }
+        counts.record(Scope::Other, 1);
+        assert_eq!(counts.total(), 19);
+        assert_eq!(counts.non_loopback, 17);
+        assert_eq!(counts.unknown_peer, 1);
+        assert_eq!(counts.unknown_owner, 1);
+        assert_eq!(counts.owners.len(), MAX_OWNERS);
+        assert!(counts.owner_limit);
     }
 
     #[test]

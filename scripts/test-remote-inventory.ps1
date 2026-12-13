@@ -51,6 +51,7 @@ function Get-NetstatOracle {
     $exe = Join-Path ([Environment]::SystemDirectory) 'netstat.exe'
     foreach ($case in @(@{ Family = 'IPv4'; Protocol = 'tcp' }, @{ Family = 'IPv6'; Protocol = 'tcpv6' })) {
         $family = $case.Family
+        $counts["$family TCP established (sampled peer scope): "] = @{ loopback = 0; non_loopback = 0; unknown_peer = 0; unknown_owner = 0 }
         foreach ($port in $ports.Keys) {
             $counts["$family TCP $port ($($ports[$port])): "] = @{ loopback = 0; wildcard = 0; other = 0; unknown_owner = 0 }
         }
@@ -64,8 +65,31 @@ function Get-NetstatOracle {
                 throw 'Malformed netstat TCP row'
             }
             $endpoint = $Matches[1]
+            $remoteEndpoint = $Matches[2]
             $state = $Matches[3]
             $owner = [uint32]$Matches[4]
+            if ($state -ceq 'ESTABLISHED') {
+                if ($remoteEndpoint -notmatch '^(?:\[([^\]]+)\]|([^:]+)):(\d+)$') {
+                    throw 'Malformed netstat remote endpoint'
+                }
+                $peer = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                $ip = $null
+                if (-not [Net.IPAddress]::TryParse($peer, [ref]$ip)) {
+                    throw 'Invalid netstat established peer'
+                }
+                if (($family -eq 'IPv4' -and $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) -or
+                    ($family -eq 'IPv6' -and $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetworkV6)) {
+                    throw 'Unexpected established peer family'
+                }
+                if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+                $scope = if ([Net.IPAddress]::IsLoopback($ip)) { 'loopback' }
+                    elseif ($ip.Equals([Net.IPAddress]::Any) -or $ip.Equals([Net.IPAddress]::IPv6Any)) { 'unknown_peer' }
+                    else { 'non_loopback' }
+                $row = $counts["$family TCP established (sampled peer scope): "]
+                $row[$scope]++
+                if ($owner -eq 0) { $row.unknown_owner++ }
+                continue
+            }
             if ($state -cne 'LISTENING') { continue }
             if ($endpoint -notmatch '^(?:\[([^\]]+)\]|([^:]+)):(\d+)$') {
                 throw 'Malformed netstat local listener endpoint'
@@ -92,7 +116,11 @@ function Get-NetstatOracle {
     }
     foreach ($key in $counts.Keys) {
         $row = $counts[$key]
-        $result[$key] = "loopback=$($row.loopback) wildcard=$($row.wildcard) other=$($row.other) unknown_owner=$($row.unknown_owner)"
+        $result[$key] = if ($key.Contains('established (sampled peer scope)')) {
+            "loopback=$($row.loopback) non_loopback=$($row.non_loopback) unknown_peer=$($row.unknown_peer) unknown_owner=$($row.unknown_owner)"
+        } else {
+            "loopback=$($row.loopback) wildcard=$($row.wildcard) other=$($row.other) unknown_owner=$($row.unknown_owner)"
+        }
     }
     return $result
 }
@@ -167,7 +195,7 @@ $lines = @(& $CliPath --lang=en remote-inventory)
 if ($LASTEXITCODE -ne 0) { throw 'Native remote inventory sample incomplete on hosted runner' }
 $netstatAfter = Get-NetstatOracle
 $after = Get-Oracle
-if ($before.Count -ne 28 -or $after.Count -ne 28 -or $netstatBefore.Count -ne 10 -or $netstatAfter.Count -ne 10) { throw 'Independent inventory sample incomplete' }
+if ($before.Count -ne 28 -or $after.Count -ne 28 -or $netstatBefore.Count -ne 12 -or $netstatAfter.Count -ne 12) { throw 'Independent inventory sample incomplete' }
 $matched = @{ listeners = 0; services = 0; tools = 0 }
 $changed = @{ listeners = 0; services = 0; tools = 0 }
 $mismatched = @{ listeners = 0; services = 0; tools = 0 }
@@ -225,7 +253,29 @@ foreach ($key in $before.Keys) {
 foreach ($category in @('listeners','services','tools')) {
     Write-Output "Remote inventory oracle: $category matched=$($matched[$category]) changed=$($changed[$category]) mismatched=$($mismatched[$category])"
 }
-if ($lines -cnotcontains 'Sampled listeners and name/service matches only. Publisher unverified. No proof of network reachability, installation completeness or active remote sessions.') {
+$establishedMatched = 0
+$establishedChanged = 0
+foreach ($family in @('IPv4','IPv6')) {
+    $key = "$family TCP established (sampled peer scope): "
+    $row = @($lines | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
+    if ($row.Count -ne 1) { throw 'Missing or ambiguous established TCP aggregate' }
+    $actual = $row[0].Substring($key.Length)
+    if (-not ($actual -cmatch '^loopback=(\d+) non_loopback=(\d+) unknown_peer=(\d+) unknown_owner=(\d+)$')) {
+        throw 'Malformed established TCP aggregate'
+    }
+    if ([uint64]$Matches[4] -gt ([uint64]$Matches[1] + [uint64]$Matches[2] + [uint64]$Matches[3])) {
+        throw 'Invalid established owner aggregate'
+    }
+    if ($netstatBefore[$key] -cne $netstatAfter[$key]) {
+        $establishedChanged++
+    } elseif ($actual -cne $netstatAfter[$key]) {
+        throw 'Native established TCP aggregate differs from stable netstat sample'
+    } else {
+        $establishedMatched++
+    }
+}
+Write-Output "Established TCP netstat oracle: matched=$establishedMatched changed=$establishedChanged; changing counts are inconclusive"
+if ($lines -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
     throw 'Missing native inventory limitations'
 }
 Write-Output "Remote inventory netstat oracle: matched=$netstatMatched changed=$netstatChanged mismatched=$netstatMismatched"
