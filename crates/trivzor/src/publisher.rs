@@ -1,5 +1,7 @@
 //! Hosted-fixture-only acquisition and Authenticode binding experiment.
 #![cfg(test)]
+#[path = "publisher_handle_digest.rs"]
+mod handle_digest;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
@@ -348,6 +350,7 @@ fn verify_fixture(path: &str, file: &File) -> Status {
 mod tests {
     use super::*;
 
+
     #[test]
     fn path_and_subject_controls() {
         assert!(components(r"C:\Program Files\Tool\tool.exe").is_some());
@@ -453,6 +456,7 @@ mod tests {
         let damaged_path = damaged_path.to_str().unwrap();
         let damaged = acquire(damaged_path).unwrap();
         assert_eq!(verify_fixture(damaged_path, &damaged), Status::NotVerified);
+        handle_digest::compare_fixtures(&signed, &damaged);
 
         let unsigned_path = std::env::current_exe().unwrap();
         let unsigned_path = unsigned_path.to_str().unwrap();
