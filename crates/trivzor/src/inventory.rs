@@ -256,12 +256,9 @@ fn tool_index(name: &str) -> Option<usize> {
     })
 }
 
-const MAX_PUBLISHERS: usize = 4;
-
 #[derive(Default)]
 struct ProcessSample {
     counts: [usize; TOOLS.len()],
-    publishers: Vec<(usize, crate::publisher::Status)>,
 }
 
 fn processes() -> io::Result<ProcessSample> {
@@ -276,14 +273,13 @@ fn processes() -> io::Result<ProcessSample> {
         ..Default::default()
     };
     let mut sample = ProcessSample::default();
-    let mut candidates = Vec::new();
     // SAFETY: live snapshot and initialized writable entry.
     let mut ok = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     for _ in 0..MAX_PROCESSES {
         if ok == 0 {
             let error = io::Error::last_os_error();
             return if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                Ok(finish_process_sample(sample, candidates))
+                Ok(sample)
             } else {
                 Err(error)
             };
@@ -296,76 +292,25 @@ fn processes() -> io::Result<ProcessSample> {
         let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
         if let Some(index) = tool_index(&name) {
             sample.counts[index] += 1;
-            if candidates.len() < MAX_PUBLISHERS {
-                candidates.push((index, entry.th32ProcessID, name));
-            }
         }
         // SAFETY: same live snapshot and entry.
         ok = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
     if ok == 0 && io::Error::last_os_error().raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-        return Ok(finish_process_sample(sample, candidates));
+        return Ok(sample);
     }
     Err(io::Error::other(
         "process snapshot incomplete or over limit",
     ))
 }
 
-fn finish_process_sample(
-    mut sample: ProcessSample,
-    candidates: Vec<(usize, u32, String)>,
-) -> ProcessSample {
-    let start = std::time::Instant::now();
-    for (index, pid, basename) in candidates {
-        if start.elapsed() >= std::time::Duration::from_secs(2) {
-            break;
-        }
-        sample
-            .publishers
-            .push((index, crate::publisher::sample(pid, &basename)));
-    }
-    sample
-}
-
 impl ProcessSample {
-    fn publisher_counts(&self) -> (usize, usize, usize, usize) {
-        let verified = self
-            .publishers
-            .iter()
-            .filter(|(_, s)| matches!(s, crate::publisher::Status::Verified(_)))
-            .count();
-        let not_verified = self
-            .publishers
-            .iter()
-            .filter(|(_, s)| matches!(s, crate::publisher::Status::NotVerified))
-            .count();
-        let unavailable = self.publishers.len() - verified - not_verified;
-        let skipped = self.counts.iter().sum::<usize>() - self.publishers.len();
-        (verified, not_verified, unavailable, skipped)
-    }
-
-    fn publisher_display(&self, local_details: bool) -> String {
-        let (verified, not_verified, unavailable, skipped) = self.publisher_counts();
-        let mut text = crate::trf!(
-            "Publisher file checks: verified={verified} not_verified={not_verified} unavailable={unavailable} skipped={skipped}\r\n",
-            "Проверка издателей файлов: подтверждено={verified}, не подтверждено={not_verified}, недоступно={unavailable}, пропущено={skipped}\r\n"
-        );
-        if local_details {
-            for (index, status) in &self.publishers {
-                if let crate::publisher::Status::Verified(subject) = status {
-                    let _ = write!(
-                        text,
-                        "{}: {} {subject}\r\n",
-                        TOOLS[*index].0,
-                        crate::tr!(
-                            "verified file certificate subject:",
-                            "имя в проверенном сертификате файла:"
-                        )
-                    );
-                }
-            }
-        }
-        text
+    fn publisher_display(&self) -> String {
+        let skipped = self.counts.iter().sum::<usize>();
+        crate::trf!(
+            "Publisher file checks: verified=0 not_verified=0 unavailable=0 skipped={skipped}\r\n",
+            "Проверка издателей файлов: подтверждено=0, не подтверждено=0, недоступно=0, пропущено={skipped}\r\n"
+        )
     }
 }
 
@@ -450,7 +395,7 @@ impl Inventory {
             Err(_) => crate::tr!("unknown", "неизвестно").into(),
         };
         if let Ok(sample) = &self.tools {
-            text.push_str(&sample.publisher_display(false));
+            text.push_str(&sample.publisher_display());
         }
         let _ = write!(
             text,
@@ -461,8 +406,8 @@ impl Inventory {
             ),
             self.services.overview(),
             crate::tr!(
-                "File signature checks are cache-only, without revocation checking; not running-image identity or vendor match. Listener and name hints do not establish remote reachability or active sessions.",
-                "Подписи файлов проверяются по локальному кэшу без проверки отзыва; это не подтверждает исполняемый образ или соответствие издателю. Сокеты и имена не доказывают сетевую доступность или активные сеансы."
+                "Publisher verification is inactive pending safe file binding. Listener and name hints do not establish remote reachability or active sessions.",
+                "Проверка издателей неактивна до подтверждения безопасной привязки к файлу. Сокеты и имена не доказывают сетевую доступность или активные сеансы."
             )
         );
         text
@@ -515,12 +460,12 @@ impl Inventory {
             ));
         }
         if let Ok(sample) = &self.tools {
-            text.push_str(&sample.publisher_display(local_details));
+            text.push_str(&sample.publisher_display());
         }
         text.push_str(&self.services.display());
         text.push_str(crate::tr!(
-            "\r\nSampled listeners and name/service matches. Cache-only file signatures without revocation checks; not running-image identity or expected vendor match. No proof of network reachability, installation completeness or active remote sessions.",
-            "\r\nВыборка слушающих сокетов и совпадений имён процессов/служб. Подписи файлов по локальному кэшу без проверки отзыва; не доказательство исполняемого образа или соответствия издателю. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
+            "\r\nSampled listeners and name/service matches. Publisher verification inactive pending safe file binding. No proof of network reachability, installation completeness or active remote sessions.",
+            "\r\nВыборка слушающих сокетов и совпадений имён процессов/служб. Проверка издателей неактивна до подтверждения безопасной привязки к файлу. Не доказательство сетевой доступности, полноты инвентаризации или активных удалённых сеансов."
         ));
         text
     }
@@ -589,18 +534,13 @@ mod tests {
     }
 
     #[test]
-    fn publisher_aggregate_bounds_and_local_only_subject() {
+    fn publisher_aggregate_is_explicitly_inactive() {
         let sample = ProcessSample {
             counts: [6, 0, 0, 0, 0, 0, 0],
-            publishers: vec![
-                (0, crate::publisher::Status::Verified("Test Vendor".into())),
-                (0, crate::publisher::Status::NotVerified),
-                (0, crate::publisher::Status::Unavailable),
-            ],
         };
-        assert_eq!(sample.publisher_counts(), (1, 1, 1, 3));
-        assert!(sample.publisher_display(true).contains("Test Vendor"));
-        assert!(!sample.publisher_display(false).contains("Test Vendor"));
+        let display = sample.publisher_display();
+        assert!(display.contains("verified=0 not_verified=0 unavailable=0 skipped=6")
+            || display.contains("подтверждено=0, не подтверждено=0, недоступно=0, пропущено=6"));
     }
 
     #[test]

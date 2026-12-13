@@ -241,7 +241,7 @@ foreach ($key in $before.Keys) {
 foreach ($category in @('listeners','services','tools')) {
     Write-Output "Remote inventory oracle: $category matched=$($matched[$category]) changed=$($changed[$category]) mismatched=$($mismatched[$category])"
 }
-if ($lines -cnotcontains 'Sampled listeners and name/service matches. Cache-only file signatures without revocation checks; not running-image identity or expected vendor match. No proof of network reachability, installation completeness or active remote sessions.') {
+if ($lines -cnotcontains 'Sampled listeners and name/service matches. Publisher verification inactive pending safe file binding. No proof of network reachability, installation completeness or active remote sessions.') {
     throw 'Missing native inventory limitations'
 }
 Write-Output "Remote inventory netstat oracle: matched=$netstatMatched changed=$netstatChanged mismatched=$netstatMismatched"

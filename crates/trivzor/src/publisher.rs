@@ -1,10 +1,17 @@
-//! Bounded cache-only Authenticode evidence for sampled on-disk files.
+//! Hosted-fixture-only acquisition and Authenticode binding experiment.
+#![cfg(test)]
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::mem::size_of;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr;
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows_sys::Wdk::Storage::FileSystem::{
+    FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_NO_RECALL,
+    FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+};
+use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
 use windows_sys::Win32::Security::Cryptography::{
     CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
 };
@@ -16,13 +23,11 @@ use windows_sys::Win32::Security::WinTrust::{
     WinVerifyTrust,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    GetDriveTypeW, GetVolumeNameForVolumeMountPointW,
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, GetDriveTypeW,
+    GetFileType, GetVolumeNameForVolumeMountPointW, SYNCHRONIZE,
 };
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
+use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 const MAX_PATH_UNITS: usize = 1024;
 const MAX_COMPONENTS: usize = 16;
@@ -112,43 +117,90 @@ fn admissible(file: &File, directory: bool) -> bool {
     })
 }
 
-// Hold read-only handles during verification, reject sharing conflicts.
-// This is not a guarantee against privileged filesystem/filter mutation.
-fn local_file(path: &str) -> Option<(String, Vec<File>, File)> {
-    let (root, parts) = components(path)?;
-    let mut path = local_volume(root)?;
-    let mut guards = Vec::new();
-    for (index, part) in parts.iter().enumerate() {
-        path.push_str(part);
-        let directory = index + 1 < parts.len();
-        let guard = OpenOptions::new()
-            .access_mode(if directory {
-                FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES
-            } else {
-                FILE_READ_ATTRIBUTES
-            })
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(&path)
-            .ok()?;
-        if !admissible(&guard, directory) {
-            return None;
-        }
-        guards.push(guard);
-        if directory {
-            path.push('\\');
-        }
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&path)
-        .ok()?;
-    if !admissible(&file, false) {
+const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+const OBJ_CASE_INSENSITIVE_FLAG: u32 = 0x40;
+const OBJ_DONT_REPARSE_FLAG: u32 = 0x1000;
+
+// Absolute opens are limited to the validated volume-GUID root. All subsequent
+// opens use one validated component and a live directory handle.
+fn open_component(parent: Option<&File>, name: &str, directory: bool) -> Option<File> {
+    if parent.is_some()
+        && (name.is_empty() || name.contains(['\\', '/', ':']) || name.ends_with(['.', ' ']))
+    {
         return None;
     }
-    Some((path, guards, file))
+    let mut units: Vec<u16> = name.encode_utf16().collect();
+    let length = u16::try_from(units.len().checked_mul(2)?).ok()?;
+    let object_name = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: units.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: parent.map_or(ptr::null_mut(), |f| f.as_raw_handle() as HANDLE),
+        ObjectName: &object_name,
+        Attributes: OBJ_CASE_INSENSITIVE_FLAG
+            | if parent.is_some() {
+                OBJ_DONT_REPARSE_FLAG
+            } else {
+                0
+            },
+        ..Default::default()
+    };
+    let mut raw = ptr::null_mut();
+    let mut io = IO_STATUS_BLOCK::default();
+    let access = FILE_READ_ATTRIBUTES
+        | SYNCHRONIZE
+        | if directory { FILE_TRAVERSE } else { FILE_READ_DATA };
+    let options = FILE_OPEN_REPARSE_POINT
+        | FILE_OPEN_NO_RECALL
+        | FILE_SYNCHRONOUS_IO_NONALERT
+        | if directory {
+            FILE_DIRECTORY_FILE
+        } else {
+            FILE_NON_DIRECTORY_FILE
+        };
+    // SAFETY: counted UTF-16 name, live optional parent, synchronous open,
+    // initialized output, existing objects only, read access and full sharing.
+    let status = unsafe {
+        NtCreateFile(
+            &mut raw,
+            access,
+            &attributes,
+            &mut io,
+            ptr::null(),
+            0,
+            SHARE_ALL,
+            FILE_OPEN,
+            options,
+            ptr::null(),
+            0,
+        )
+    };
+    if status < 0 || raw.is_null() {
+        return None;
+    }
+    // SAFETY: successful native open returned an owned file handle.
+    let file = unsafe { File::from_raw_handle(raw) };
+    // SAFETY: live owned handle; GetFileType does not dereference user memory.
+    if unsafe { GetFileType(file.as_raw_handle() as HANDLE) } != FILE_TYPE_DISK
+        || !admissible(&file, directory)
+    {
+        return None;
+    }
+    Some(file)
+}
+
+fn acquire(path: &str) -> Option<File> {
+    let (root, parts) = components(path)?;
+    let volume = local_volume(root)?;
+    let native_root = format!(r"\??\{}", volume.strip_prefix(r"\\?\")?);
+    let mut parent = open_component(None, &native_root, true)?;
+    for (index, part) in parts.iter().enumerate() {
+        parent = open_component(Some(&parent), part, index + 1 < parts.len())?;
+    }
+    Some(parent)
 }
 
 fn subject_name(state: HANDLE) -> Option<String> {
@@ -203,11 +255,10 @@ fn clean_subject(name: String) -> Option<String> {
     }
 }
 
-fn verify_path(path: &str) -> Status {
-    let Some((path, _guards, file)) = local_file(path) else {
-        return Status::Unavailable;
-    };
-    let path = wide(&path);
+// Only call on a known test fixture; a path and handle do not establish
+// production-safe WinTrust binding.
+fn verify_fixture(path: &str, file: &File) -> Status {
+    let path = wide(path);
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
         pcwszFilePath: path.as_ptr(),
@@ -225,7 +276,7 @@ fn verify_path(path: &str) -> Status {
         dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE | WTD_DISABLE_MD2_MD4,
         ..Default::default()
     };
-    // SAFETY: initialized structures, path and owned file/ancestor handles
+    // SAFETY: initialized structures, fixture path and owned file handle
     // outlive both calls. No UI, cache-only retrieval. Close provider state.
     let result = unsafe {
         WinVerifyTrust(
@@ -236,8 +287,10 @@ fn verify_path(path: &str) -> Status {
     };
     let status = if result == 0 && !data.hWVTStateData.is_null() {
         subject_name(data.hWVTStateData).map_or(Status::Unavailable, Status::Verified)
-    } else {
+    } else if matches!(result as u32, 0x800b0100 | 0x80096010) {
         Status::NotVerified
+    } else {
+        Status::Unavailable
     };
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     // SAFETY: same live structures and file; close state after verification.
@@ -249,55 +302,6 @@ fn verify_path(path: &str) -> Status {
         )
     };
     if closed == 0 {
-        status
-    } else {
-        Status::Unavailable
-    }
-}
-
-fn image_path(process: &OwnedHandle) -> Option<String> {
-    let mut buffer = [0u16; MAX_PATH_UNITS];
-    let mut length = buffer.len() as u32;
-    // SAFETY: owned process handle with query-only access; bounded writable buffer.
-    if unsafe {
-        QueryFullProcessImageNameW(
-            process.as_raw_handle() as HANDLE,
-            0,
-            buffer.as_mut_ptr(),
-            &mut length,
-        )
-    } == 0
-        || length == 0
-        || length as usize >= buffer.len()
-    {
-        return None;
-    }
-    String::from_utf16(&buffer[..length as usize]).ok()
-}
-
-pub(crate) fn sample(pid: u32, basename: &str) -> Status {
-    if pid == 0 {
-        return Status::Unavailable;
-    }
-    // SAFETY: only query-limited process access, no memory or token operations.
-    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if raw.is_null() {
-        return Status::Unavailable;
-    }
-    // SAFETY: successful OpenProcess returned an owned handle.
-    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let Some(path) = image_path(&process) else {
-        return Status::Unavailable;
-    };
-    if !path
-        .rsplit('\\')
-        .next()
-        .is_some_and(|name| name.eq_ignore_ascii_case(basename))
-    {
-        return Status::Unavailable;
-    }
-    let status = verify_path(&path);
-    if image_path(&process).as_deref() == Some(path.as_str()) {
         status
     } else {
         Status::Unavailable
@@ -332,21 +336,113 @@ mod tests {
     fn native_unsigned_owned_image() {
         let path = std::env::current_exe().unwrap();
         let path = path.to_str().unwrap();
-        assert_eq!(verify_path(path), Status::NotVerified);
-        assert_eq!(sample(0, "test.exe"), Status::Unavailable);
-        assert_eq!(
-            sample(std::process::id(), "not-the-test.exe"),
-            Status::Unavailable
-        );
+        let file = acquire(path).expect("handle-relative owned test image");
+        assert_eq!(verify_fixture(path, &file), Status::NotVerified);
     }
 
     #[test]
     #[ignore = "requires hosted signed fixture"]
     fn native_signed_fixture() {
         let path = std::env::var("TRIVZOR_CI_SIGNED_FIXTURE").expect("signed fixture path");
+        let signed = acquire(&path).expect("handle-relative signed fixture");
         assert!(
-            matches!(verify_path(&path), Status::Verified(ref subject) if subject == "Microsoft Corporation"),
+            matches!(verify_fixture(&path, &signed), Status::Verified(ref subject) if subject == "Microsoft Corporation"),
             "known signed fixture did not yield expected certificate subject"
         );
+        let root = std::env::temp_dir().join(format!(
+            "trivzor-publisher-fixture-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).expect("new owned fixture directory");
+        let fixture = Fixture(root);
+        let original = fixture.0.join("original");
+        let moved = fixture.0.join("moved");
+        std::fs::create_dir(&original).unwrap();
+        let directory = acquire_directory(original.to_str().unwrap()).expect("owned directory");
+        std::fs::rename(&original, &moved).expect("rename with fully shared directory");
+        std::fs::create_dir(&original).unwrap();
+        std::fs::write(original.join("sample.exe"), b"replacement").unwrap();
+        std::fs::write(moved.join("sample.exe"), b"original").unwrap();
+        let mut file = open_component(Some(&directory), "sample.exe", false).unwrap();
+        let mut bytes = Vec::new();
+        (&mut file).take(16).read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"original");
+        let old_file = moved.join("sample.exe");
+        let renamed_file = moved.join("renamed.exe");
+        let writer = OpenOptions::new()
+            .write(true)
+            .share_mode(SHARE_ALL)
+            .open(&old_file)
+            .expect("concurrent write access");
+        drop(writer);
+        std::fs::rename(&old_file, &renamed_file).expect("concurrent file rename");
+        std::fs::remove_file(&renamed_file).expect("concurrent file delete");
+        drop(file);
+        drop(directory);
+        assert!(!renamed_file.exists());
+        let link = fixture.0.join("link");
+        std::os::windows::fs::symlink_dir(&original, &link).expect("hosted reparse fixture");
+        assert!(acquire(link.join("sample.exe").to_str().unwrap()).is_none());
+        std::fs::remove_dir(&link).unwrap();
+        assert!(acquire(fixture.0.join("missing.exe").to_str().unwrap()).is_none());
+
+        // Copy only the explicitly known hosted fixture, never a sampled application.
+        let mut signed = signed;
+        signed.seek(SeekFrom::Start(0)).unwrap();
+        let mut bytes = Vec::new();
+        (&mut signed).take(MAX_BYTES + 1).read_to_end(&mut bytes).unwrap();
+        assert!(bytes.len() as u64 <= MAX_BYTES && bytes.len() > 0x40);
+        let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+        assert!(pe > 0x40 && pe < bytes.len());
+        bytes[0x40] ^= 1;
+        let damaged_path = fixture.0.join("damaged.exe");
+        std::fs::write(&damaged_path, bytes).unwrap();
+        let damaged_path = damaged_path.to_str().unwrap();
+        let damaged = acquire(damaged_path).unwrap();
+        assert_eq!(verify_fixture(damaged_path, &damaged), Status::NotVerified);
+
+        let unsigned_path = std::env::current_exe().unwrap();
+        let unsigned_path = unsigned_path.to_str().unwrap();
+        let unsigned = acquire(unsigned_path).unwrap();
+        // Contradictory inputs are diagnostic only. Even a handle-following
+        // result does not prove a supported, race-safe production contract.
+        let follows_signed_handle = matches!(
+            verify_fixture(unsigned_path, &signed),
+            Status::Verified(ref subject) if subject == "Microsoft Corporation"
+        );
+        let follows_signed_name = matches!(
+            verify_fixture(&path, &unsigned),
+            Status::Verified(_)
+        );
+        println!("WinTrust contradictory fixture inputs: signed_handle={follows_signed_handle} signed_name={follows_signed_name}; production binding unproven");
+    }
+
+    struct Fixture(std::path::PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            // Hosted-only freshly created tree; Windows remove_dir_all does not
+            // traverse directory symlinks. No foreign file is changed.
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                if !std::thread::panicking() {
+                    panic!("owned publisher fixture cleanup failed: {error}");
+                }
+            }
+        }
+    }
+
+    fn acquire_directory(path: &str) -> Option<File> {
+        let (root, parts) = components(path)?;
+        let volume = local_volume(root)?;
+        let native_root = format!(r"\??\{}", volume.strip_prefix(r"\\?\")?);
+        let mut parent = open_component(None, &native_root, true)?;
+        for part in parts {
+            parent = open_component(Some(&parent), part, true)?;
+        }
+        Some(parent)
     }
 }

@@ -187,7 +187,7 @@ try {
         @($inventory | Where-Object { $_ -cmatch '^(AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$' }).Count -ne 7 -or
         @($inventory | Where-Object { $_ -cmatch '^Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11 -or
         @($inventory | Where-Object { $_ -cmatch '^Publisher file checks: verified=\d+ not_verified=\d+ unavailable=\d+ skipped=\d+$' }).Count -ne 1 -or
-        $inventory -cnotcontains 'Sampled listeners and name/service matches. Cache-only file signatures without revocation checks; not running-image identity or expected vendor match. No proof of network reachability, installation completeness or active remote sessions.') {
+        $inventory -cnotcontains 'Sampled listeners and name/service matches. Publisher verification inactive pending safe file binding. No proof of network reachability, installation completeness or active remote sessions.') {
         throw 'Packaged remote inventory aggregate contract failed'
     }
     Write-Output 'Extracted CLI: local listener and name-match inventory; no remote reachability or session claim.'

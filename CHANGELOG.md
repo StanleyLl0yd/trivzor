@@ -13,4 +13,4 @@
 
 Technical evidence: [TESTING.md](TESTING.md), [DETECTION_MATRIX.md](DETECTION_MATRIX.md), [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2).
 
-- Candidate cache-only local executable publisher-status checks with separate verification, unavailable and skipped outcomes; no running-process identity or expected vendor match claim.
+- Explicitly inactive publisher-status checks while non-intrusive handle-based acquisition and signature binding are validated on hosted fixtures; name and listener evidence remains available.
