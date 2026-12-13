@@ -113,7 +113,10 @@ pub(crate) fn scope() -> io::Result<Scope> {
 pub(crate) fn frame_scope() -> io::Result<Scope> {
     checked_scope(
         [1074, 1075],
-        ["OutputDuplicationGetFrameInfo", "OutputDuplicationReleaseFrame"],
+        [
+            "OutputDuplicationGetFrameInfo",
+            "OutputDuplicationReleaseFrame",
+        ],
     )
 }
 
