@@ -1,12 +1,14 @@
 //! Hosted-only DXGI lifecycle and one opaque frame-resource fixture; no pixel access.
 use std::ffi::c_void;
+use std::fs;
 use std::io::{Read, Write};
 use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{io, ptr};
 use windows_sys::core::GUID;
 
@@ -429,11 +431,12 @@ fn wait_tcp_pair(
 fn tcp_frame_interval(
     scope: &crate::dxgi_manifest::Scope,
     mode: &str,
+    exe: &Path,
 ) -> io::Result<([u32; 6], u8)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let parent_port = listener.local_addr()?.port();
-    let child = Command::new(std::env::current_exe()?)
+    let child = Command::new(exe)
         .args(["--exact", "dxgi_probe::external_fixture_child", "--ignored"])
         .env("TRIVZOR_CI_DXGI_CHILD", mode)
         .env("TRIVZOR_CI_DXGI_PORT", parent_port.to_string())
@@ -460,6 +463,7 @@ fn tcp_frame_interval(
         let _ = send.send(result);
     })?;
     let mut outcome = None;
+    let mut connection = None;
     let observed = crate::dxgi_sensor::sample_for(scope, pid, || {
         input.write_all(&[1])?;
         let socket = accept_fixture(&listener, &mut child)?;
@@ -479,26 +483,126 @@ fn tcp_frame_interval(
         if child.0.try_wait()?.is_some() {
             return Err(io::Error::other("fixture exited before revalidation"));
         }
+        // Keep the child and socket alive through ETW stop, flush and join.
+        connection = Some(socket);
+        outcome = Some(value);
+        Ok(())
+    });
+    let completed = observed.and_then(|(counts, result)| {
+        result?;
+        let socket = connection
+            .take()
+            .ok_or_else(|| io::Error::other("missing fixture socket"))?;
+        let child_port = socket.peer_addr()?.port();
+        wait_tcp_pair(pid, parent_port, child_port, [1, 1])?;
+        if child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("fixture exited before ETW flush completed"));
+        }
+        let value = outcome.ok_or_else(|| io::Error::other("missing fixture outcome"))?;
         input.write_all(&[3])?;
         wait_fixture_child(&mut child)?;
         drop(socket);
         wait_tcp_pair(pid, parent_port, child_port, [0, 0])?;
-        outcome = Some(value);
-        Ok(())
+        Ok((counts, value))
     });
     drop(input);
+    drop(connection);
     // On any failure terminate only the directly spawned child before waiting
     // for the one-byte pipe reader. No descendant or arbitrary PID is used.
     drop(child);
     reader
         .join()
         .map_err(|_| io::Error::other("fixture receipt reader panicked"))?;
-    let (counts, result) = observed?;
-    result?;
-    Ok((
-        counts,
-        outcome.ok_or_else(|| io::Error::other("missing fixture outcome"))?,
-    ))
+    completed
+}
+
+struct FixtureCopy {
+    directory: PathBuf,
+    exe: PathBuf,
+}
+
+impl FixtureCopy {
+    fn create(source: &Path) -> io::Result<Self> {
+        const MAX_FIXTURE_BYTES: u64 = 64 * 1024 * 1024;
+        let length = fs::metadata(source)?.len();
+        if length == 0 || length > MAX_FIXTURE_BYTES {
+            return Err(io::Error::other("owned fixture executable outside size budget"));
+        }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let parent = source
+            .parent()
+            .ok_or_else(|| io::Error::other("missing test executable directory"))?;
+        let directory = parent.join(format!("trivzor-owned-fixture-{}-{nonce}", std::process::id()));
+        // Never reuse an existing directory or replace the original executable.
+        fs::create_dir(&directory)?;
+        let copy = Self {
+            exe: directory.join("trivzor-owned-test-copy.exe"),
+            directory,
+        };
+        if source.file_name() == copy.exe.file_name() || fs::copy(source, &copy.exe)? != length {
+            return Err(io::Error::other("owned fixture copy mismatch"));
+        }
+        let mut original = fs::File::open(source)?;
+        let mut duplicate = fs::File::open(&copy.exe)?;
+        let mut remaining = length;
+        let mut left = [0; 8192];
+        let mut right = [0; 8192];
+        while remaining != 0 {
+            let count = remaining.min(left.len() as u64) as usize;
+            original.read_exact(&mut left[..count])?;
+            duplicate.read_exact(&mut right[..count])?;
+            if left[..count] != right[..count] {
+                return Err(io::Error::other("owned fixture bytes differ"));
+            }
+            remaining -= count as u64;
+        }
+        if original.read(&mut left[..1])? != 0 || duplicate.read(&mut right[..1])? != 0 {
+            return Err(io::Error::other("owned fixture length changed"));
+        }
+        Ok(copy)
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        fs::remove_file(&self.exe)?;
+        fs::remove_dir(&self.directory)
+    }
+}
+
+impl Drop for FixtureCopy {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.exe);
+        let _ = fs::remove_dir(&self.directory);
+    }
+}
+
+fn controlled_tcp_frame_at(
+    scope: &crate::dxgi_manifest::Scope,
+    exe: &Path,
+    label: &str,
+) -> bool {
+    let (control, outcome) = tcp_frame_interval(scope, "tcp-only", exe).expect("TCP-only control");
+    assert_eq!(outcome, 0xa0);
+    assert_eq!((control[0], control[3]), (0, 0));
+    let (positive, outcome) = tcp_frame_interval(scope, "tcp-frame", exe).expect("TCP/frame interval");
+    println!(
+        "TCP/DXGI fixture ({label}): owned pair before/after action and after ETW flush=1/1, after exit=0/0; control frame=0/0, combined={}/{}; no network or pixel content",
+        positive[0], positive[3]
+    );
+    match outcome {
+        0xa1 => {
+            assert_eq!((positive[0], positive[3]), (1, 1));
+            println!("TCP/DXGI same-child association confirmed ({label}); loopback is not remote control");
+            true
+        }
+        0xa2 | 0xa3 => {
+            println!("TCP/DXGI correlation INCONCLUSIVE ({label}): frame timeout or unavailable");
+            false
+        }
+        _ => panic!("unexpected combined fixture outcome"),
+    }
 }
 
 fn controlled_tcp_frame() {
@@ -506,21 +610,15 @@ fn controlled_tcp_frame() {
         println!("TCP/DXGI correlation INCONCLUSIVE: unsupported frame schema");
         return;
     };
-    let (control, outcome) = tcp_frame_interval(&scope, "tcp-only").expect("TCP-only control");
-    assert_eq!(outcome, 0xa0);
-    assert_eq!((control[0], control[3]), (0, 0));
-    let (positive, outcome) = tcp_frame_interval(&scope, "tcp-frame").expect("TCP/frame interval");
-    println!(
-        "TCP/DXGI fixture: owned endpoint pair before/after action=1/1, after exit=0/0; control frame=0/0, combined={}/{}; no network or pixel content",
-        positive[0], positive[3]
-    );
-    match outcome {
-        0xa1 => {
-            assert_eq!((positive[0], positive[3]), (1, 1));
-            println!("TCP/DXGI same-child association confirmed; loopback is not remote control");
-        }
-        0xa2 | 0xa3 => println!("TCP/DXGI correlation INCONCLUSIVE: frame timeout or unavailable"),
-        _ => panic!("unexpected combined fixture outcome"),
+    let exe = std::env::current_exe().expect("owned test executable");
+    let copy = FixtureCopy::create(&exe).expect("verified alternate basename fixture");
+    let original = controlled_tcp_frame_at(&scope, &exe, "original");
+    let alternate = controlled_tcp_frame_at(&scope, &copy.exe, "alternate basename");
+    copy.remove().expect("remove owned fixture copy and directory");
+    if original && alternate {
+        println!("TCP/DXGI basename independence confirmed on two byte-identical owned fixtures");
+    } else {
+        println!("TCP/DXGI basename comparison INCONCLUSIVE; no universal attribution claim");
     }
 }
 
