@@ -2,6 +2,11 @@
 use std::mem::{offset_of, size_of};
 use std::{io, ptr, slice};
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+use windows_sys::Win32::Security::{
+    CheckTokenMembership, CreateWellKnownSid, SECURITY_MAX_SID_SIZE, WELL_KNOWN_SID_TYPE,
+    WinBuiltinAdministratorsSid, WinBuiltinPerfLoggingUsersSid, WinLocalServiceSid,
+    WinLocalSystemSid, WinNetworkServiceSid,
+};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     EVENT_DESCRIPTOR, PROVIDER_EVENT_INFO, TRACE_EVENT_INFO, TdhEnumerateManifestProviderEvents,
     TdhGetManifestEventInformation,
@@ -198,9 +203,66 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ControllerIdentity {
+    Present,
+    Absent,
+    Unknown,
+}
+
+impl ControllerIdentity {
+    fn classify(checks: [Option<bool>; 5]) -> Self {
+        if checks.contains(&Some(true)) {
+            Self::Present
+        } else if checks.contains(&None) {
+            Self::Unknown
+        } else {
+            Self::Absent
+        }
+    }
+
+    fn read() -> Self {
+        Self::classify(
+            [
+                WinBuiltinAdministratorsSid,
+                WinBuiltinPerfLoggingUsersSid,
+                WinLocalSystemSid,
+                WinLocalServiceSid,
+                WinNetworkServiceSid,
+            ]
+            .map(enabled_identity),
+        )
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Present => crate::tr!("present", "присутствует"),
+            Self::Absent => crate::tr!("absent", "отсутствует"),
+            Self::Unknown => crate::tr!("unknown", "неизвестно"),
+        }
+    }
+}
+
+fn enabled_identity(kind: WELL_KNOWN_SID_TYPE) -> Option<bool> {
+    let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
+    let mut size = SECURITY_MAX_SID_SIZE;
+    // SAFETY: fixed well-known SID, initialized aligned output, no token changes.
+    let created = unsafe {
+        CreateWellKnownSid(kind, ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size)
+    };
+    if created == 0 || size == 0 || size > SECURITY_MAX_SID_SIZE {
+        return None;
+    }
+    let mut enabled = 0;
+    // SAFETY: checked SID from successful creation, current effective token only.
+    let checked = unsafe { CheckTokenMembership(ptr::null_mut(), sid.as_mut_ptr().cast(), &mut enabled) };
+    (checked != 0).then_some(enabled != 0)
+}
+
 pub(crate) struct Health {
     lifecycle: io::Result<Scope>,
     frame: io::Result<Scope>,
+    identity: ControllerIdentity,
 }
 
 fn manifest_display(result: &io::Result<Scope>, label: &str) -> String {
@@ -231,6 +293,7 @@ impl Health {
         Self {
             lifecycle: scope(),
             frame: frame_scope(),
+            identity: ControllerIdentity::read(),
         }
     }
 
@@ -243,9 +306,10 @@ impl Health {
             &self.frame,
             crate::tr!("DXGI frame manifest", "Манифест кадров DXGI"),
         );
+        let identity = self.identity.label();
         crate::trf!(
-            "{lifecycle}\r\n{frame}\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
-            "{lifecycle}\r\n{frame}\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
+            "{lifecycle}\r\n{frame}\r\nETW default controller identity: {identity}. Authorization not tested.\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
+            "{lifecycle}\r\n{frame}\r\nСтандартный признак прав контроллера ETW: {identity}. Разрешения не проверены.\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
         )
     }
 
@@ -280,15 +344,18 @@ mod tests {
         let health = Health {
             lifecycle: Ok(known()),
             frame: Err(io::Error::from_raw_os_error(5)),
+            identity: ControllerIdentity::Absent,
         };
         assert!(!health.complete());
         let display = health.display();
         assert!(display.contains("DXGI lifecycle manifest: available"));
         assert!(display.contains("DXGI frame manifest: unavailable (Win32 5)."));
         assert!(display.contains("Privacy event monitoring: inactive."));
+        assert!(display.contains("ETW default controller identity: absent. Authorization not tested."));
         let health = Health {
             lifecycle: Err(missing()),
             frame: Ok(known()),
+            identity: ControllerIdentity::Unknown,
         };
         assert!(!health.complete());
         let display = health.display();
@@ -302,8 +369,32 @@ mod tests {
             Health {
                 lifecycle: Ok(known()),
                 frame: Ok(known()),
+                identity: ControllerIdentity::Present,
             }
             .complete()
+        );
+    }
+
+    #[test]
+    fn controller_identity_is_not_authorization() {
+        assert_eq!(
+            ControllerIdentity::classify([Some(false); 5]),
+            ControllerIdentity::Absent
+        );
+        assert_eq!(
+            ControllerIdentity::classify([None; 5]),
+            ControllerIdentity::Unknown
+        );
+        for index in 0..5 {
+            let mut checks = [Some(false); 5];
+            checks[index] = None;
+            assert_eq!(ControllerIdentity::classify(checks), ControllerIdentity::Unknown);
+            checks[index] = Some(true);
+            assert_eq!(ControllerIdentity::classify(checks), ControllerIdentity::Present);
+        }
+        assert_eq!(
+            ControllerIdentity::classify([None, Some(true), None, None, None]),
+            ControllerIdentity::Present
         );
     }
 

@@ -371,8 +371,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Read-only DXGI health query failed' }
           $expected = "DXGI lifecycle manifest: available (2 descriptors; keyword 0x$($mask.ToString('x16')))."
           $expectedFrame = "DXGI frame manifest: available (2 descriptors; keyword 0x$($frameMask.ToString('x16')))."
-          if ($normalHealth.Count -ne 3 -or $normalHealth -notcontains $expected -or $normalHealth -notcontains $expectedFrame -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
+          if ($normalHealth.Count -ne 4 -or $normalHealth -notcontains $expected -or $normalHealth -notcontains $expectedFrame -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
             throw 'DXGI health differs from independent manifest oracle or misstates coverage'
+          }
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          try {
+            $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+            $present = $principal.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) -or
+              $principal.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-559')) -or
+              $identity.User.Value -in @('S-1-5-18','S-1-5-19','S-1-5-20')
+            $label = if ($present) { 'present' } else { 'absent' }
+            $expectedIdentity = "ETW default controller identity: $label. Authorization not tested."
+            if ($normalHealth -cnotcontains $expectedIdentity) { throw 'Controller identity differs from independent current-token oracle' }
+          } finally {
+            $identity.Dispose()
           }
           Write-Output 'Default application DXGI metadata matched independent oracle; event monitoring inactive.'
           $env:TRIVZOR_CI_DXGI_KEYWORD = $mask.ToString('X16')
