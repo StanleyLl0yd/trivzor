@@ -2213,6 +2213,10 @@ pub(crate) fn assert_native_recovery(
 }
 
 #[cfg(test)]
+#[path = "ui_visual_fixture.rs"]
+mod visual_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use trivzor_core::{AuditOutcome, EndpointHint, SourceHint};
