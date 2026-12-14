@@ -17,7 +17,7 @@ static REJECTED: AtomicU32 = AtomicU32::new(0);
 
 fn increment(counter: &AtomicU32) {
     if counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .is_err()
