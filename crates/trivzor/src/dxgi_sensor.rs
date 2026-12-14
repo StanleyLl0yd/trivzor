@@ -152,8 +152,25 @@ pub(crate) fn sample_for(
     target_pid: u32,
     action: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<([u32; 6], io::Result<()>)> {
-    if target_pid == 0 || target_pid == 4 {
-        return Err(io::Error::other("invalid DXGI fixture target"));
+    let ([counts], result) = sample_for_targets(scope, [target_pid], action)?;
+    Ok((counts, result))
+}
+
+fn valid_targets(targets: &[u32]) -> bool {
+    (1..=2).contains(&targets.len())
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(index, pid)| *pid != 0 && *pid != 4 && !targets[..index].contains(pid))
+}
+
+pub(crate) fn sample_for_targets<const N: usize>(
+    scope: &Scope,
+    targets: [u32; N],
+    action: impl FnOnce() -> io::Result<()>,
+) -> io::Result<([[u32; 6]; N], io::Result<()>)> {
+    if !valid_targets(&targets) {
+        return Err(io::Error::other("invalid DXGI fixture targets"));
     }
     let _guard = SAMPLE_LOCK
         .try_lock()
@@ -174,7 +191,10 @@ pub(crate) fn sample_for(
         .take()
         .ok_or_else(|| io::Error::other("missing DXGI state"))?;
     let (loss, result) = interval?;
-    let counts = state.counts_for(target_pid)?;
+    let mut counts = [[0; 6]; N];
+    for (count, pid) in counts.iter_mut().zip(targets) {
+        *count = state.counts_for(pid)?;
+    }
     let rejected = REJECTED.load(Ordering::Relaxed);
     println!(
         "DXGI headers (IDs {ids:?}, each target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
@@ -267,6 +287,17 @@ pub(crate) fn run(seconds: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixture_targets_require_distinct_non_system_owners() {
+        assert!(valid_targets(&[101]));
+        assert!(valid_targets(&[101, 202]));
+        assert!(!valid_targets(&[]));
+        assert!(!valid_targets(&[101, 101]));
+        assert!(!valid_targets(&[0]));
+        assert!(!valid_targets(&[101, 4]));
+        assert!(!valid_targets(&[101, 202, 303]));
+    }
 
     #[test]
     fn header_owners_are_independent_of_target() {
