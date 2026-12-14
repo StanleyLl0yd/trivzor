@@ -247,15 +247,15 @@ fn enabled_identity(kind: WELL_KNOWN_SID_TYPE) -> Option<bool> {
     let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
     let mut size = SECURITY_MAX_SID_SIZE;
     // SAFETY: fixed well-known SID, initialized aligned output, no token changes.
-    let created = unsafe {
-        CreateWellKnownSid(kind, ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size)
-    };
+    let created =
+        unsafe { CreateWellKnownSid(kind, ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size) };
     if created == 0 || size == 0 || size > SECURITY_MAX_SID_SIZE {
         return None;
     }
     let mut enabled = 0;
     // SAFETY: checked SID from successful creation, current effective token only.
-    let checked = unsafe { CheckTokenMembership(ptr::null_mut(), sid.as_mut_ptr().cast(), &mut enabled) };
+    let checked =
+        unsafe { CheckTokenMembership(ptr::null_mut(), sid.as_mut_ptr().cast(), &mut enabled) };
     (checked != 0).then_some(enabled != 0)
 }
 
@@ -351,7 +351,9 @@ mod tests {
         assert!(display.contains("DXGI lifecycle manifest: available"));
         assert!(display.contains("DXGI frame manifest: unavailable (Win32 5)."));
         assert!(display.contains("Privacy event monitoring: inactive."));
-        assert!(display.contains("ETW default controller identity: absent. Authorization not tested."));
+        assert!(
+            display.contains("ETW default controller identity: absent. Authorization not tested.")
+        );
         let health = Health {
             lifecycle: Err(missing()),
             frame: Ok(known()),
@@ -388,9 +390,15 @@ mod tests {
         for index in 0..5 {
             let mut checks = [Some(false); 5];
             checks[index] = None;
-            assert_eq!(ControllerIdentity::classify(checks), ControllerIdentity::Unknown);
+            assert_eq!(
+                ControllerIdentity::classify(checks),
+                ControllerIdentity::Unknown
+            );
             checks[index] = Some(true);
-            assert_eq!(ControllerIdentity::classify(checks), ControllerIdentity::Present);
+            assert_eq!(
+                ControllerIdentity::classify(checks),
+                ControllerIdentity::Present
+            );
         }
         assert_eq!(
             ControllerIdentity::classify([None, Some(true), None, None, None]),
