@@ -4,8 +4,8 @@ use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, ERROR_SUCCESS, HANDLE,
-    FILETIME, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, ERROR_SUCCESS, FILETIME, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID,
@@ -262,7 +262,11 @@ impl ProcessIdentity {
         }
         // SAFETY: limited query and zero-time wait only; no inherited handle.
         let handle = unsafe {
-            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
         };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
@@ -286,13 +290,18 @@ impl ProcessIdentity {
         let mut user = FILETIME::default();
         // SAFETY: owned process query handle, initialized writable outputs.
         let ok = unsafe {
-            GetProcessTimes(self.handle, &mut created, &mut exited, &mut kernel, &mut user)
+            GetProcessTimes(
+                self.handle,
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
         };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        let stamp = (u64::from(created.dwHighDateTime) << 32)
-            | u64::from(created.dwLowDateTime);
+        let stamp = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
         if stamp == 0 {
             return Err(io::Error::other("invalid process creation time"));
         }
@@ -305,7 +314,8 @@ impl ProcessIdentity {
         if before != WAIT_TIMEOUT || unsafe { GetProcessId(self.handle) } != self.pid {
             return false;
         }
-        self.creation_time().is_ok_and(|stamp| stamp == self.created)
+        self.creation_time()
+            .is_ok_and(|stamp| stamp == self.created)
             && unsafe { WaitForSingleObject(self.handle, 0) } == WAIT_TIMEOUT
     }
 }
@@ -888,7 +898,10 @@ mod tests {
             assert_eq!((check.selected, check.verified), (1, 1));
             let unknown = recheck_owners(family, &[0, 4], true, Scope::Loopback)
                 .expect("unsupported identity candidates");
-            assert_eq!((unknown.selected, unknown.verified, unknown.capped), (2, 0, true));
+            assert_eq!(
+                (unknown.selected, unknown.verified, unknown.capped),
+                (2, 0, true)
+            );
             drop(client);
             drop(server);
             let deadline = Instant::now() + Duration::from_secs(2);
