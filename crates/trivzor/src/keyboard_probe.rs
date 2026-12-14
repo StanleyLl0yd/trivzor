@@ -82,7 +82,9 @@ fn registrations() -> io::Result<Vec<RAWINPUTDEVICE>> {
         return Err(io::Error::last_os_error());
     }
     if result as usize > devices.len() || count as usize > devices.len() {
-        return Err(io::Error::other("fixture registration metadata outside bounds"));
+        return Err(io::Error::other(
+            "fixture registration metadata outside bounds",
+        ));
     }
     devices.truncate(result as usize);
     Ok(devices)
