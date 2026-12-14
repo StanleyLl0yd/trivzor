@@ -338,8 +338,8 @@ mod tests {
     use windows_sys::Win32::Security::{
         CheckTokenMembership, CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE,
         SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-        TOKEN_QUERY, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid, WinBuiltinPerfLoggingUsersSid,
-        WinLocalServiceSid, WinLocalSystemSid, WinNetworkServiceSid,
+        TOKEN_QUERY, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid,
+        WinBuiltinPerfLoggingUsersSid, WinLocalServiceSid, WinLocalSystemSid, WinNetworkServiceSid,
     };
     use windows_sys::Win32::System::Threading::{
         CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -764,8 +764,9 @@ mod tests {
         let mut words = [0; SID_WORDS];
         let mut size = SECURITY_MAX_SID_SIZE;
         // SAFETY: aligned, writable SID storage, fixed well-known SID type.
-        if unsafe { CreateWellKnownSid(kind, ptr::null_mut(), words.as_mut_ptr().cast(), &mut size) }
-            == 0
+        if unsafe {
+            CreateWellKnownSid(kind, ptr::null_mut(), words.as_mut_ptr().cast(), &mut size)
+        } == 0
         {
             return Err(io::Error::last_os_error());
         }
@@ -852,18 +853,24 @@ mod tests {
             WinNetworkServiceSid,
         ] {
             if fixture_member(kind)? {
-                return Err(io::Error::other("unexpected enabled ETW controller identity"));
+                return Err(io::Error::other(
+                    "unexpected enabled ETW controller identity",
+                ));
             }
         }
         match query_owned(&FIXTURE_GUID) {
             Ok(None) => {}
-            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(70),
+            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                return Ok(70);
+            }
             Err(error) => return Err(error),
             Ok(Some(_)) => return Err(io::Error::other("fixture already exists; no takeover")),
         }
         let mut owned = match Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID) {
             Ok(owned) => owned,
-            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(71),
+            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                return Ok(71);
+            }
             Err(error) => return Err(error),
         };
         // No provider enabled, even if the native authorization is permissive.
@@ -936,7 +943,9 @@ mod tests {
                 error.raw_os_error(),
                 Some(code) if code == ERROR_PRIVILEGE_NOT_HELD as i32 || code == ERROR_ACCESS_DENIED as i32
             ) {
-                println!("Restricted ETW permission INCONCLUSIVE: child launch denied; no rights changed");
+                println!(
+                    "Restricted ETW permission INCONCLUSIVE: child launch denied; no rights changed"
+                );
                 return;
             }
             panic!("restricted fixture launch failed: {error}");
@@ -956,7 +965,10 @@ mod tests {
         }
         let mut code = 0;
         // SAFETY: confirmed exited owned child and initialized output.
-        assert_ne!(unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) }, 0);
+        assert_ne!(
+            unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) },
+            0
+        );
         assert!(
             query_owned(&FIXTURE_GUID)
                 .expect("parent postflight")
@@ -966,10 +978,14 @@ mod tests {
         match code {
             70 => println!("Restricted primary token ETW: native query denied; no start attempted"),
             71 => println!("Restricted primary token ETW: native StartTrace denied; no session"),
-            72 => println!("Restricted primary token ETW: empty own start/stop allowed; provider authorization unknown"),
+            72 => println!(
+                "Restricted primary token ETW: empty own start/stop allowed; provider authorization unknown"
+            ),
             _ => panic!("restricted child failed: exit={code}"),
         }
-        println!("Restricted derived token only; not independent ordinary-user/client acceptance; no provider enabled");
+        println!(
+            "Restricted derived token only; not independent ordinary-user/client acceptance; no provider enabled"
+        );
     }
 
     #[test]
