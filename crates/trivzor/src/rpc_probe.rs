@@ -187,7 +187,7 @@ fn sample(
     let (loss, result) = crate::etw_probe::interval(
         &RPC_PROVIDER,
         [5, 6],
-        Some([std::process::id(), server_pid]),
+        Some(&[std::process::id(), server_pid]),
         0,
         Some(record),
         action,

@@ -20,6 +20,8 @@ mod etw_probe;
 mod health;
 #[cfg(windows)]
 mod inventory;
+#[cfg(all(windows, test))]
+mod keyboard_probe;
 mod localization;
 #[cfg(windows)]
 mod preferences;

@@ -1,4 +1,5 @@
 # Static Win32k API audit schema discovery only. No live event or input access.
+param([switch]$RequireRegistrationSchema)
 $ErrorActionPreference = 'Stop'
 $providerName = 'Microsoft-Windows-Win32k'
 $expectedGuid = [guid]'8c416c79-d49b-4f01-a467-e56d3aa8234c'
@@ -56,6 +57,7 @@ Write-Output "Win32k metadata host: OS=$os architecture=$arch"
 try {
     $provider = Get-WinEvent -ListProvider $providerName -ErrorAction Stop
 } catch {
+    if ($RequireRegistrationSchema) { throw 'Required Win32k registration schema unavailable' }
     Write-Output 'Provider metadata unavailable; all candidates unknown. No runtime coverage.'
     return
 }
@@ -73,6 +75,11 @@ try {
     } else {
         Write-Output 'Static AuditApiCalls keyword absent or ambiguous; unknown.'
     }
+    $required = @{
+        '1000' = 'e9b2f9b88b2261561f1c8944a44ae1c098498f81d9841bea590efb409d190b47'
+        '1001' = '3e858f713e6f5c8420f61f25b8f3d29cb7eea2bf333c077e3ecb3e9147ade8f4'
+    }
+    $verified = @{}
     foreach ($id in $targets.Keys) {
         $matches = @($events | Where-Object { $_.Id -eq [int]$id })
         $label = $targets[$id]
@@ -103,8 +110,13 @@ try {
             $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
             Write-Output "Candidate $id v$version ($label): task=$task opcode=$opcode level=$level keyword=0x$($eventMask.ToString('x16')) fields=$($fields.Count) ($fieldState) schema_sha256=$fingerprint"
             Write-Output "Static field names/types: $($fields -join ',')"
+            if ($required.ContainsKey($id) -and $matches.Count -eq 1 -and $fieldState -ceq 'available' -and $fingerprint -ceq $required[$id]) { $verified[$id] = $true }
         }
     }
+    if ($RequireRegistrationSchema -and ($verified.Count -ne 2 -or $keyword.Count -ne 1 -or $mask -ne [uint64]0x400)) {
+        throw 'Exact Win32k registration schema preflight failed; no trace authorized'
+    }
+    if ($RequireRegistrationSchema) { Write-Output 'Exact registration schema preflight passed.' }
 } finally {
     $provider.Dispose()
 }
