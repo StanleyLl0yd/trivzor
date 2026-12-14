@@ -300,6 +300,15 @@ jobs:
         run: |
           cargo test --locked -p trivzor native_owned_trace_cleanup_after_controller_death -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Owned active controller death fixture incomplete' }
+      - name: Native ETW receipt recovery after two owned process deaths
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          TRIVZOR_CI_ETW_OWNERSHIP: '1'
+        run: |
+          cargo test --locked -p trivzor native_owned_trace_receipt_recovery -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Owned durable receipt recovery fixture incomplete' }
       - name: Native restricted primary token ETW permission
         if: runner.environment == 'github-hosted'
         timeout-minutes: 2
