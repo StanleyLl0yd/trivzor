@@ -758,7 +758,6 @@ mod tests {
         );
     }
 
-
     // The following record and path are disposable CI fixtures, not a
     // production journal or an authorization source. An independent live
     // witness must supply the actual StartTrace receipt to recovery.
@@ -845,7 +844,9 @@ mod tests {
         );
         let mut input = std::io::stdin().lock();
         let mut bytes = [0; 8];
-        input.read_exact(&mut bytes).expect("actual controller receipt");
+        input
+            .read_exact(&mut bytes)
+            .expect("actual controller receipt");
         let handle = u64::from_le_bytes(bytes);
         exact_fixture_handle(handle).expect("supervisor validates owned trace");
         let mut file = std::fs::OpenOptions::new()
@@ -964,7 +965,9 @@ mod tests {
             return Err(io::Error::other("fresh receipt recovery failed"));
         }
         if query_owned(&FIXTURE_GUID)?.is_some() {
-            return Err(io::Error::other("owned fixture still present after recovery"));
+            return Err(io::Error::other(
+                "owned fixture still present after recovery",
+            ));
         }
         Ok(started.elapsed())
     }
@@ -1062,8 +1065,7 @@ mod tests {
             let elapsed = recover_in_fresh_process(handle)?;
             // Recreate only our own fixture with a different generation
             // GUID; a stale receipt must not authorize stopping it.
-            let mut replacement =
-                Session::open_with_guid(&wide(FIXTURE_NAME), WRONG_GUID)?;
+            let mut replacement = Session::open_with_guid(&wide(FIXTURE_NAME), WRONG_GUID)?;
             if exact_fixture_handle(handle).is_ok()
                 || query_owned(&WRONG_GUID)?.map(|h| h.Value) != Some(replacement.handle.Value)
             {
@@ -1083,7 +1085,10 @@ mod tests {
         // session, after its actual child exit; never stop by name alone.
         if exited.is_ok() {
             if let Some(handle) = created {
-                if query_owned(&FIXTURE_GUID).expect("final fixture query").is_some() {
+                if query_owned(&FIXTURE_GUID)
+                    .expect("final fixture query")
+                    .is_some()
+                {
                     let mut owned = Session {
                         handle: exact_fixture_handle(handle).expect("final owned identity"),
                         active: true,
@@ -1096,7 +1101,9 @@ mod tests {
         assert!(!exited.expect("controller exited").success());
         assert!(elapsed <= Duration::from_secs(10));
         assert!(query_owned(&FIXTURE_GUID).expect("final absence").is_none());
-        directory.remove().expect("remove only owned receipt and directory");
+        directory
+            .remove()
+            .expect("remove only owned receipt and directory");
         println!(
             "Owned ETW controller and receipt supervisor died; fresh-process witnessed recovery, corrupt/truncated/stale receipt rejection and absence verified; recovery_ms={}; measured bound only",
             elapsed.as_millis()
