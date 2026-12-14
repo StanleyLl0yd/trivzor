@@ -51,7 +51,7 @@ try {
 Write-Output "admin_group_enabled=$admin"
 
 $state = '(?:running|stopped|start pending|stop pending|paused|pause pending|continue pending|enabled|disabled|not installed \(Win32 1060\)|not found \(Win32 15007\)|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown state \(\d+\))'
-$privacy = '^DXGI lifecycle manifest: (?:available \(\d+ descriptors; keyword 0x[a-f0-9]{16}\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
+$privacy = '^DXGI (?:lifecycle|frame) manifest: (?:available \(2 descriptors; keyword 0x[a-f0-9]{16}\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
 $kinds = '(?:RCM authentication record \(1149\)|LSM session (?:logon record \(21\)|logoff record \(23\)|disconnect record \(24\)|reconnect record \(25\))|WinRM client session creation record \(6\)|WinRM server shell creation record \(91\)|WMI operation error record \(5858\))'
 $history = "^$($kinds): (?:[0-7]|8\+|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown \(sample deadline\))$"
 $live = "^$($kinds): \d+ \| (?:subscription open|not open|unavailable/interrupted(?: \(Win32 \d+\))?; reopen app)$"
@@ -105,9 +105,9 @@ foreach ($probe in $probes) {
             }
         }
         $minimumRows = switch ($probe.Name) {
-            'health' { 7 }
+            'health' { 8 }
             'admin-health' { 9 }
-            'privacy-health' { 2 }
+            'privacy-health' { 3 }
             'consent-health' { 2 }
             'remote-inventory' { 30 }
             'sessions-history' { 5 }

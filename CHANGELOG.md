@@ -4,7 +4,7 @@
 
 - Native bilingual portable UI, tray and explicit coverage limits.
 - Security audit observations and monitoring health; sampled WTS and SMB state; Terminal Services and WinRM/WMI record counts.
-- Read-only administration prerequisites, privacy manifest health and eleven-probe client report.
+- Read-only administration prerequisites, separate DXGI lifecycle/frame manifest health in Coverage & Health and CLI (candidate), and thirteen-probe client report. Privacy event monitoring remains inactive.
 - Camera and microphone Windows usage records in Overview, refreshed while portable UI is open; hosted reader and package tests passed, physical client validation pending.
 - Candidate local TCP listener, established endpoint, service and known-tool name inventory, publisher unverified. Established TCP signal is independent of name/port, hosted native verification passed; physical client acceptance pending; no remote-control inference.
 - Candidate concise unified Overview with explicit coverage gaps and detailed cached evidence in Coverage & Health.
