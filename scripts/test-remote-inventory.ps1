@@ -256,6 +256,14 @@ foreach ($category in @('listeners','services','tools')) {
 $establishedMatched = 0
 $establishedChanged = 0
 foreach ($family in @('IPv4','IPv6')) {
+    $identityKey = "$family TCP non-loopback owner recheck (bounded): "
+    $identityRow = @($lines | Where-Object { $_.StartsWith($identityKey, [StringComparison]::Ordinal) })
+    if ($identityRow.Count -ne 1 -or $identityRow[0].Substring($identityKey.Length) -cnotmatch '^selected=([0-8]) live=([0-8]) unresolved=([0-8]) capped=([01])$') {
+        throw 'Missing or malformed owner recheck aggregate'
+    }
+    if ([int]$Matches[1] -ne ([int]$Matches[2] + [int]$Matches[3])) {
+        throw 'Invalid owner recheck aggregate'
+    }
     $key = "$family TCP established (sampled peer scope): "
     $row = @($lines | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
     if ($row.Count -ne 1) { throw 'Missing or ambiguous established TCP aggregate' }
