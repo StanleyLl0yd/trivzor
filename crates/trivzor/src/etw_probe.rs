@@ -669,7 +669,9 @@ mod tests {
                 .recv_timeout(Duration::from_secs(5))
                 .map_err(io::Error::other)??;
             if child.0.try_wait()?.is_some() {
-                return Err(io::Error::other("controller exited before ownership validation"));
+                return Err(io::Error::other(
+                    "controller exited before ownership validation",
+                ));
             }
             exact_fixture_handle(handle)?;
             created = Some(handle);

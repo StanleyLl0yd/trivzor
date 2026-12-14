@@ -1,4 +1,4 @@
-//! Read-only fixed DXGI lifecycle manifest check. No tracing or event collection.
+//! Read-only fixed DXGI lifecycle and frame manifest checks. No tracing or event collection.
 use std::mem::{offset_of, size_of};
 use std::{io, ptr, slice};
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
@@ -109,7 +109,6 @@ pub(crate) fn scope() -> io::Result<Scope> {
     checked_scope(IDS, TASKS)
 }
 
-#[cfg(test)]
 pub(crate) fn frame_scope() -> io::Result<Scope> {
     checked_scope(
         [1074, 1075],
@@ -153,14 +152,14 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
         }
     }
     let [Some(create), Some(destroy)] = selected else {
-        return Err(io::Error::other("DXGI v0 lifecycle manifest unavailable"));
+        return Err(io::Error::other("DXGI v0 manifest unavailable"));
     };
     let descriptors = [create, destroy];
     let mut keyword = 0;
     for (index, item) in descriptors.iter().enumerate() {
         let bits = item.Keyword & PROVIDER_KEYWORDS;
         if item.Opcode != 0 || item.Task == 0 || bits == 0 {
-            return Err(io::Error::other("unsupported DXGI lifecycle descriptor"));
+            return Err(io::Error::other("unsupported DXGI descriptor"));
         }
         let mut requested = *item;
         let item_ptr = ptr::addr_of_mut!(requested);
@@ -189,9 +188,7 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
             || !same_event(&actual, item)
             || !task_matches(info_bytes, task, tasks[index])
         {
-            return Err(io::Error::other(
-                "DXGI lifecycle manifest identity mismatch",
-            ));
+            return Err(io::Error::other("DXGI manifest identity mismatch"));
         }
         keyword |= bits;
     }
@@ -201,43 +198,114 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
     })
 }
 
-pub(crate) fn health_display(result: &io::Result<Scope>) -> String {
-    let schema = match result {
+pub(crate) struct Health {
+    lifecycle: io::Result<Scope>,
+    frame: io::Result<Scope>,
+}
+
+fn manifest_display(result: &io::Result<Scope>, label: &str) -> String {
+    match result {
         Ok(scope) => {
             let count = scope.descriptors.len();
             let keyword = scope.keyword();
             crate::trf!(
-                "DXGI lifecycle manifest: available ({count} descriptors; keyword 0x{keyword:016x}).",
-                "Манифест жизненного цикла DXGI: доступен ({count} дескриптора; маска 0x{keyword:016x})."
+                "{label}: available ({count} descriptors; keyword 0x{keyword:016x}).",
+                "{label}: доступен ({count} дескриптора; маска 0x{keyword:016x})."
             )
         }
         Err(error) => match error.raw_os_error() {
             Some(code) => crate::trf!(
-                "DXGI lifecycle manifest: unavailable (Win32 {code}).",
-                "Манифест жизненного цикла DXGI: недоступен (Win32 {code})."
+                "{label}: unavailable (Win32 {code}).",
+                "{label}: недоступен (Win32 {code})."
             ),
-            None => crate::tr!(
-                "DXGI lifecycle manifest: missing, unsupported or invalid.",
-                "Манифест жизненного цикла DXGI: отсутствует, не поддерживается или некорректен."
-            )
-            .to_owned(),
+            None => crate::trf!(
+                "{label}: missing, unsupported or invalid.",
+                "{label}: отсутствует, не поддерживается или некорректен."
+            ),
         },
-    };
-    crate::trf!(
-        "{schema}\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
-        "{schema}\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
-    )
+    }
+}
+
+impl Health {
+    pub(crate) fn read() -> Self {
+        Self {
+            lifecycle: scope(),
+            frame: frame_scope(),
+        }
+    }
+
+    pub(crate) fn display(&self) -> String {
+        let lifecycle = manifest_display(
+            &self.lifecycle,
+            crate::tr!("DXGI lifecycle manifest", "Манифест жизненного цикла DXGI"),
+        );
+        let frame = manifest_display(
+            &self.frame,
+            crate::tr!("DXGI frame manifest", "Манифест кадров DXGI"),
+        );
+        crate::trf!(
+            "{lifecycle}\r\n{frame}\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
+            "{lifecycle}\r\n{frame}\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
+        )
+    }
+
+    fn complete(&self) -> bool {
+        self.lifecycle.is_ok() && self.frame.is_ok()
+    }
 }
 
 pub(crate) fn run() -> io::Result<()> {
-    let result = scope();
-    println!("{}", health_display(&result));
-    result.map(|_| ())
+    let health = Health::read();
+    println!("{}", health.display());
+    if !health.complete() {
+        return Err(io::Error::other(crate::tr!(
+            "DXGI manifest health incomplete",
+            "Данные манифеста DXGI неполны"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn health_distinguishes_independent_schema_states() {
+        let known = || Scope {
+            descriptors: [EVENT_DESCRIPTOR::default(); 2],
+            keyword: 1,
+        };
+        let missing = || io::Error::other("unsupported fixture schema");
+        let health = Health {
+            lifecycle: Ok(known()),
+            frame: Err(io::Error::from_raw_os_error(5)),
+        };
+        assert!(!health.complete());
+        let display = health.display();
+        assert!(display.contains("DXGI lifecycle manifest: available"));
+        assert!(display.contains("DXGI frame manifest: unavailable (Win32 5)."));
+        assert!(display.contains("Privacy event monitoring: inactive."));
+        let health = Health {
+            lifecycle: Err(missing()),
+            frame: Ok(known()),
+        };
+        assert!(!health.complete());
+        let display = health.display();
+        assert!(display.contains("DXGI lifecycle manifest: missing, unsupported or invalid."));
+        assert!(display.contains("DXGI frame manifest: available"));
+        crate::localization::initialize(Some(crate::localization::Language::Russian));
+        assert!(health.display().contains("Манифест кадров DXGI: доступен"));
+        assert!(health.display().contains("не активен"));
+        crate::localization::initialize(Some(crate::localization::Language::English));
+        assert!(
+            Health {
+                lifecycle: Ok(known()),
+                frame: Ok(known()),
+            }
+            .complete()
+        );
+    }
 
     #[test]
     fn manifest_name_requires_exact_bounded_terminator() {
