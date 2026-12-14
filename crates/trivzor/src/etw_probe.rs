@@ -427,9 +427,9 @@ mod tests {
         }
     }
 
-    struct ConsumerChild(Child);
+    struct OwnedChild(Child);
 
-    impl Drop for ConsumerChild {
+    impl Drop for OwnedChild {
         fn drop(&mut self) {
             if self.0.try_wait().ok().flatten().is_none() {
                 let _ = self.0.kill();
@@ -510,7 +510,7 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn owned consumer");
-        let mut child = ConsumerChild(child);
+        let mut child = OwnedChild(child);
         let mut receipt = child.0.stderr.take().expect("owned receipt pipe");
         let (send, receive) = mpsc::sync_channel(1);
         let reader = thread::Builder::new()
@@ -571,6 +571,168 @@ mod tests {
         );
         println!(
             "Owned active DXGI controller stopped after owned consumer death; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
+            elapsed.as_millis()
+        );
+    }
+
+    #[test]
+    #[ignore = "controller child of disposable hosted ETW fixture only"]
+    fn active_controller_child() {
+        hosted_guard();
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_CONTROLLER_CHILD").as_deref(),
+            Ok("1")
+        );
+        let scope = crate::dxgi_manifest::scope().expect("validated lifecycle descriptors");
+        let ids = scope.descriptors.map(|item| item.Id);
+        let mut gate = [0];
+        let mut input = std::io::stdin().lock();
+        input.read_exact(&mut gate).expect("creation gate");
+        assert_eq!(gate, [1]);
+        let mut owned =
+            Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID).expect("own controller");
+        let mut receipt = std::io::stderr().lock();
+        receipt
+            .write_all(&owned.handle.Value.to_le_bytes())
+            .expect("controller handle receipt");
+        receipt.flush().expect("flush handle receipt");
+        // Parent must validate the exact handle before enabling any provider.
+        if input.read_exact(&mut gate).is_ok() {
+            assert_eq!(gate, [2]);
+            owned
+                .enable(&crate::dxgi_manifest::DXGKRNL, ids, None, scope.keyword())
+                .expect("enable owned provider");
+            receipt.write_all(&[0xa2]).expect("provider receipt");
+            receipt.flush().expect("flush provider receipt");
+            // EOF on a failed parent protocol permits normal cleanup.
+            let _ = input.read_exact(&mut gate);
+        }
+        owned.stop().expect("orderly child cleanup");
+    }
+
+    fn exact_fixture_handle(created: u64) -> io::Result<CONTROLTRACE_HANDLE> {
+        let handle = query_owned(&FIXTURE_GUID)?
+            .filter(|handle| handle.Value == created)
+            .ok_or_else(|| io::Error::other("owned fixture handle mismatch"))?;
+        if query_owned(&WRONG_GUID).is_ok()
+            || query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
+        {
+            return Err(io::Error::other("owned fixture identity mismatch"));
+        }
+        Ok(handle)
+    }
+
+    #[test]
+    #[ignore = "disposable hosted ETW active-controller death fixture only"]
+    fn native_owned_trace_cleanup_after_controller_death() {
+        hosted_guard();
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "etw_probe::tests::active_controller_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TRIVZOR_CI_ETW_CONTROLLER_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn owned controller");
+        let mut child = OwnedChild(child);
+        let mut input = child.0.stdin.take().expect("controller gate pipe");
+        let mut receipt = child.0.stderr.take().expect("controller receipt pipe");
+        let (send, receive) = mpsc::sync_channel(2);
+        let reader = thread::Builder::new()
+            .spawn(move || {
+                let mut handle = [0; 8];
+                let result = receipt
+                    .read_exact(&mut handle)
+                    .map(|()| u64::from_le_bytes(handle));
+                if send.send(result).is_ok() {
+                    let mut ack = [0];
+                    let result = receipt.read_exact(&mut ack).map(|()| u64::from(ack[0]));
+                    let _ = send.send(result);
+                }
+            })
+            .expect("controller receipt reader");
+        let mut created = None;
+        let result = (|| -> io::Result<()> {
+            input.write_all(&[1])?;
+            let handle = receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("controller exited before ownership validation"));
+            }
+            exact_fixture_handle(handle)?;
+            created = Some(handle);
+            input.write_all(&[2])?;
+            if receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??
+                != 0xa2
+            {
+                return Err(io::Error::other("invalid provider receipt"));
+            }
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("controller exited before death control"));
+            }
+            exact_fixture_handle(handle)?;
+            // Terminate only the directly spawned fixture, never a supplied PID.
+            child.0.kill()?;
+            if wait_child(&mut child.0)?.success() {
+                return Err(io::Error::other("controller did not terminate abnormally"));
+            }
+            Ok(())
+        })();
+        drop(input);
+        // EOF allows orderly stop on protocol failure; only an owned child may
+        // be terminated if it fails to exit. Recovery still needs its receipt.
+        let exited = wait_child(&mut child.0);
+        drop(child);
+        reader.join().expect("controller receipt reader");
+        let cleanup = (|| -> io::Result<Option<Duration>> {
+            let Some(handle) = created else {
+                if query_owned(&FIXTURE_GUID)?.is_some() {
+                    return Err(io::Error::other("unverified fixture; no stop authorized"));
+                }
+                return Ok(None);
+            };
+            // Do not recover from a name/GUID alone. Stop only the exact
+            // independently validated receipt after the owned child exited.
+            if query_owned(&FIXTURE_GUID)?.is_none() {
+                return Ok(None);
+            }
+            let mut owned = Session {
+                handle: exact_fixture_handle(handle)?,
+                active: true,
+            };
+            let started = Instant::now();
+            let _loss = owned.stop()?;
+            let elapsed = started.elapsed();
+            if query_owned(&FIXTURE_GUID)?.is_some() {
+                return Err(io::Error::other("owned session still present"));
+            }
+            Ok(Some(elapsed))
+        })();
+        result.expect("owned active controller death protocol");
+        assert!(!exited.expect("owned controller exit").success());
+        let elapsed = cleanup
+            .expect("owned active controller death cleanup")
+            .expect("active session survived controller death");
+        assert!(
+            elapsed <= Duration::from_secs(5),
+            "native recovery stop exceeded observation budget"
+        );
+        println!(
+            "Owned active DXGI controller died; exact receipt and identity revalidated; owned session stopped; absence verified; stop_ms={}; measured bound only",
             elapsed.as_millis()
         );
     }
