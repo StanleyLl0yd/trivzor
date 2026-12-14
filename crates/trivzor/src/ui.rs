@@ -2112,6 +2112,10 @@ pub(crate) fn assert_live_observation(item: Observation) {
     assert!(view.audit_status.contains("DXGI frame manifest:"));
     assert!(
         view.audit_status
+            .contains("ETW default controller identity:")
+    );
+    assert!(
+        view.audit_status
             .contains("Privacy event monitoring: inactive.")
     );
     assert!(

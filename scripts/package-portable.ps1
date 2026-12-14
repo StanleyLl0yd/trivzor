@@ -192,13 +192,15 @@ try {
     }
     Write-Output 'Extracted CLI: local listener, established endpoint and name-match inventory; no remote reachability or session claim.'
     $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
-    if ($LASTEXITCODE -ne 0 -or $privacyHealth.Count -ne 3 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1 -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI frame manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+    if ($LASTEXITCODE -ne 0 -or $privacyHealth.Count -ne 4 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1 -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI frame manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
         throw 'Packaged read-only DXGI metadata health failed'
     }
+    if (@($privacyHealth | Where-Object { $_ -cmatch '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 1) { throw 'Packaged ETW controller identity missing' }
     $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
-    if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 3 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+    if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 4 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
         throw 'Packaged Russian privacy health presentation failed'
     }
+    if (@($privacyRu | Where-Object { $_ -cmatch '^Стандартный признак прав контроллера ETW: (?:присутствует|отсутствует|неизвестно)\. Разрешения не проверены\.$' }).Count -ne 1) { throw 'Packaged Russian ETW controller identity missing' }
     $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
     if ($inactive.ExitCode -ne 1) { throw 'Packaged CLI unexpectedly accepts hosted experimental command' }
     Write-Output 'Extracted CLI: bilingual read-only DXGI manifest health; tracing command excluded.'
@@ -233,6 +235,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
         throw 'Packaged client check missing remote inventory aggregate rows'
     }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 2) { throw 'Client check missing controller identity aggregates' }
     foreach ($expectedRow in @(
         "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
         'package_metadata_hashes=matched; publisher authenticity not established',
