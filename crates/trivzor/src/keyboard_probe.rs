@@ -69,21 +69,18 @@ fn no_foreground() -> io::Result<()> {
 }
 
 fn registrations() -> io::Result<Vec<RAWINPUTDEVICE>> {
-    let mut count = 0;
+    let mut devices = vec![RAWINPUTDEVICE::default(); 4];
+    let mut count = devices.len() as u32;
     let size = size_of::<RAWINPUTDEVICE>() as u32;
-    // SAFETY: current process registration metadata only; no device data.
-    let result = unsafe { GetRegisteredRawInputDevices(ptr::null_mut(), &mut count, size) };
-    if count > 4 || (result == u32::MAX && count == 0) {
-        return Err(io::Error::other("fixture registration count unavailable"));
-    }
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let mut devices = vec![RAWINPUTDEVICE::default(); count as usize];
-    // SAFETY: bounded initialized array sized by the same-process query.
+    // SAFETY: bounded initialized buffer for current-process registration
+    // metadata only. A null sizing query can return insufficient buffer
+    // even for an empty registration set. Never read device input.
     let result = unsafe { GetRegisteredRawInputDevices(devices.as_mut_ptr(), &mut count, size) };
-    if result == u32::MAX || result as usize > devices.len() || result != count {
-        return Err(io::Error::other("fixture registration metadata changed"));
+    if result == u32::MAX {
+        return Err(io::Error::last_os_error());
+    }
+    if result as usize > devices.len() || count as usize > devices.len() {
+        return Err(io::Error::other("fixture registration metadata outside bounds"));
     }
     devices.truncate(result as usize);
     Ok(devices)
