@@ -300,6 +300,16 @@ jobs:
         run: |
           cargo test --locked -p trivzor native_owned_trace_cleanup_after_controller_death -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Owned active controller death fixture incomplete' }
+      - name: Native restricted primary token ETW permission
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          TRIVZOR_CI_ETW_OWNERSHIP: '1'
+          TRIVZOR_CI_ETW_RESTRICTED: '1'
+        run: |
+          cargo test --locked -p trivzor native_restricted_etw_permission -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Restricted ETW permission fixture incomplete' }
       - name: Controlled RPC ETW metadata experiment
         if: runner.environment == 'github-hosted'
         shell: pwsh

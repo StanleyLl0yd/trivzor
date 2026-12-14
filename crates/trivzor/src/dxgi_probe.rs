@@ -496,7 +496,9 @@ fn tcp_frame_interval(
         let child_port = socket.peer_addr()?.port();
         wait_tcp_pair(pid, parent_port, child_port, [1, 1])?;
         if child.0.try_wait()?.is_some() {
-            return Err(io::Error::other("fixture exited before ETW flush completed"));
+            return Err(io::Error::other(
+                "fixture exited before ETW flush completed",
+            ));
         }
         let value = outcome.ok_or_else(|| io::Error::other("missing fixture outcome"))?;
         input.write_all(&[3])?;
@@ -526,7 +528,9 @@ impl FixtureCopy {
         const MAX_FIXTURE_BYTES: u64 = 64 * 1024 * 1024;
         let length = fs::metadata(source)?.len();
         if length == 0 || length > MAX_FIXTURE_BYTES {
-            return Err(io::Error::other("owned fixture executable outside size budget"));
+            return Err(io::Error::other(
+                "owned fixture executable outside size budget",
+            ));
         }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -535,7 +539,10 @@ impl FixtureCopy {
         let parent = source
             .parent()
             .ok_or_else(|| io::Error::other("missing test executable directory"))?;
-        let directory = parent.join(format!("trivzor-owned-fixture-{}-{nonce}", std::process::id()));
+        let directory = parent.join(format!(
+            "trivzor-owned-fixture-{}-{nonce}",
+            std::process::id()
+        ));
         // Never reuse an existing directory or replace the original executable.
         fs::create_dir(&directory)?;
         let copy = Self {
@@ -578,15 +585,12 @@ impl Drop for FixtureCopy {
     }
 }
 
-fn controlled_tcp_frame_at(
-    scope: &crate::dxgi_manifest::Scope,
-    exe: &Path,
-    label: &str,
-) -> bool {
+fn controlled_tcp_frame_at(scope: &crate::dxgi_manifest::Scope, exe: &Path, label: &str) -> bool {
     let (control, outcome) = tcp_frame_interval(scope, "tcp-only", exe).expect("TCP-only control");
     assert_eq!(outcome, 0xa0);
     assert_eq!((control[0], control[3]), (0, 0));
-    let (positive, outcome) = tcp_frame_interval(scope, "tcp-frame", exe).expect("TCP/frame interval");
+    let (positive, outcome) =
+        tcp_frame_interval(scope, "tcp-frame", exe).expect("TCP/frame interval");
     println!(
         "TCP/DXGI fixture ({label}): owned pair before/after action and after ETW flush=1/1, after exit=0/0; control frame=0/0, combined={}/{}; no network or pixel content",
         positive[0], positive[3]
@@ -594,7 +598,9 @@ fn controlled_tcp_frame_at(
     match outcome {
         0xa1 => {
             assert_eq!((positive[0], positive[3]), (1, 1));
-            println!("TCP/DXGI same-child association confirmed ({label}); loopback is not remote control");
+            println!(
+                "TCP/DXGI same-child association confirmed ({label}); loopback is not remote control"
+            );
             true
         }
         0xa2 | 0xa3 => {
@@ -614,7 +620,8 @@ fn controlled_tcp_frame() {
     let copy = FixtureCopy::create(&exe).expect("verified alternate basename fixture");
     let original = controlled_tcp_frame_at(&scope, &exe, "original");
     let alternate = controlled_tcp_frame_at(&scope, &copy.exe, "alternate basename");
-    copy.remove().expect("remove owned fixture copy and directory");
+    copy.remove()
+        .expect("remove owned fixture copy and directory");
     if original && alternate {
         println!("TCP/DXGI basename independence confirmed on two byte-identical owned fixtures");
     } else {

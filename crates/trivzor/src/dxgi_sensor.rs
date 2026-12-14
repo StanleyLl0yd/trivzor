@@ -1,5 +1,5 @@
 //! Explicit hosted-only DXGI duplication-object sample, not proof of recording.
-//! No frames, event payloads, strings or external process IDs retained.
+//! Bounded transient header PID counts; no frames, payloads, strings or persisted PIDs.
 #[cfg(feature = "ci-privacy-probe")]
 use crate::dxgi_manifest::scope;
 use crate::dxgi_manifest::{DXGKRNL, Scope, same_event, same_guid};
@@ -16,10 +16,84 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::Diagnostics::Etw::{EVENT_DESCRIPTOR, EVENT_RECORD};
 
+const MAX_HEADER_OWNERS: usize = 64;
+
+#[derive(Clone, Copy, Default)]
+struct Owner {
+    pid: u32,
+    counts: [u32; 2],
+}
+
 struct Aggregate {
     descriptors: [EVENT_DESCRIPTOR; 2],
-    counts: [u32; 6],
-    target_pid: u32,
+    owners: [Owner; MAX_HEADER_OWNERS],
+    system: [u32; 2],
+    unknown: [u32; 2],
+    complete: bool,
+}
+
+impl Aggregate {
+    fn new(descriptors: [EVENT_DESCRIPTOR; 2]) -> Self {
+        Self {
+            descriptors,
+            owners: [Owner::default(); MAX_HEADER_OWNERS],
+            system: [0; 2],
+            unknown: [0; 2],
+            complete: true,
+        }
+    }
+
+    fn add(&mut self, index: usize, pid: u32) -> bool {
+        if !self.complete {
+            return false;
+        }
+        let count = match pid {
+            0 => &mut self.unknown[index],
+            4 => &mut self.system[index],
+            _ => {
+                let Some(owner) = self
+                    .owners
+                    .iter_mut()
+                    .find(|owner| owner.pid == pid || owner.pid == 0)
+                else {
+                    self.complete = false;
+                    return false;
+                };
+                owner.pid = pid;
+                &mut owner.counts[index]
+            }
+        };
+        let Some(next) = count.checked_add(1) else {
+            self.complete = false;
+            return false;
+        };
+        *count = next;
+        true
+    }
+
+    fn counts_for(&self, target_pid: u32) -> io::Result<[u32; 6]> {
+        if !self.complete {
+            return Err(io::Error::other("DXGI owner aggregation incomplete"));
+        }
+        let mut counts = [
+            0,
+            self.system[0],
+            self.unknown[0],
+            0,
+            self.system[1],
+            self.unknown[1],
+        ];
+        for owner in self.owners.iter().filter(|owner| owner.pid != 0) {
+            let class = if owner.pid == target_pid { 0 } else { 2 };
+            for (index, count) in owner.counts.iter().enumerate() {
+                let bucket = &mut counts[index * 3 + class];
+                *bucket = bucket
+                    .checked_add(*count)
+                    .ok_or_else(|| io::Error::other("DXGI header count overflow"))?;
+            }
+        }
+        Ok(counts)
+    }
 }
 
 static SAMPLE_LOCK: Mutex<()> = Mutex::new(());
@@ -61,15 +135,9 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         reject();
         return;
     }
-    let class = if header.ProcessId == state.target_pid {
-        0
-    } else if header.ProcessId == 4 {
-        1
-    } else {
-        2
-    };
-    let count = &mut state.counts[index * 3 + class];
-    *count = count.saturating_add(1);
+    if !state.add(index, header.ProcessId) {
+        reject();
+    }
 }
 
 pub(crate) fn sample(
@@ -95,22 +163,18 @@ pub(crate) fn sample_for(
         let mut active = ACTIVE
             .lock()
             .map_err(|_| io::Error::other("DXGI state unavailable"))?;
-        *active = Some(Aggregate {
-            descriptors: scope.descriptors,
-            counts: [0; 6],
-            target_pid,
-        });
+        *active = Some(Aggregate::new(scope.descriptors));
     }
     let ids = scope.descriptors.map(|item| item.Id);
     let interval =
         crate::etw_probe::interval(&DXGKRNL, ids, None, scope.keyword(), Some(record), action);
-    let counts = ACTIVE
+    let state = ACTIVE
         .lock()
         .map_err(|_| io::Error::other("DXGI state unavailable"))?
         .take()
-        .ok_or_else(|| io::Error::other("missing DXGI state"))?
-        .counts;
+        .ok_or_else(|| io::Error::other("missing DXGI state"))?;
     let (loss, result) = interval?;
+    let counts = state.counts_for(target_pid)?;
     let rejected = REJECTED.load(Ordering::Relaxed);
     println!(
         "DXGI headers (IDs {ids:?}, each target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
@@ -198,4 +262,55 @@ pub(crate) fn run(seconds: u64) -> io::Result<()> {
         "Lifecycle headers only; no linkage, recording, attribution or complete coverage claim."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_owners_are_independent_of_target() {
+        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        for (index, pid) in [
+            (0, 101),
+            (0, 101),
+            (1, 101),
+            (0, 202),
+            (1, 202),
+            (0, 4),
+            (1, 4),
+            (0, 0),
+        ] {
+            assert!(state.add(index, pid));
+        }
+        assert_eq!(state.counts_for(101).unwrap(), [2, 1, 2, 1, 1, 1]);
+        assert_eq!(state.counts_for(202).unwrap(), [1, 1, 3, 1, 1, 1]);
+        assert_eq!(state.counts_for(303).unwrap(), [0, 1, 4, 0, 1, 2]);
+    }
+
+    #[test]
+    fn header_owner_limit_and_counter_overflow_are_incomplete() {
+        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        for pid in 100..100 + MAX_HEADER_OWNERS as u32 {
+            assert!(state.add(0, pid));
+        }
+        assert!(state.add(1, 100));
+        assert!(state.add(0, 0));
+        assert!(state.add(0, 4));
+        assert!(!state.add(0, 1000));
+        assert!(state.counts_for(100).is_err());
+        assert!(!state.add(0, 100));
+
+        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        assert!(state.add(0, 101));
+        state.owners[0].counts[0] = u32::MAX;
+        assert!(!state.add(0, 101));
+        assert!(state.counts_for(101).is_err());
+
+        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        assert!(state.add(0, 101));
+        assert!(state.add(0, 202));
+        state.owners[0].counts[0] = u32::MAX;
+        assert!(state.counts_for(303).is_err());
+    }
 }
