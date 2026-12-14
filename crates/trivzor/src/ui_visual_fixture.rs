@@ -130,7 +130,7 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
     let pixels = surface.render(window)?;
     let palette = colors(theme).expect("explicit visual fixture theme");
     let mut counts = [0usize; 4];
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let color = rgb(
             u32::from(pixel[2]),
             u32::from(pixel[1]),
