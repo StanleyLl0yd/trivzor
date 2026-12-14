@@ -214,23 +214,54 @@ fn serve_ownership() -> io::Result<u32> {
     Ok(outcome)
 }
 
+fn etw_receipt() -> Result<(std::fs::File, String), u32> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (stage, nonce) = fixture_stage()?;
+    // Precreated administrator-owned file in the existing protected fixture
+    // directory. Never create, replace, truncate or take ownership.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(stage.join("ownership").join("etw-receipt.bin"))
+        .map_err(|error| match error.raw_os_error() {
+            Some(5) => OWNERSHIP_DENIED,
+            Some(32) => OWNERSHIP_BUSY,
+            _ => OWNERSHIP_FAILURE,
+        })?;
+    let mut bytes = [0; 32];
+    if file.metadata().map_err(|_| OWNERSHIP_FAILURE)?.len() != 32
+        || file.read_exact(&mut bytes).is_err()
+        || bytes != [0; 32]
+    {
+        return Err(OWNERSHIP_FAILURE);
+    }
+    Ok((file, nonce))
+}
+
 fn serve_etw() -> io::Result<u32> {
     use crate::etw_probe::EmptyTraceOutcome;
 
     report(SERVICE_START_PENDING, 0)?;
-    let outcome = match fixture_stage() {
-        Ok((_, nonce)) => match crate::etw_probe::service_empty_trace(&nonce) {
-            EmptyTraceOutcome::Verified => 0,
-            EmptyTraceOutcome::QueryDenied => ETW_QUERY_DENIED,
-            EmptyTraceOutcome::StartDenied => ETW_START_DENIED,
-            EmptyTraceOutcome::Failed => ETW_FAILURE,
-        },
-        Err(_) => ETW_FAILURE,
+    let (receipt, outcome) = match etw_receipt() {
+        Ok((mut file, nonce)) => {
+            let outcome = match crate::etw_probe::service_empty_trace(&nonce, &mut file) {
+                EmptyTraceOutcome::Verified => 0,
+                EmptyTraceOutcome::QueryDenied => ETW_QUERY_DENIED,
+                EmptyTraceOutcome::StartDenied => ETW_START_DENIED,
+                EmptyTraceOutcome::Failed => ETW_FAILURE,
+            };
+            (Some(file), outcome)
+        }
+        Err(outcome) => (None, outcome),
     };
     report(SERVICE_RUNNING, 0)?;
     while !STOP.load(Ordering::Acquire) {
         std::thread::sleep(Duration::from_millis(100));
     }
+    drop(receipt);
     Ok(outcome)
 }
 
