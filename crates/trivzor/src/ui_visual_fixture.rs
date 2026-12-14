@@ -65,9 +65,8 @@ impl Surface {
         };
         let mut bits = ptr::null_mut();
         // SAFETY: initialized 32-bit top-down DIB descriptor, no shared section.
-        surface.bitmap = unsafe {
-            CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
-        };
+        surface.bitmap =
+            unsafe { CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0) };
         if surface.bitmap.is_null() || bits.is_null() {
             return Err(io::Error::last_os_error());
         }
@@ -86,9 +85,7 @@ impl Surface {
         // SAFETY: exact same-thread fixture HWND, owned memory DC. PrintWindow
         // asks this native window to render itself, not the desktop or other apps.
         // No screen-capture fallback and no externally supplied HWND.
-        if unsafe { PrintWindow(window.top, self.dc, 0) } == 0
-            || unsafe { GdiFlush() } == 0
-        {
+        if unsafe { PrintWindow(window.top, self.dc, 0) } == 0 || unsafe { GdiFlush() } == 0 {
             return Err(io::Error::other("owned native window render failed"));
         }
         // SAFETY: native drawing complete; DIB remains owned for this borrow.
@@ -123,7 +120,9 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
         || pid != std::process::id()
         || unsafe { GetWindowRect(window.top, &mut rect) } == 0
     {
-        return Err(io::Error::other("visual fixture ownership or geometry invalid"));
+        return Err(io::Error::other(
+            "visual fixture ownership or geometry invalid",
+        ));
     }
     let width = rect.right.saturating_sub(rect.left);
     let height = rect.bottom.saturating_sub(rect.top);
@@ -132,7 +131,11 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
     let palette = colors(theme).expect("explicit visual fixture theme");
     let mut counts = [0usize; 4];
     for pixel in pixels.chunks_exact_mut(4) {
-        let color = rgb(u32::from(pixel[2]), u32::from(pixel[1]), u32::from(pixel[0]));
+        let color = rgb(
+            u32::from(pixel[2]),
+            u32::from(pixel[1]),
+            u32::from(pixel[0]),
+        );
         for (index, expected) in [palette.canvas, palette.panel, palette.text, palette.accent]
             .into_iter()
             .enumerate()
@@ -194,14 +197,20 @@ fn native_visual_fixture() {
         for (theme, name) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
             THEMES.with(|themes| {
                 let mut themes = themes.borrow_mut();
-                let state = themes.get_mut(&(window.top as usize)).expect("fixture appearance");
+                let state = themes
+                    .get_mut(&(window.top as usize))
+                    .expect("fixture appearance");
                 assert!(!state.persist);
                 state.choice = theme;
                 state.language = Choice::from_language(Some(language));
             });
             repaint_theme(window.top, false);
-            assert!(THEMES.with(|themes| themes.borrow()[&(window.top as usize)].palette.is_some()));
-            window.render(&view, Page::Overview).expect("real Overview renderer");
+            assert!(
+                THEMES.with(|themes| themes.borrow()[&(window.top as usize)].palette.is_some())
+            );
+            window
+                .render(&view, Page::Overview)
+                .expect("real Overview renderer");
             window.show();
             // SAFETY: update only the same-thread native fixture and its children.
             unsafe {
@@ -212,8 +221,12 @@ fn native_visual_fixture() {
                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN,
                 );
             }
-            save_window(&window, theme, &root.join(format!("overview-{lang}-{name}.bmp")))
-                .expect("native own-window visual evidence");
+            save_window(
+                &window,
+                theme,
+                &root.join(format!("overview-{lang}-{name}.bmp")),
+            )
+            .expect("native own-window visual evidence");
         }
     }
     std::fs::write(
