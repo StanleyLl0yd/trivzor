@@ -758,6 +758,392 @@ mod tests {
         );
     }
 
+    // The following record and path are disposable CI fixtures, not a
+    // production journal or an authorization source. An independent live
+    // witness must supply the actual StartTrace receipt to recovery.
+    const RECEIPT_MAGIC: [u8; 8] = *b"TVZETW01";
+
+    fn receipt_directory() -> io::Result<std::path::PathBuf> {
+        let exe = std::env::current_exe()?;
+        let parent = exe
+            .parent()
+            .ok_or_else(|| io::Error::other("missing fixture executable directory"))?;
+        Ok(parent.join("trivzor-owned-etw-receipt"))
+    }
+
+    fn receipt_path() -> io::Result<std::path::PathBuf> {
+        Ok(receipt_directory()?.join("receipt.bin"))
+    }
+
+    struct ReceiptDirectory {
+        path: std::path::PathBuf,
+        removed: bool,
+    }
+
+    impl ReceiptDirectory {
+        fn create() -> io::Result<Self> {
+            let path = receipt_directory()?;
+            std::fs::create_dir(&path)?;
+            Ok(Self {
+                path,
+                removed: false,
+            })
+        }
+
+        fn remove(mut self) -> io::Result<()> {
+            std::fs::remove_file(self.path.join("receipt.bin"))?;
+            std::fs::remove_dir(&self.path)?;
+            self.removed = true;
+            Ok(())
+        }
+    }
+
+    impl Drop for ReceiptDirectory {
+        fn drop(&mut self) {
+            if !self.removed {
+                let _ = std::fs::remove_file(self.path.join("receipt.bin"));
+                let _ = std::fs::remove_dir(&self.path);
+            }
+        }
+    }
+
+    fn receipt_bytes(handle: u64) -> [u8; 16] {
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&RECEIPT_MAGIC);
+        bytes[8..].copy_from_slice(&handle.to_le_bytes());
+        bytes
+    }
+
+    fn validate_receipt(bytes: &[u8], expected: u64) -> io::Result<()> {
+        if expected == 0 || expected == u64::MAX || bytes != receipt_bytes(expected) {
+            return Err(io::Error::other("invalid owned fixture receipt"));
+        }
+        Ok(())
+    }
+
+    fn read_receipt(expected: u64) -> io::Result<()> {
+        let mut file = std::fs::File::open(receipt_path()?)?;
+        let mut bytes = [0; 16];
+        file.read_exact(&mut bytes)?;
+        if file.read(&mut [0])? != 0 {
+            return Err(io::Error::other("oversized owned fixture receipt"));
+        }
+        validate_receipt(&bytes, expected)
+    }
+
+    #[test]
+    fn durable_receipt_requires_exact_independent_witness() {
+        let record = receipt_bytes(123);
+        assert!(validate_receipt(&record, 123).is_ok());
+        assert!(validate_receipt(&record, 124).is_err());
+        assert!(validate_receipt(&record[..15], 123).is_err());
+        assert!(validate_receipt(&receipt_bytes(0), 0).is_err());
+        assert!(validate_receipt(&receipt_bytes(u64::MAX), u64::MAX).is_err());
+        let mut bad = record;
+        bad[0] ^= 1;
+        assert!(validate_receipt(&bad, 123).is_err());
+    }
+
+    #[test]
+    #[ignore = "supervisor child of disposable hosted ETW receipt fixture only"]
+    fn receipt_supervisor_child() {
+        hosted_guard();
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_RECEIPT_SUPERVISOR").as_deref(),
+            Ok("1")
+        );
+        let mut input = std::io::stdin().lock();
+        let mut bytes = [0; 8];
+        input
+            .read_exact(&mut bytes)
+            .expect("actual controller receipt");
+        let handle = u64::from_le_bytes(bytes);
+        exact_fixture_handle(handle).expect("supervisor validates owned trace");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(receipt_path().expect("fixed fixture path"))
+            .expect("create only owned receipt");
+        file.write_all(&receipt_bytes(handle))
+            .expect("write bounded receipt");
+        file.sync_all().expect("flush owned receipt");
+        drop(file);
+        {
+            let mut receipt = std::io::stderr().lock();
+            receipt.write_all(&[0xa4]).expect("durable receipt ack");
+            receipt.flush().expect("flush receipt ack");
+        }
+        let mut gate = [0];
+        let _ = input.read_exact(&mut gate);
+    }
+
+    #[test]
+    #[ignore = "recovery child of disposable hosted ETW receipt fixture only"]
+    fn receipt_recovery_child() {
+        hosted_guard();
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_RECEIPT_RECOVERY").as_deref(),
+            Ok("1")
+        );
+        let mut bytes = [0; 8];
+        std::io::stdin()
+            .read_exact(&mut bytes)
+            .expect("independent witness");
+        let handle = u64::from_le_bytes(bytes);
+        read_receipt(handle).expect("exact persisted receipt");
+        let mut owned = Session {
+            handle: exact_fixture_handle(handle).expect("exact live fixture identity"),
+            active: true,
+        };
+        owned.stop().expect("stop verified owned fixture");
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("independent post-stop query")
+                .is_none()
+        );
+    }
+
+    fn persist_supervised_receipt(
+        handle: u64,
+        activate: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "etw_probe::tests::receipt_supervisor_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TRIVZOR_CI_ETW_RECEIPT_SUPERVISOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut child = OwnedChild(child);
+        let mut input = child.0.stdin.take().expect("supervisor gate");
+        let mut receipt = child.0.stderr.take().expect("supervisor receipt");
+        let (send, receive) = mpsc::sync_channel(1);
+        let reader = thread::Builder::new().spawn(move || {
+            let mut ack = [0];
+            let result = receipt.read_exact(&mut ack).map(|()| ack[0]);
+            let _ = send.send(result);
+        })?;
+        let result = (|| -> io::Result<()> {
+            input.write_all(&handle.to_le_bytes())?;
+            if receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??
+                != 0xa4
+            {
+                return Err(io::Error::other("invalid supervisor receipt"));
+            }
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("supervisor exited before death control"));
+            }
+            read_receipt(handle)?;
+            exact_fixture_handle(handle)?;
+            // No provider can be enabled before the receipt is flushed.
+            activate()?;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("supervisor exited during activation"));
+            }
+            exact_fixture_handle(handle)?;
+            child.0.kill()?;
+            if wait_child(&mut child.0)?.success() {
+                return Err(io::Error::other("supervisor did not die abnormally"));
+            }
+            Ok(())
+        })();
+        drop(input);
+        drop(child);
+        reader
+            .join()
+            .map_err(|_| io::Error::other("supervisor receipt reader panicked"))?;
+        result
+    }
+
+    fn recover_in_fresh_process(handle: u64) -> io::Result<Duration> {
+        let child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "etw_probe::tests::receipt_recovery_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TRIVZOR_CI_ETW_RECEIPT_RECOVERY", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut child = OwnedChild(child);
+        let mut input = child.0.stdin.take().expect("recovery witness pipe");
+        let started = Instant::now();
+        input.write_all(&handle.to_le_bytes())?;
+        drop(input);
+        if !wait_child(&mut child.0)?.success() {
+            return Err(io::Error::other("fresh receipt recovery failed"));
+        }
+        if query_owned(&FIXTURE_GUID)?.is_some() {
+            return Err(io::Error::other(
+                "owned fixture still present after recovery",
+            ));
+        }
+        Ok(started.elapsed())
+    }
+
+    #[test]
+    #[ignore = "disposable hosted ETW durable receipt fixture only"]
+    fn native_owned_trace_receipt_recovery() {
+        hosted_guard();
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
+        let directory = ReceiptDirectory::create().expect("new owned fixture directory");
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "etw_probe::tests::active_controller_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TRIVZOR_CI_ETW_CONTROLLER_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn owned controller");
+        let mut child = OwnedChild(child);
+        let mut input = child.0.stdin.take().expect("controller gate");
+        let mut receipt = child.0.stderr.take().expect("controller receipt");
+        let (send, receive) = mpsc::sync_channel(2);
+        let reader = thread::Builder::new()
+            .spawn(move || {
+                let mut handle = [0; 8];
+                let result = receipt
+                    .read_exact(&mut handle)
+                    .map(|()| u64::from_le_bytes(handle));
+                if send.send(result).is_ok() {
+                    let mut ack = [0];
+                    let result = receipt.read_exact(&mut ack).map(|()| u64::from(ack[0]));
+                    let _ = send.send(result);
+                }
+            })
+            .expect("controller receipt reader");
+        let mut created = None;
+        let result = (|| -> io::Result<Duration> {
+            input.write_all(&[1])?;
+            let handle = receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("controller exited before validation"));
+            }
+            exact_fixture_handle(handle)?;
+            created = Some(handle);
+            persist_supervised_receipt(handle, || {
+                input.write_all(&[2])?;
+                if receive
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(io::Error::other)??
+                    != 0xa2
+                {
+                    return Err(io::Error::other("invalid active controller receipt"));
+                }
+                if child.0.try_wait()?.is_some() {
+                    return Err(io::Error::other("controller exited during activation"));
+                }
+                exact_fixture_handle(handle)?;
+                Ok(())
+            })?;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("controller exited before death control"));
+            }
+            exact_fixture_handle(handle)?;
+            child.0.kill()?;
+            if wait_child(&mut child.0)?.success() {
+                return Err(io::Error::other("controller did not die abnormally"));
+            }
+            // Both the receipt writer and the controller have now died.
+            // The test oracle retains an independent witness for safety.
+            exact_fixture_handle(handle)?;
+            read_receipt(handle)?;
+            let mut bad = receipt_bytes(handle);
+            bad[0] ^= 1;
+            std::fs::write(receipt_path()?, bad)?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("corrupt receipt accepted"));
+            }
+            std::fs::write(receipt_path()?, &bad[..15])?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("truncated receipt accepted"));
+            }
+            std::fs::write(receipt_path()?, receipt_bytes(handle ^ 1))?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("wrong receipt handle accepted"));
+            }
+            let mut oversized = [0; 17];
+            oversized[..16].copy_from_slice(&receipt_bytes(handle));
+            std::fs::write(receipt_path()?, oversized)?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("oversized receipt accepted"));
+            }
+            exact_fixture_handle(handle)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(receipt_path()?)?;
+            file.write_all(&receipt_bytes(handle))?;
+            file.sync_all()?;
+            drop(file);
+            let elapsed = recover_in_fresh_process(handle)?;
+            // Recreate only our own fixture with a different generation
+            // GUID; a stale receipt must not authorize stopping it.
+            let mut replacement = Session::open_with_guid(&wide(FIXTURE_NAME), WRONG_GUID)?;
+            if exact_fixture_handle(handle).is_ok()
+                || query_owned(&WRONG_GUID)?.map(|h| h.Value) != Some(replacement.handle.Value)
+            {
+                return Err(io::Error::other("stale receipt identity check failed"));
+            }
+            replacement.stop()?;
+            if query_owned(&FIXTURE_GUID)?.is_some() {
+                return Err(io::Error::other("replacement fixture still present"));
+            }
+            Ok(elapsed)
+        })();
+        drop(input);
+        let exited = wait_child(&mut child.0);
+        drop(child);
+        reader.join().expect("controller receipt reader");
+        // On failure, stop only our original independently witnessed
+        // session, after its actual child exit; never stop by name alone.
+        if exited.is_ok()
+            && let Some(handle) = created
+            && query_owned(&FIXTURE_GUID)
+                .expect("final fixture query")
+                .is_some()
+        {
+            let mut owned = Session {
+                handle: exact_fixture_handle(handle).expect("final owned identity"),
+                active: true,
+            };
+            owned.stop().expect("fallback owned stop");
+        }
+        let elapsed = result.expect("two-process receipt recovery protocol");
+        assert!(!exited.expect("controller exited").success());
+        assert!(elapsed <= Duration::from_secs(10));
+        assert!(query_owned(&FIXTURE_GUID).expect("final absence").is_none());
+        directory
+            .remove()
+            .expect("remove only owned receipt and directory");
+        println!(
+            "Owned ETW controller and receipt supervisor died; fresh-process witnessed recovery, corrupt/truncated/wrong-handle/oversized/stale receipt rejection and absence verified; recovery_ms={}; measured bound only",
+            elapsed.as_millis()
+        );
+    }
+
     const SID_WORDS: usize = (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>());
 
     fn fixture_sid(kind: WELL_KNOWN_SID_TYPE) -> io::Result<[u32; SID_WORDS]> {
