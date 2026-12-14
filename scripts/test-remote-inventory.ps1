@@ -258,36 +258,7 @@ $establishedChanged = 0
 foreach ($family in @('IPv4','IPv6')) {
     $identityKey = "$family TCP non-loopback owner recheck (bounded): "
     $identityRow = @($lines | Where-Object { $_.StartsWith($identityKey, [StringComparison]::Ordinal) })
-    if ($identityRow.Count -ne 1 -or $identityRow[0].Substring($identityKey.Length) -cnotmatch '^selected=([0-8]) live=([0-8]) unresolved=([0-8]) capped=([01]) | Where-Object { $_.StartsWith($key, [StringComparison]::Ordinal) })
-    if ($row.Count -ne 1) { throw 'Missing or ambiguous established TCP aggregate' }
-    $actual = $row[0].Substring($key.Length)
-    if (-not ($actual -cmatch '^loopback=(\d+) non_loopback=(\d+) unknown_peer=(\d+) unknown_owner=(\d+)$')) {
-        throw 'Malformed established TCP aggregate'
-    }
-    if ([uint64]$Matches[4] -gt ([uint64]$Matches[1] + [uint64]$Matches[2] + [uint64]$Matches[3])) {
-        throw 'Invalid established owner aggregate'
-    }
-    if ($netstatBefore[$key] -cne $netstatAfter[$key]) {
-        $establishedChanged++
-    } elseif ($actual -cne $netstatAfter[$key]) {
-        throw 'Native established TCP aggregate differs from stable netstat sample'
-    } else {
-        $establishedMatched++
-    }
-}
-Write-Output "Established TCP netstat oracle: matched=$establishedMatched changed=$establishedChanged; changing counts are inconclusive"
-if ($lines -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
-    throw 'Missing native inventory limitations'
-}
-Write-Output "Remote inventory netstat oracle: matched=$netstatMatched changed=$netstatChanged mismatched=$netstatMismatched"
-Write-Output "Remote inventory CIM documented divergences=$cimDiverged (not counted as matches)"
-if ($netstatMismatched -ne 0 -or $netstatMatched -eq 0) { throw 'Native inventory netstat comparison failed or inconclusive' }
-foreach ($category in @('listeners','services','tools')) {
-    if ($mismatched[$category] -ne 0) { throw "Native inventory differs from stable $category oracle" }
-    if ($matched[$category] -eq 0) { throw "No stable $category comparisons; inconclusive" }
-}
-Write-Output 'Stable native/netstat comparisons and separately classified CIM divergences only; no publisher identity, active remote session or network reachability established.'
-) {
+    if ($identityRow.Count -ne 1 -or $identityRow[0].Substring($identityKey.Length) -cnotmatch '^selected=([0-8]) live=([0-8]) unresolved=([0-8]) capped=([01])$') {
         throw 'Missing or malformed owner recheck aggregate'
     }
     if ([int]$Matches[1] -ne ([int]$Matches[2] + [int]$Matches[3])) {
