@@ -775,25 +775,35 @@ mod tests {
         Ok(receipt_directory()?.join("receipt.bin"))
     }
 
-    struct ReceiptDirectory(std::path::PathBuf);
+    struct ReceiptDirectory {
+        path: std::path::PathBuf,
+        removed: bool,
+    }
 
     impl ReceiptDirectory {
         fn create() -> io::Result<Self> {
             let path = receipt_directory()?;
             std::fs::create_dir(&path)?;
-            Ok(Self(path))
+            Ok(Self {
+                path,
+                removed: false,
+            })
         }
 
-        fn remove(&self) -> io::Result<()> {
-            std::fs::remove_file(self.0.join("receipt.bin"))?;
-            std::fs::remove_dir(&self.0)
+        fn remove(mut self) -> io::Result<()> {
+            std::fs::remove_file(self.path.join("receipt.bin"))?;
+            std::fs::remove_dir(&self.path)?;
+            self.removed = true;
+            Ok(())
         }
     }
 
     impl Drop for ReceiptDirectory {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(self.0.join("receipt.bin"));
-            let _ = std::fs::remove_dir(&self.0);
+            if !self.removed {
+                let _ = std::fs::remove_file(self.path.join("receipt.bin"));
+                let _ = std::fs::remove_dir(&self.path);
+            }
         }
     }
 
@@ -893,7 +903,10 @@ mod tests {
         );
     }
 
-    fn persist_supervised_receipt(handle: u64) -> io::Result<()> {
+    fn persist_supervised_receipt(
+        handle: u64,
+        activate: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let child = Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
@@ -928,6 +941,12 @@ mod tests {
                 return Err(io::Error::other("supervisor exited before death control"));
             }
             read_receipt(handle)?;
+            exact_fixture_handle(handle)?;
+            // No provider can be enabled before the receipt is flushed.
+            activate()?;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("supervisor exited during activation"));
+            }
             exact_fixture_handle(handle)?;
             child.0.kill()?;
             if wait_child(&mut child.0)?.success() {
@@ -1024,15 +1043,21 @@ mod tests {
             }
             exact_fixture_handle(handle)?;
             created = Some(handle);
-            input.write_all(&[2])?;
-            if receive
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(io::Error::other)??
-                != 0xa2
-            {
-                return Err(io::Error::other("invalid active controller receipt"));
-            }
-            persist_supervised_receipt(handle)?;
+            persist_supervised_receipt(handle, || {
+                input.write_all(&[2])?;
+                if receive
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(io::Error::other)??
+                    != 0xa2
+                {
+                    return Err(io::Error::other("invalid active controller receipt"));
+                }
+                if child.0.try_wait()?.is_some() {
+                    return Err(io::Error::other("controller exited during activation"));
+                }
+                exact_fixture_handle(handle)?;
+                Ok(())
+            })?;
             if child.0.try_wait()?.is_some() {
                 return Err(io::Error::other("controller exited before death control"));
             }
@@ -1055,6 +1080,17 @@ mod tests {
             if read_receipt(handle).is_ok() {
                 return Err(io::Error::other("truncated receipt accepted"));
             }
+            std::fs::write(receipt_path()?, receipt_bytes(handle ^ 1))?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("wrong receipt handle accepted"));
+            }
+            let mut oversized = [0; 17];
+            oversized[..16].copy_from_slice(&receipt_bytes(handle));
+            std::fs::write(receipt_path()?, oversized)?;
+            if read_receipt(handle).is_ok() {
+                return Err(io::Error::other("oversized receipt accepted"));
+            }
+            exact_fixture_handle(handle)?;
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .truncate(true)
@@ -1083,19 +1119,17 @@ mod tests {
         reader.join().expect("controller receipt reader");
         // On failure, stop only our original independently witnessed
         // session, after its actual child exit; never stop by name alone.
-        if exited.is_ok() {
-            if let Some(handle) = created {
-                if query_owned(&FIXTURE_GUID)
-                    .expect("final fixture query")
-                    .is_some()
-                {
-                    let mut owned = Session {
-                        handle: exact_fixture_handle(handle).expect("final owned identity"),
-                        active: true,
-                    };
-                    owned.stop().expect("fallback owned stop");
-                }
-            }
+        if exited.is_ok()
+            && let Some(handle) = created
+            && query_owned(&FIXTURE_GUID)
+                .expect("final fixture query")
+                .is_some()
+        {
+            let mut owned = Session {
+                handle: exact_fixture_handle(handle).expect("final owned identity"),
+                active: true,
+            };
+            owned.stop().expect("fallback owned stop");
         }
         let elapsed = result.expect("two-process receipt recovery protocol");
         assert!(!exited.expect("controller exited").success());
@@ -1105,7 +1139,7 @@ mod tests {
             .remove()
             .expect("remove only owned receipt and directory");
         println!(
-            "Owned ETW controller and receipt supervisor died; fresh-process witnessed recovery, corrupt/truncated/stale receipt rejection and absence verified; recovery_ms={}; measured bound only",
+            "Owned ETW controller and receipt supervisor died; fresh-process witnessed recovery, corrupt/truncated/wrong-handle/oversized/stale receipt rejection and absence verified; recovery_ms={}; measured bound only",
             elapsed.as_millis()
         );
     }
