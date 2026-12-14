@@ -188,9 +188,7 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
             || !same_event(&actual, item)
             || !task_matches(info_bytes, task, tasks[index])
         {
-            return Err(io::Error::other(
-                "DXGI manifest identity mismatch",
-            ));
+            return Err(io::Error::other("DXGI manifest identity mismatch"));
         }
         keyword |= bits;
     }

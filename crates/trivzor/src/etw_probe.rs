@@ -328,6 +328,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::ERROR_WMI_INSTANCE_NOT_FOUND;
 
@@ -424,6 +425,154 @@ mod tests {
                 }
             }
         }
+    }
+
+    struct ConsumerChild(Child);
+
+    impl Drop for ConsumerChild {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+
+    // Only the disposable fixture, no event header or payload access.
+    unsafe extern "system" fn discard_record(_: *mut EVENT_RECORD) {}
+
+    #[test]
+    #[ignore = "consumer child of owned hosted ETW lifecycle fixture only"]
+    fn owned_consumer_child() {
+        hosted_guard();
+        assert_eq!(
+            std::env::var("TRIVZOR_CI_ETW_CONSUMER_CHILD").as_deref(),
+            Ok("1")
+        );
+        let mut gate = [0];
+        std::io::stdin().read_exact(&mut gate).expect("parent gate");
+        assert_eq!(gate, [1]);
+        let mut name = wide(FIXTURE_NAME);
+        let mut logfile = EVENT_TRACE_LOGFILEW {
+            LoggerName: name.as_mut_ptr(),
+            ..Default::default()
+        };
+        logfile.Anonymous1.ProcessTraceMode =
+            PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        logfile.Anonymous2.EventRecordCallback = Some(discard_record);
+        // SAFETY: parent-created fixture, live name and initialized logfile.
+        let consumer = unsafe { OpenTraceW(&mut logfile) };
+        assert_ne!(consumer.Value, u64::MAX, "owned consumer open");
+        {
+            let mut receipt = std::io::stderr().lock();
+            receipt.write_all(&[0xa1]).expect("consumer receipt");
+            receipt.flush().expect("consumer receipt flush");
+        }
+        // SAFETY: owned live processing handle, no payload callback.
+        let processed = unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) };
+        // SAFETY: processing ended; close the owned consumer once.
+        let closed = unsafe { CloseTrace(consumer) };
+        assert_eq!(processed, 0);
+        assert_eq!(closed, 0);
+    }
+
+    #[test]
+    #[ignore = "disposable hosted ETW active-consumer death fixture only"]
+    fn native_owned_trace_cleanup_after_consumer_death() {
+        hosted_guard();
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
+        let scope = crate::dxgi_manifest::scope().expect("validated lifecycle descriptors");
+        let ids = scope.descriptors.map(|item| item.Id);
+        let mut owned =
+            Session::open_with_guid(&wide(FIXTURE_NAME), FIXTURE_GUID).expect("own controller");
+        let created = owned.handle.Value;
+        assert_eq!(
+            query_owned(&FIXTURE_GUID)
+                .expect("query owned session")
+                .map(|h| h.Value),
+            Some(created)
+        );
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "etw_probe::tests::owned_consumer_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TRIVZOR_CI_ETW_CONSUMER_CHILD", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn owned consumer");
+        let mut child = ConsumerChild(child);
+        let mut receipt = child.0.stderr.take().expect("owned receipt pipe");
+        let (send, receive) = mpsc::sync_channel(1);
+        let reader = thread::Builder::new()
+            .spawn(move || {
+                let mut byte = [0];
+                let result = receipt.read_exact(&mut byte).map(|()| byte[0]);
+                let _ = send.send(result);
+            })
+            .expect("owned receipt reader");
+        let result = (|| -> io::Result<Duration> {
+            let mut input = child
+                .0
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("missing gate"))?;
+            input.write_all(&[1])?;
+            drop(input);
+            if receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??
+                != 0xa1
+            {
+                return Err(io::Error::other("invalid consumer receipt"));
+            }
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("consumer exited before enable"));
+            }
+            owned.enable(&crate::dxgi_manifest::DXGKRNL, ids, None, scope.keyword())?;
+            if child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("consumer exited before death control"));
+            }
+            // Only the process created by this fixture; never a supplied PID.
+            child.0.kill()?;
+            let exited = wait_child(&mut child.0)?;
+            if exited.success() {
+                return Err(io::Error::other("consumer did not terminate abnormally"));
+            }
+            if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
+                || query_owned(&WRONG_GUID).is_ok()
+                || query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
+            {
+                return Err(io::Error::other("owned controller identity check failed"));
+            }
+            let started = Instant::now();
+            let _loss = owned.stop()?;
+            let elapsed = started.elapsed();
+            if query_owned(&FIXTURE_GUID)?.is_some() {
+                return Err(io::Error::other("owned session still present"));
+            }
+            Ok(elapsed)
+        })();
+        drop(child);
+        reader.join().expect("owned receipt reader");
+        let elapsed = result.expect("active provider cleanup after consumer death");
+        assert!(
+            elapsed <= Duration::from_secs(5),
+            "native stop exceeded observation budget"
+        );
+        println!(
+            "Owned active DXGI controller stopped after owned consumer death; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
+            elapsed.as_millis()
+        );
     }
 
     #[test]
