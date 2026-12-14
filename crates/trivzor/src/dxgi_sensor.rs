@@ -158,9 +158,10 @@ pub(crate) fn sample_for(
 
 fn valid_targets(targets: &[u32]) -> bool {
     (1..=2).contains(&targets.len())
-        && targets.iter().enumerate().all(|(index, pid)| {
-            *pid != 0 && *pid != 4 && !targets[..index].contains(pid)
-        })
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(index, pid)| *pid != 0 && *pid != 4 && !targets[..index].contains(pid))
 }
 
 pub(crate) fn sample_for_targets<const N: usize>(

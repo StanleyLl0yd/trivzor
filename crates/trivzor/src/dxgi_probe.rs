@@ -488,7 +488,10 @@ impl TcpFixture {
             .connection
             .as_ref()
             .ok_or_else(|| io::Error::other("missing fixture socket"))?;
-        Ok((self.listener.local_addr()?.port(), socket.peer_addr()?.port()))
+        Ok((
+            self.listener.local_addr()?.port(),
+            socket.peer_addr()?.port(),
+        ))
     }
 
     fn verify(&mut self) -> io::Result<()> {
@@ -688,11 +691,7 @@ fn controlled_tcp_frame_at(scope: &crate::dxgi_manifest::Scope, exe: &Path, labe
     }
 }
 
-fn controlled_multi_owner(
-    scope: &crate::dxgi_manifest::Scope,
-    original: &Path,
-    alternate: &Path,
-) {
+fn controlled_multi_owner(scope: &crate::dxgi_manifest::Scope, original: &Path, alternate: &Path) {
     let mut confirmed = true;
     for (modes, positive) in [
         ([("tcp-frame", original), ("tcp-only", alternate)], 0),
