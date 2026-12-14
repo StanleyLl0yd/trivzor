@@ -89,9 +89,10 @@ impl Session {
         let pids = process_ids.unwrap_or(&[]);
         if process_ids.is_some()
             && (!(1..=2).contains(&pids.len())
-                || pids.iter().enumerate().any(|(index, pid)| {
-                    *pid == 0 || *pid == 4 || pids[..index].contains(pid)
-                }))
+                || pids
+                    .iter()
+                    .enumerate()
+                    .any(|(index, pid)| *pid == 0 || *pid == 4 || pids[..index].contains(pid)))
         {
             return Err(io::Error::other("invalid fixture PID filter"));
         }
