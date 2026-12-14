@@ -17,7 +17,9 @@ static REJECTED: AtomicU32 = AtomicU32::new(0);
 
 fn increment(counter: &AtomicU32) {
     if counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
         .is_err()
     {
         REJECTED.store(u32::MAX, Ordering::Relaxed);
@@ -59,10 +61,10 @@ fn no_foreground() -> io::Result<()> {
     let window = unsafe { GetForegroundWindow() };
     if !window.is_null() {
         let mut pid = 0;
-        if unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0
-            || pid == std::process::id()
-        {
-            return Err(io::Error::other("fixture foreground state unsafe or unknown"));
+        if unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0 || pid == std::process::id() {
+            return Err(io::Error::other(
+                "fixture foreground state unsafe or unknown",
+            ));
         }
     }
     Ok(())
@@ -119,7 +121,9 @@ impl Registration {
             || devices[0].dwFlags != 0
             || !devices[0].hwndTarget.is_null()
         {
-            return Err(io::Error::other("registration metadata differs from fixture"));
+            return Err(io::Error::other(
+                "registration metadata differs from fixture",
+            ));
         }
         no_foreground()?;
         Ok(owned)
@@ -170,7 +174,9 @@ fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 2]> {
         REGISTRATION.load(Ordering::Relaxed),
     ];
     if loss != (0, 0, 0) || REJECTED.load(Ordering::Relaxed) != 0 {
-        return Err(io::Error::other("registration metadata interval incomplete"));
+        return Err(io::Error::other(
+            "registration metadata interval incomplete",
+        ));
     }
     Ok(counts)
 }
@@ -188,7 +194,11 @@ fn controlled_foreground_registration() {
         Ok("1")
     );
     no_foreground().expect("fixture has no foreground window");
-    assert!(registrations().expect("initial registration metadata").is_empty());
+    assert!(
+        registrations()
+            .expect("initial registration metadata")
+            .is_empty()
+    );
     let idle = sample(|| {
         thread::sleep(Duration::from_millis(100));
         Ok(())
@@ -204,17 +214,30 @@ fn controlled_foreground_registration() {
             Ok(())
         });
         if let Some(mut registration) = owned {
-            registration.remove().expect("remove exact fixture registration");
+            registration
+                .remove()
+                .expect("remove exact fixture registration");
         }
-        assert!(registrations().expect("postflight registration metadata").is_empty());
+        assert!(
+            registrations()
+                .expect("postflight registration metadata")
+                .is_empty()
+        );
         no_foreground().expect("fixture remains outside foreground");
         let counts = result.expect("controlled foreground registration interval");
-        println!("Win32k own-process {label} foreground registration: control={}, registration={}", counts[0], counts[1]);
+        println!(
+            "Win32k own-process {label} foreground registration: control={}, registration={}",
+            counts[0], counts[1]
+        );
         assert_eq!(counts[0], 0, "unexpected WinEvent control header");
         if counts[1] == 0 {
-            println!("INCONCLUSIVE: successful foreground {label} registration, no matching header.");
+            println!(
+                "INCONCLUSIVE: successful foreground {label} registration, no matching header."
+            );
             continue;
         }
-        println!("Observed registration header for owned {label} API action; not input delivery or keyboard interception.");
+        println!(
+            "Observed registration header for owned {label} API action; not input delivery or keyboard interception."
+        );
     }
 }
