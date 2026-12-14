@@ -50,6 +50,7 @@ struct Session {
 }
 
 impl Session {
+    #[cfg(any(test, feature = "ci-privacy-probe"))]
     fn open(name: &[u16]) -> io::Result<Self> {
         Self::open_with_guid(name, GUID::default())
     }
@@ -257,9 +258,54 @@ pub(crate) enum EmptyTraceOutcome {
 }
 
 #[cfg(feature = "ci-service-fixture")]
-pub(crate) fn service_empty_trace(nonce: &str) -> EmptyTraceOutcome {
+fn service_receipt(
+    file: &mut std::fs::File,
+    generation: u128,
+    handle: u64,
+    stopped: bool,
+) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    if generation == 0 || handle == 0 || handle == u64::MAX || file.metadata()?.len() != 32 {
+        return Err(io::Error::other("invalid fixture receipt identity"));
+    }
+    let record = |finished: bool| {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(if finished { b"TRZETW02" } else { b"TRZETW01" });
+        bytes[8..24].copy_from_slice(&generation.to_be_bytes());
+        bytes[24..].copy_from_slice(&handle.to_le_bytes());
+        bytes
+    };
+    file.seek(SeekFrom::Start(0))?;
+    let mut previous = [0; 32];
+    file.read_exact(&mut previous)?;
+    if previous != if stopped { record(false) } else { [0; 32] } {
+        return Err(io::Error::other("unexpected protected receipt transition"));
+    }
+    let expected = record(stopped);
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&expected)?;
+    file.sync_all()?;
+    file.seek(SeekFrom::Start(0))?;
+    let mut actual = [0; 32];
+    file.read_exact(&mut actual)?;
+    if actual != expected || file.metadata()?.len() != 32 {
+        return Err(io::Error::other("protected receipt readback mismatch"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ci-service-fixture")]
+pub(crate) fn service_empty_trace(nonce: &str, file: &mut std::fs::File) -> EmptyTraceOutcome {
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_WMI_INSTANCE_NOT_FOUND};
 
+    let Ok(generation) = u128::from_str_radix(nonce, 16) else {
+        return EmptyTraceOutcome::Failed;
+    };
+    if generation == 0 || nonce.len() != 32 {
+        return EmptyTraceOutcome::Failed;
+    }
+    let guid = GUID::from_u128(generation);
     let name = wide(&format!("TrivzorM0ServiceEtw-{nonce}"));
     let query = || -> io::Result<Option<u64>> {
         let mut properties = QueryProperties::new();
@@ -288,6 +334,10 @@ pub(crate) fn service_empty_trace(nonce: &str) -> EmptyTraceOutcome {
             || handle == u64::MAX
             || properties.native.LoggerNameOffset as usize != offset_of!(QueryProperties, name)
             || !properties.name.starts_with(&name)
+            || properties.native.Wnode.Guid.data1 != guid.data1
+            || properties.native.Wnode.Guid.data2 != guid.data2
+            || properties.native.Wnode.Guid.data3 != guid.data3
+            || properties.native.Wnode.Guid.data4 != guid.data4
             || !no_file
             || properties.native.LogFileMode
                 != EVENT_TRACE_REAL_TIME_MODE
@@ -305,18 +355,25 @@ pub(crate) fn service_empty_trace(nonce: &str) -> EmptyTraceOutcome {
         }
         _ => return EmptyTraceOutcome::Failed,
     }
-    let mut owned = match Session::open(&name) {
+    let mut owned = match Session::open_with_guid(&name, guid) {
         Ok(owned) => owned,
         Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
             return EmptyTraceOutcome::StartDenied;
         }
         Err(_) => return EmptyTraceOutcome::Failed,
     };
-    let matched = matches!(query(), Ok(Some(handle)) if handle == owned.handle.Value);
-    // Stop only the handle returned by our successful StartTrace, never a
-    // queried handle or an existing session by name. No provider is enabled.
+    let handle = owned.handle.Value;
+    let matched = matches!(query(), Ok(Some(value)) if value == handle);
+    let recorded = matched && service_receipt(file, generation, handle, false).is_ok();
+    let revalidated = recorded && matches!(query(), Ok(Some(value)) if value == handle);
+    // Stop only the actual StartTrace handle still owned in this process,
+    // never from the receipt, queried handle or name. No provider enabled.
     let stopped = owned.stop().is_ok();
-    if matched && stopped && matches!(query(), Ok(None)) {
+    if revalidated
+        && stopped
+        && matches!(query(), Ok(None))
+        && service_receipt(file, generation, handle, true).is_ok()
+    {
         EmptyTraceOutcome::Verified
     } else {
         EmptyTraceOutcome::Failed

@@ -96,12 +96,12 @@ try {
     $ownershipPath = '"' + $exe + '" service --ci-ownership'
     & sc.exe config $name binPath= $ownershipPath
     if ($LASTEXITCODE -ne 0) { throw 'Owned fixture command change failed' }
-    function Assert-MarkerExclusive {
+    function Assert-MarkerExclusive($path = $marker) {
         # Independent access attempt while the service owns the file.
         $competing = $null
         $sharingViolation = $false
         try {
-            $competing = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $competing = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         } catch {
             $exception = $_.Exception
             while ($null -ne $exception) {
@@ -214,30 +214,79 @@ try {
     if ($afterAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $adminSid.Value) { throw 'Protected marker ownership changed' }
     Write-Output 'Same LocalService identity with its fixture service SID: bounded marker read/write passed, administrator ownership retained. No Security or ETW rights granted.'
 
+    # Separate protected receipt; existing ownership marker stays unchanged.
+    $receipt = Join-Path $data 'etw-receipt.bin'
+    [IO.File]::WriteAllBytes($receipt, [byte[]]::new(32))
+    Protect-FixturePath $receipt ([System.Security.AccessControl.FileSystemRights]::Read -bor [System.Security.AccessControl.FileSystemRights]::Write)
+    $receiptAcl = (Get-Acl -LiteralPath $receipt).Sddl
     $etwPath = '"' + $exe + '" service --ci-etw'
     & sc.exe config $name binPath= $etwPath
     if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture command change failed' }
-    $config = Get-CimInstance Win32_Service -Filter "Name='$name'"
-    if ($config.PathName -cne $etwPath -or $config.StartMode -ne 'Manual' -or
-        $config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.State -ne 'Stopped') {
-        throw 'Unexpected ETW fixture configuration'
+    function Invoke-EtwReceiptFixture([switch]$Preheld, [switch]$ExpectInvalid, [switch]$ExpectDenied) {
+        $config = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        if ($config.PathName -cne $etwPath -or $config.StartMode -ne 'Manual' -or
+            $config.StartName -ne 'NT AUTHORITY\LocalService' -or $config.State -ne 'Stopped') {
+            throw 'Unexpected ETW fixture configuration'
+        }
+        $before = [Convert]::ToHexString([IO.File]::ReadAllBytes($receipt))
+        $held = $null
+        try {
+            if ($Preheld) {
+                $held = [IO.File]::Open($receipt, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            }
+            & sc.exe start $name
+            if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture start failed' }
+            $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
+            if (-not ($Preheld -or $ExpectInvalid -or $ExpectDenied)) {
+                Assert-MarkerExclusive $receipt
+            }
+            & sc.exe stop $name
+            if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture stop failed' }
+            $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
+        } finally {
+            if ($null -ne $held) { $held.Dispose() }
+        }
+        $stopped = Get-CimInstance Win32_Service -Filter "Name='$name'"
+        $bytes = [IO.File]::ReadAllBytes($receipt)
+        $after = [Convert]::ToHexString($bytes)
+        if ($Preheld -or $ExpectInvalid -or $ExpectDenied) {
+            $specific = if ($Preheld) { 8 } elseif ($ExpectDenied) { 6 } else { 7 }
+            if ($stopped.ExitCode -ne 1066 -or $stopped.ServiceSpecificExitCode -ne $specific -or $before -cne $after) {
+                throw 'Preheld or invalid ETW receipt did not fail closed'
+            }
+            Write-Output 'Protected ETW receipt rejected unchanged before any trace acquisition.'
+            return
+        }
+        if ($stopped.ExitCode -eq 0 -and $stopped.ServiceSpecificExitCode -eq 0) {
+            $nonce = (Split-Path $stage -Leaf).Substring('TrivzorM0Fixture-'.Length)
+            if ($bytes.Length -ne 32 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 8) -cne 'TRZETW02' -or
+                [Convert]::ToHexString($bytes, 8, 16) -ine $nonce -or
+                [BitConverter]::ToUInt64($bytes, 24) -in @(0, [uint64]::MaxValue)) {
+                throw 'Protected terminal ETW receipt differs from expected generation'
+            }
+            Write-Output 'LocalService empty ETW: actual StartTrace receipt flushed and read back before stop, generation and handle revalidated, absence verified, terminal receipt flushed. No provider enabled.'
+        } elseif ($stopped.ExitCode -eq 1066 -and $stopped.ServiceSpecificExitCode -in @(9,10) -and $before -ceq $after) {
+            Write-Output 'LocalService empty ETW: native access denied, protected receipt unchanged; acquisition unverified.'
+        } else {
+            throw "Unexpected owned ETW outcome: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
+        }
     }
-    & sc.exe start $name
-    if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture start failed' }
-    $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Running, [TimeSpan]::FromSeconds(15))
-    & sc.exe stop $name
-    if ($LASTEXITCODE -ne 0) { throw 'Owned ETW fixture stop failed' }
-    $controller.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(15))
-    $stopped = Get-CimInstance Win32_Service -Filter "Name='$name'"
-    if ($stopped.ExitCode -eq 0 -and $stopped.ServiceSpecificExitCode -eq 0) {
-        Write-Output 'LocalService empty ETW session: preflight absent, own start, exact queried handle and mode, own stop and post-stop absence verified. No provider enabled.'
-    } elseif ($stopped.ExitCode -eq 1066 -and $stopped.ServiceSpecificExitCode -eq 9) {
-        Write-Output 'LocalService empty ETW session: native query access denied; no start attempted.'
-    } elseif ($stopped.ExitCode -eq 1066 -and $stopped.ServiceSpecificExitCode -eq 10) {
-        Write-Output 'LocalService empty ETW session: native StartTrace access denied; no session acquired.'
-    } else {
-        throw "Unexpected owned ETW outcome: $($stopped.ExitCode)/$($stopped.ServiceSpecificExitCode)"
+
+    & sc.exe sidtype $name none
+    if ($LASTEXITCODE -ne 0) { throw 'ETW receipt SID negative-control configuration failed' }
+    Invoke-EtwReceiptFixture -ExpectDenied
+    & sc.exe sidtype $name unrestricted
+    if ($LASTEXITCODE -ne 0) { throw 'ETW receipt service SID configuration failed' }
+    Invoke-EtwReceiptFixture -Preheld
+    [IO.File]::WriteAllBytes($receipt, [byte[]]::new(31))
+    Invoke-EtwReceiptFixture -ExpectInvalid
+    [IO.File]::WriteAllBytes($receipt, [byte[]]::new(32))
+    Invoke-EtwReceiptFixture
+    $terminal = [IO.File]::ReadAllBytes($receipt)
+    if ([Text.Encoding]::ASCII.GetString($terminal, 0, 8) -ceq 'TRZETW02') {
+        Invoke-EtwReceiptFixture -ExpectInvalid
     }
+    if ((Get-Acl -LiteralPath $receipt).Sddl -cne $receiptAcl) { throw 'Protected receipt ACL or owner changed' }
     if ([IO.File]::ReadAllText($marker, [Text.Encoding]::ASCII) -cne "TRIVZOR-OWNERSHIP-2`n") {
         throw 'ETW experiment modified protected marker'
     }
