@@ -699,6 +699,11 @@ mod tests {
         drop(child);
         reader.join().expect("controller receipt reader");
         let cleanup = (|| -> io::Result<Option<Duration>> {
+            if exited.is_err() {
+                return Err(io::Error::other(
+                    "controller exit unconfirmed; no stop authorized",
+                ));
+            }
             let Some(handle) = created else {
                 if query_owned(&FIXTURE_GUID)?.is_some() {
                     return Err(io::Error::other("unverified fixture; no stop authorized"));
