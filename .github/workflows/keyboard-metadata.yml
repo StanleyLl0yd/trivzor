@@ -1,0 +1,25 @@
+name: Keyboard metadata discovery
+on:
+  pull_request:
+    paths:
+      - 'scripts/probe-keyboard-metadata.ps1'
+      - '.github/workflows/keyboard-metadata.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    name: Keyboard metadata (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Static Win32k audit descriptor discovery
+        shell: pwsh
+        run: ./scripts/probe-keyboard-metadata.ps1
