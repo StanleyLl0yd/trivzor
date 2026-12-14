@@ -59,7 +59,7 @@ $live = "^$($kinds): \d+ \| (?:subscription open|not open|unavailable/interrupte
 $probes = @(
     @{ Name = 'health'; Args = 'health'; Patterns = @("^(?:Event Log service|Security channel) \(sample\): $state$", '^(?:Logon|Other Logon/Logoff Events|File Share|Detailed File Share): (?:success enabled; failure not enabled|failure enabled; success not enabled|success and failure enabled|no auditing configured|zero flags; effective policy unknown|unknown flags \(0x[a-f0-9]{8}\)|unavailable \(Win32 -?\d+\)|unknown \(invalid policy response\))$', $privacy, $controller) },
     @{ Name = 'admin-health'; Args = 'admin-health'; Patterns = @("^(?:TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\): $state$", "^Microsoft-Windows-(?:TerminalServices-RemoteConnectionManager|TerminalServices-LocalSessionManager|WinRM|WMI-Activity)/Operational channel \(sample\): $state$") },
-    @{ Name = 'remote-inventory'; Args = 'remote-inventory'; Patterns = @('^IPv[46] TCP (22|445|3389|5985|5986) \((?:SSH|SMB|RDP|WinRM HTTP|WinRM HTTPS)\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$', '^IPv[46]: listener sample unavailable$', '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$', '^IPv[46]: established TCP sample unavailable$', '^(?:AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$', '^Process name sample unavailable\.$', "^Inventory (?:TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\): (?:$state|service name not found \(Win32 1060\))$") },
+    @{ Name = 'remote-inventory'; Args = 'remote-inventory'; Patterns = @('^IPv[46] TCP (22|445|3389|5985|5986) \((?:SSH|SMB|RDP|WinRM HTTP|WinRM HTTPS)\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$', '^IPv[46]: listener sample unavailable$', '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$', '^IPv[46]: established TCP sample unavailable$', '^IPv[46] TCP non-loopback owner recheck \(bounded\): (?:selected=[0-8] live=[0-8] unresolved=[0-8] capped=[01]|unavailable)$', '^(?:AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$', '^Process name sample unavailable\.$', "^Inventory (?:TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\): (?:$state|service name not found \(Win32 1060\))$") },
     @{ Name = 'consent-health'; Args = 'consent-health'; Patterns = @('^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$') },
     @{ Name = 'privacy-health'; Args = 'privacy-health'; Patterns = @($privacy, $controller, '^Privacy event monitoring: inactive\. Screen recording and keyboard interception coverage unknown\.$') },
     @{ Name = 'sessions'; Args = 'sessions'; Patterns = @('^examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$') },
@@ -110,7 +110,7 @@ foreach ($probe in $probes) {
             'admin-health' { 9 }
             'privacy-health' { 4 }
             'consent-health' { 2 }
-            'remote-inventory' { 30 }
+            'remote-inventory' { 32 }
             'sessions-history' { 5 }
             'admin-history' { 3 }
             'snapshot' { 2 }
