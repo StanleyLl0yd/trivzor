@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_FILES, ERROR_SUCCESS, HANDLE,
-    INVALID_HANDLE_VALUE,
+    FILETIME, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_LISTEN, MIB_TCP6ROW_OWNER_PID,
@@ -15,6 +15,10 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
 const PORTS: [(&str, u16); 5] = [
@@ -243,25 +247,145 @@ impl Established {
     }
 }
 
+// A handle pins the process object, not the original TCP row. Only a
+// second sample taken while this exact process is alive can be associated.
+pub(crate) struct ProcessIdentity {
+    handle: HANDLE,
+    pid: u32,
+    created: u64,
+}
+
+impl ProcessIdentity {
+    pub(crate) fn open(pid: u32) -> io::Result<Self> {
+        if pid == 0 || pid == 4 {
+            return Err(io::Error::other("unsupported process identity"));
+        }
+        // SAFETY: limited query and zero-time wait only; no inherited handle.
+        let handle = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid)
+        };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut identity = Self {
+            handle,
+            pid,
+            created: 0,
+        };
+        identity.created = identity.creation_time()?;
+        if !identity.live() {
+            return Err(io::Error::other("process identity unavailable"));
+        }
+        Ok(identity)
+    }
+
+    fn creation_time(&self) -> io::Result<u64> {
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        // SAFETY: owned process query handle, initialized writable outputs.
+        let ok = unsafe {
+            GetProcessTimes(self.handle, &mut created, &mut exited, &mut kernel, &mut user)
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let stamp = (u64::from(created.dwHighDateTime) << 32)
+            | u64::from(created.dwLowDateTime);
+        if stamp == 0 {
+            return Err(io::Error::other("invalid process creation time"));
+        }
+        Ok(stamp)
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        // SAFETY: owned handle with query/synchronize rights; timeout zero.
+        let before = unsafe { WaitForSingleObject(self.handle, 0) };
+        if before != WAIT_TIMEOUT || unsafe { GetProcessId(self.handle) } != self.pid {
+            return false;
+        }
+        self.creation_time().is_ok_and(|stamp| stamp == self.created)
+            && unsafe { WaitForSingleObject(self.handle, 0) } == WAIT_TIMEOUT
+    }
+}
+
+impl Drop for ProcessIdentity {
+    fn drop(&mut self) {
+        // SAFETY: owned non-inheritable process handle, closed exactly once.
+        unsafe { CloseHandle(self.handle) };
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OwnerCheck {
+    selected: usize,
+    verified: usize,
+    capped: bool,
+}
+
+fn recheck_owners(
+    family: u32,
+    pids: &[u32],
+    capped: bool,
+    peer_scope: Scope,
+) -> io::Result<OwnerCheck> {
+    if pids.len() > MAX_OWNERS {
+        return Err(io::Error::other("owner recheck outside bounds"));
+    }
+    let identities: Vec<_> = pids
+        .iter()
+        .filter_map(|&pid| ProcessIdentity::open(pid).ok())
+        .collect();
+    let mut found = [false; MAX_OWNERS];
+    if !identities.is_empty() {
+        visit_table(family, TCP_TABLE_OWNER_PID_CONNECTIONS, |row| {
+            let (state, pid, _, peer) = connection_row(row);
+            if state == MIB_TCP_STATE_ESTAB as u32 && peer == peer_scope {
+                for (index, identity) in identities.iter().enumerate() {
+                    if identity.pid == pid {
+                        found[index] = true;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let verified = identities
+        .iter()
+        .zip(found)
+        .filter(|(identity, seen)| *seen && identity.live())
+        .count();
+    Ok(OwnerCheck {
+        selected: pids.len(),
+        verified,
+        capped,
+    })
+}
+
+fn connection_row(row: TcpRow) -> (u32, u32, u16, Scope) {
+    match row {
+        TcpRow::V4(row) => (
+            row.dwState,
+            row.dwOwningPid,
+            decode_port(row.dwLocalPort),
+            scope_v4(row.dwRemoteAddr.to_ne_bytes()),
+        ),
+        TcpRow::V6(row) => (
+            row.dwState,
+            row.dwOwningPid,
+            decode_port(row.dwLocalPort),
+            scope_v6(row.ucRemoteAddr),
+        ),
+    }
+}
+
 // Select only ESTABLISHED rows. The selector isolates owned ephemeral
 // endpoints in tests; production includes all rows.
 fn established(family: u32, include: impl Fn(u32, u16) -> bool) -> io::Result<Established> {
     let mut counts = Established::default();
     visit_table(family, TCP_TABLE_OWNER_PID_CONNECTIONS, |row| {
-        let (state, pid, port, peer) = match row {
-            TcpRow::V4(row) => (
-                row.dwState,
-                row.dwOwningPid,
-                decode_port(row.dwLocalPort),
-                scope_v4(row.dwRemoteAddr.to_ne_bytes()),
-            ),
-            TcpRow::V6(row) => (
-                row.dwState,
-                row.dwOwningPid,
-                decode_port(row.dwLocalPort),
-                scope_v6(row.ucRemoteAddr),
-            ),
-        };
+        let (state, pid, port, peer) = connection_row(row);
         if state == MIB_TCP_STATE_ESTAB as u32 && include(pid, port) {
             counts.record(peer, pid);
         }
@@ -407,6 +531,7 @@ struct Inventory {
     ipv6: io::Result<Vec<Listener>>,
     connections_v4: io::Result<Established>,
     connections_v6: io::Result<Established>,
+    owner_checks: [Option<OwnerCheck>; 2],
     tools: io::Result<[usize; TOOLS.len()]>,
     services: crate::source_health::InventoryServices,
 }
@@ -414,11 +539,23 @@ struct Inventory {
 impl Inventory {
     fn read() -> Self {
         let ports = PORTS.map(|(_, port)| port);
+        let connections_v4 = established(u32::from(AF_INET), |_, _| true);
+        let connections_v6 = established(u32::from(AF_INET6), |_, _| true);
+        let owner_checks = [
+            (u32::from(AF_INET), &connections_v4),
+            (u32::from(AF_INET6), &connections_v6),
+        ]
+        .map(|(family, sample)| {
+            sample.as_ref().ok().and_then(|sample| {
+                recheck_owners(family, &sample.owners, sample.owner_limit, Scope::Other).ok()
+            })
+        });
         Self {
             ipv4: table(u32::from(AF_INET), &ports),
             ipv6: table(u32::from(AF_INET6), &ports),
-            connections_v4: established(u32::from(AF_INET), |_, _| true),
-            connections_v6: established(u32::from(AF_INET6), |_, _| true),
+            connections_v4,
+            connections_v6,
+            owner_checks,
             tools: processes(),
             services: crate::source_health::inventory_services(),
         }
@@ -429,8 +566,36 @@ impl Inventory {
             || self.ipv6.is_err()
             || self.connections_v4.is_err()
             || self.connections_v6.is_err()
+            || self.owner_checks.iter().any(Option::is_none)
             || self.tools.is_err()
             || self.services.incomplete()
+    }
+
+    fn owner_check_display(&self) -> String {
+        let mut text = String::new();
+        for (family, sample) in ["IPv4", "IPv6"].into_iter().zip(&self.owner_checks) {
+            let label = crate::tr!(
+                "TCP non-loopback owner recheck (bounded)",
+                "Повторная проверка владельцев TCP вне loopback (ограниченная)"
+            );
+            if let Some(sample) = sample {
+                let _ = write!(
+                    text,
+                    "{family} {label}: selected={} live={} unresolved={} capped={}\r\n",
+                    sample.selected,
+                    sample.verified,
+                    sample.selected - sample.verified,
+                    usize::from(sample.capped)
+                );
+            } else {
+                let _ = write!(
+                    text,
+                    "{family} {label}: {}\r\n",
+                    crate::tr!("unavailable", "недоступна")
+                );
+            }
+        }
+        text
     }
 
     fn overview(&self) -> String {
@@ -498,6 +663,7 @@ impl Inventory {
                 crate::tr!("non-loopback peers", "узлов вне loopback")
             );
         }
+        text.push_str(&self.owner_check_display());
         let names = match &self.tools {
             Ok(counts) => {
                 let names = TOOLS
@@ -602,6 +768,11 @@ impl Inventory {
                 );
             }
         }
+        text.push_str(&self.owner_check_display());
+        text.push_str(crate::tr!(
+            "Live owners are associated with the second sample only; not the same socket or a remote session.\r\n",
+            "Живые владельцы связаны только с повторной выборкой; не доказательство того же сокета или удалённого сеанса.\r\n"
+        ));
         if let Ok(counts) = &self.tools {
             for ((name, _), count) in TOOLS.into_iter().zip(counts) {
                 let _ = write!(
@@ -712,6 +883,12 @@ mod tests {
             assert_eq!(counts.total(), 2);
             assert_eq!(counts.unknown_owner, 0);
             assert!(counts.owners.is_empty());
+            let check = recheck_owners(family, &[pid], false, Scope::Loopback)
+                .expect("owned process identity recheck");
+            assert_eq!((check.selected, check.verified), (1, 1));
+            let unknown = recheck_owners(family, &[0, 4], true, Scope::Loopback)
+                .expect("unsupported identity candidates");
+            assert_eq!((unknown.selected, unknown.verified, unknown.capped), (2, 0, true));
             drop(client);
             drop(server);
             let deadline = Instant::now() + Duration::from_secs(2);

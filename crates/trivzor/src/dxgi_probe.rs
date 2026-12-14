@@ -436,6 +436,7 @@ fn wait_tcp_pair(
 
 struct TcpFixture {
     child: FixtureChild,
+    identity: crate::inventory::ProcessIdentity,
     listener: TcpListener,
     input: ChildStdin,
     receive: mpsc::Receiver<io::Result<u8>>,
@@ -457,6 +458,7 @@ impl TcpFixture {
             .stderr(Stdio::piped())
             .spawn()?;
         let mut child = FixtureChild(child);
+        let identity = crate::inventory::ProcessIdentity::open(child.0.id())?;
         let input = child
             .0
             .stdin
@@ -475,6 +477,7 @@ impl TcpFixture {
         })?;
         Ok(Self {
             child,
+            identity,
             listener,
             input,
             receive,
@@ -497,8 +500,8 @@ impl TcpFixture {
     fn verify(&mut self) -> io::Result<()> {
         let (parent, peer) = self.ports()?;
         wait_tcp_pair(self.child.0.id(), parent, peer, [1, 1])?;
-        if self.child.0.try_wait()?.is_some() {
-            return Err(io::Error::other("fixture exited before revalidation"));
+        if self.child.0.try_wait()?.is_some() || !self.identity.live() {
+            return Err(io::Error::other("fixture identity failed revalidation"));
         }
         Ok(())
     }
@@ -536,6 +539,9 @@ impl TcpFixture {
         let (parent, peer) = self.ports()?;
         self.input.write_all(&[3])?;
         wait_fixture_child(&mut self.child)?;
+        if self.identity.live() {
+            return Err(io::Error::other("exited fixture identity still live"));
+        }
         drop(self.connection.take());
         wait_tcp_pair(self.child.0.id(), parent, peer, [0, 0])?;
         self.join_reader()

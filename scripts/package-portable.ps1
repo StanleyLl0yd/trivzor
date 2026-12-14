@@ -186,6 +186,423 @@ try {
         @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
         @($inventory | Where-Object { $_ -cmatch '^(AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$' }).Count -ne 7 -or
         @($inventory | Where-Object { $_ -cmatch '^Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11 -or
+        @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP non-loopback owner recheck \(bounded\): (?:selected=[0-8] live=[0-8] unresolved=[0-8] capped=[01]|unavailable) \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        $inventory -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
+        throw 'Packaged remote inventory aggregate contract failed'
+    }
+    Write-Output 'Extracted CLI: local listener, established endpoint and name-match inventory; no remote reachability or session claim.'
+    $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyHealth.Count -ne 4 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1 -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI frame manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+        throw 'Packaged read-only DXGI metadata health failed'
+    }
+    if (@($privacyHealth | Where-Object { $_ -cmatch '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 1) { throw 'Packaged ETW controller identity missing' }
+    $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 4 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+        throw 'Packaged Russian privacy health presentation failed'
+    }
+    if (@($privacyRu | Where-Object { $_ -cmatch '^Стандартный признак прав контроллера ETW: (?:присутствует|отсутствует|неизвестно)\. Разрешения не проверены\.$' }).Count -ne 1) { throw 'Packaged Russian ETW controller identity missing' }
+    $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
+    if ($inactive.ExitCode -ne 1) { throw 'Packaged CLI unexpectedly accepts hosted experimental command' }
+    Write-Output 'Extracted CLI: bilingual read-only DXGI manifest health; tracing command excluded.'
+    & $unpackedCli --lang=en sessions-history
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
+    & $unpackedCli --lang=en sessions-watch 1
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services subscription smoke failed' }
+    $adminHistory = @(& $unpackedCli --lang=ru admin-history)
+    if ($LASTEXITCODE -ne 0 -or -not ($adminHistory -match '^Записи WinRM / WMI')) { throw 'Packaged WinRM / WMI history smoke failed' }
+    $adminLive = @(& $unpackedCli --lang=en admin-watch 1)
+    if ($LASTEXITCODE -ne 0 -or @($adminLive | Where-Object { $_ -match '^.+ \((6|91|5858)\): \d+ \| subscription open$' }).Count -ne 3) { throw 'Packaged WinRM / WMI future-only smoke failed' }
+    Write-Output 'Extracted CLI: WinRM / WMI bounded history and future-only subscriptions.'
+    & $unpackedCli --lang=en smb-sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged SMB server session sample smoke failed' }
+    & $unpackedCli sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
+    & $unpackedCli snapshot --counts-only
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
+    $clientReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1'))
+    foreach ($name in @('health','admin-health','privacy-health','sessions','smb-sessions','sessions-history','admin-history','snapshot','security-watch','sessions-watch','admin-watch')) {
+        if (@($clientReport | Where-Object { $_ -ceq "probe=$name result=completed exit=0" }).Count -ne 1) {
+            throw "Packaged client check incomplete: $name"
+        }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=consent-health result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  (camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2) {
+        throw 'Packaged client check missing ConsentStore aggregate rows'
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=remote-inventory result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP non-loopback owner recheck \(bounded\): (?:selected=[0-8] live=[0-8] unresolved=[0-8] capped=[01]|unavailable) \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^  IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
+        throw 'Packaged client check missing remote inventory aggregate rows'
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 2) { throw 'Client check missing controller identity aggregates' }
+    foreach ($expectedRow in @(
+        "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
+        'package_metadata_hashes=matched; publisher authenticity not established',
+        '  Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.'
+    )) {
+        if ($clientReport -cnotcontains $expectedRow) { throw 'Client check missing expected provenance or limitation' }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\):' }).Count -ne 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Microsoft-Windows-.+ channel \(sample\):' }).Count -ne 4 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): (?:[0-7]|8\+)$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
+        throw 'Client check missing expected aggregate rows'
+    }
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore and remote inventory aggregate contracts, provenance and coverage limitations verified.'
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrivzorIconGate {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ExtractIconExW(string path, int index, IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint ExtractIconExW(string path, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
+    public static bool HasIconResource(string path, int id) {
+        IntPtr icon = IntPtr.Zero;
+        try {
+            return ExtractIconExW(path, -id, IntPtr.Zero, out icon, 1) == 1 && icon != IntPtr.Zero;
+        } finally {
+            if (icon != IntPtr.Zero) DestroyIcon(icon);
+        }
+    }
+    [DllImport("user32.dll", ExactSpelling = true)]
+    public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    public static extern ushort GetUserDefaultUILanguage();
+}
+'@
+    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
+        throw 'Packaged executable does not contain exactly two icon groups'
+    }
+    foreach ($binary in @($unpackedExe, $unpackedCli)) {
+        if (-not [TrivzorIconGate]::HasIconResource($binary, 101) -or
+            -not [TrivzorIconGate]::HasIconResource($binary, 102)) {
+            throw 'Cannot extract primary or degraded tray resource by ID'
+        }
+    }
+    Write-Output 'Extracted GUI and CLI: primary and degraded tray icon resources verified.'
+    # Launch the exact extracted GUI executable, verify its own visible
+    # native window, then request ordinary close and require exit code zero.
+    # This is a disposable CI process; forced cleanup is a failure, not PASS.
+    $englishTitle = 'Trivzor | Activity and coverage (M0)'
+    $russianTitle = 'Trivzor | Активность и покрытие (M0)'
+    $defaultTitle = if (([TrivzorIconGate]::GetUserDefaultUILanguage() -band 0x3ff) -eq 0x19) { $russianTitle } else { $englishTitle }
+    foreach ($case in @(
+        @{ Argument = $null; Title = $defaultTitle },
+        @{ Argument = '--lang=ru'; Title = $russianTitle }
+    )) {
+        $launch = @{ FilePath = $unpackedExe; WorkingDirectory = $unpack; PassThru = $true }
+        if ($case.Argument) { $launch.ArgumentList = @($case.Argument) }
+        $process = Start-Process @launch
+        try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            $ready = $false
+            while ($deadline.Elapsed.TotalSeconds -lt 15) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
+                    $process.MainWindowTitle -eq $case.Title) {
+                    $ready = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+            if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
+                [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
+                throw 'Packaged window lacks native large or small icon'
+            }
+            Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
+            if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
+            if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
+            if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
+            Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
+        } finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
+            }
+            $process.Dispose()
+        }
+    }
+    Write-Output 'Extracted GUI: Windows UI-language default and explicit Russian launch verified.'
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
+    Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
+} finally {
+    Pop-Location
+}
+ }).Count -ne 2 -or
+        @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        $inventory -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
+        throw 'Packaged remote inventory aggregate contract failed'
+    }
+    Write-Output 'Extracted CLI: local listener, established endpoint and name-match inventory; no remote reachability or session claim.'
+    $privacyHealth = @(& $unpackedCli --lang=en privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyHealth.Count -ne 4 -or $privacyHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.' -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI lifecycle manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1 -or @($privacyHealth | Where-Object { $_ -cmatch '^DXGI frame manifest: available \(2 descriptors; keyword 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+        throw 'Packaged read-only DXGI metadata health failed'
+    }
+    if (@($privacyHealth | Where-Object { $_ -cmatch '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 1) { throw 'Packaged ETW controller identity missing' }
+    $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
+    if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 4 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
+        throw 'Packaged Russian privacy health presentation failed'
+    }
+    if (@($privacyRu | Where-Object { $_ -cmatch '^Стандартный признак прав контроллера ETW: (?:присутствует|отсутствует|неизвестно)\. Разрешения не проверены\.$' }).Count -ne 1) { throw 'Packaged Russian ETW controller identity missing' }
+    $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
+    if ($inactive.ExitCode -ne 1) { throw 'Packaged CLI unexpectedly accepts hosted experimental command' }
+    Write-Output 'Extracted CLI: bilingual read-only DXGI manifest health; tracing command excluded.'
+    & $unpackedCli --lang=en sessions-history
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services history smoke failed' }
+    & $unpackedCli --lang=en sessions-watch 1
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Terminal Services subscription smoke failed' }
+    $adminHistory = @(& $unpackedCli --lang=ru admin-history)
+    if ($LASTEXITCODE -ne 0 -or -not ($adminHistory -match '^Записи WinRM / WMI')) { throw 'Packaged WinRM / WMI history smoke failed' }
+    $adminLive = @(& $unpackedCli --lang=en admin-watch 1)
+    if ($LASTEXITCODE -ne 0 -or @($adminLive | Where-Object { $_ -match '^.+ \((6|91|5858)\): \d+ \| subscription open$' }).Count -ne 3) { throw 'Packaged WinRM / WMI future-only smoke failed' }
+    Write-Output 'Extracted CLI: WinRM / WMI bounded history and future-only subscriptions.'
+    & $unpackedCli --lang=en smb-sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged SMB server session sample smoke failed' }
+    & $unpackedCli sessions
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
+    & $unpackedCli snapshot --counts-only
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
+    $clientReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1'))
+    foreach ($name in @('health','admin-health','privacy-health','sessions','smb-sessions','sessions-history','admin-history','snapshot','security-watch','sessions-watch','admin-watch')) {
+        if (@($clientReport | Where-Object { $_ -ceq "probe=$name result=completed exit=0" }).Count -ne 1) {
+            throw "Packaged client check incomplete: $name"
+        }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=consent-health result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  (camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$' }).Count -ne 2) {
+        throw 'Packaged client check missing ConsentStore aggregate rows'
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^probe=remote-inventory result=(completed|incomplete) exit=[01]$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP (22|445|3389|5985|5986) \(.+\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$' }).Count -lt 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^  IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
+        throw 'Packaged client check missing remote inventory aggregate rows'
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 2) { throw 'Client check missing controller identity aggregates' }
+    foreach ($expectedRow in @(
+        "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
+        'package_metadata_hashes=matched; publisher authenticity not established',
+        '  Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.'
+    )) {
+        if ($clientReport -cnotcontains $expectedRow) { throw 'Client check missing expected provenance or limitation' }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\):' }).Count -ne 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Microsoft-Windows-.+ channel \(sample\):' }).Count -ne 4 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): (?:[0-7]|8\+)$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
+        throw 'Client check missing expected aggregate rows'
+    }
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore and remote inventory aggregate contracts, provenance and coverage limitations verified.'
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrivzorIconGate {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ExtractIconExW(string path, int index, IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint ExtractIconExW(string path, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
+    public static bool HasIconResource(string path, int id) {
+        IntPtr icon = IntPtr.Zero;
+        try {
+            return ExtractIconExW(path, -id, IntPtr.Zero, out icon, 1) == 1 && icon != IntPtr.Zero;
+        } finally {
+            if (icon != IntPtr.Zero) DestroyIcon(icon);
+        }
+    }
+    [DllImport("user32.dll", ExactSpelling = true)]
+    public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    public static extern ushort GetUserDefaultUILanguage();
+}
+'@
+    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
+        throw 'Packaged executable does not contain exactly two icon groups'
+    }
+    foreach ($binary in @($unpackedExe, $unpackedCli)) {
+        if (-not [TrivzorIconGate]::HasIconResource($binary, 101) -or
+            -not [TrivzorIconGate]::HasIconResource($binary, 102)) {
+            throw 'Cannot extract primary or degraded tray resource by ID'
+        }
+    }
+    Write-Output 'Extracted GUI and CLI: primary and degraded tray icon resources verified.'
+    # Launch the exact extracted GUI executable, verify its own visible
+    # native window, then request ordinary close and require exit code zero.
+    # This is a disposable CI process; forced cleanup is a failure, not PASS.
+    $englishTitle = 'Trivzor | Activity and coverage (M0)'
+    $russianTitle = 'Trivzor | Активность и покрытие (M0)'
+    $defaultTitle = if (([TrivzorIconGate]::GetUserDefaultUILanguage() -band 0x3ff) -eq 0x19) { $russianTitle } else { $englishTitle }
+    foreach ($case in @(
+        @{ Argument = $null; Title = $defaultTitle },
+        @{ Argument = '--lang=ru'; Title = $russianTitle }
+    )) {
+        $launch = @{ FilePath = $unpackedExe; WorkingDirectory = $unpack; PassThru = $true }
+        if ($case.Argument) { $launch.ArgumentList = @($case.Argument) }
+        $process = Start-Process @launch
+        try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            $ready = $false
+            while ($deadline.Elapsed.TotalSeconds -lt 15) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
+                    $process.MainWindowTitle -eq $case.Title) {
+                    $ready = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+            if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
+                [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
+                throw 'Packaged window lacks native large or small icon'
+            }
+            Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
+            if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
+            if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
+            if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
+            Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
+        } finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
+            }
+            $process.Dispose()
+        }
+    }
+    Write-Output 'Extracted GUI: Windows UI-language default and explicit Russian launch verified.'
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
+    Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
+} finally {
+    Pop-Location
+}
+ }).Count -ne 2 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^  IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Inventory (TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\):' }).Count -ne 11) {
+        throw 'Packaged client check missing remote inventory aggregate rows'
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 2) { throw 'Client check missing controller identity aggregates' }
+    foreach ($expectedRow in @(
+        "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
+        'package_metadata_hashes=matched; publisher authenticity not established',
+        '  Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.'
+    )) {
+        if ($clientReport -cnotcontains $expectedRow) { throw 'Client check missing expected provenance or limitation' }
+    }
+    if (@($clientReport | Where-Object { $_ -cmatch '^  (TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\):' }).Count -ne 5 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Microsoft-Windows-.+ channel \(sample\):' }).Count -ne 4 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): \d+ \| subscription open$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  .+ \((6|91|5858|1149|21|23|24|25)\): (?:[0-7]|8\+)$' }).Count -ne 8 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
+        throw 'Client check missing expected aggregate rows'
+    }
+    Write-Output 'Extracted client check: eleven completed existing probes plus ConsentStore and remote inventory aggregate contracts, provenance and coverage limitations verified.'
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TrivzorIconGate {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ExtractIconExW(string path, int index, IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint ExtractIconExW(string path, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool DestroyIcon(IntPtr icon);
+    public static bool HasIconResource(string path, int id) {
+        IntPtr icon = IntPtr.Zero;
+        try {
+            return ExtractIconExW(path, -id, IntPtr.Zero, out icon, 1) == 1 && icon != IntPtr.Zero;
+        } finally {
+            if (icon != IntPtr.Zero) DestroyIcon(icon);
+        }
+    }
+    [DllImport("user32.dll", ExactSpelling = true)]
+    public static extern UIntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    public static extern ushort GetUserDefaultUILanguage();
+}
+'@
+    if ([TrivzorIconGate]::ExtractIconExW($unpackedExe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 2) {
+        throw 'Packaged executable does not contain exactly two icon groups'
+    }
+    foreach ($binary in @($unpackedExe, $unpackedCli)) {
+        if (-not [TrivzorIconGate]::HasIconResource($binary, 101) -or
+            -not [TrivzorIconGate]::HasIconResource($binary, 102)) {
+            throw 'Cannot extract primary or degraded tray resource by ID'
+        }
+    }
+    Write-Output 'Extracted GUI and CLI: primary and degraded tray icon resources verified.'
+    # Launch the exact extracted GUI executable, verify its own visible
+    # native window, then request ordinary close and require exit code zero.
+    # This is a disposable CI process; forced cleanup is a failure, not PASS.
+    $englishTitle = 'Trivzor | Activity and coverage (M0)'
+    $russianTitle = 'Trivzor | Активность и покрытие (M0)'
+    $defaultTitle = if (([TrivzorIconGate]::GetUserDefaultUILanguage() -band 0x3ff) -eq 0x19) { $russianTitle } else { $englishTitle }
+    foreach ($case in @(
+        @{ Argument = $null; Title = $defaultTitle },
+        @{ Argument = '--lang=ru'; Title = $russianTitle }
+    )) {
+        $launch = @{ FilePath = $unpackedExe; WorkingDirectory = $unpack; PassThru = $true }
+        if ($case.Argument) { $launch.ArgumentList = @($case.Argument) }
+        $process = Start-Process @launch
+        try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            $ready = $false
+            while ($deadline.Elapsed.TotalSeconds -lt 15) {
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Packaged GUI exited before launch acceptance' }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero -and
+                    $process.MainWindowTitle -eq $case.Title) {
+                    $ready = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (-not $ready) { throw 'Packaged native GUI window not observed on hosted desktop' }
+            if ([TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -14).ToUInt64() -eq 0 -or
+                [TrivzorIconGate]::GetClassLongPtrW($process.MainWindowHandle, -34).ToUInt64() -eq 0) {
+                throw 'Packaged window lacks native large or small icon'
+            }
+            Write-Output 'Extracted GUI: both embedded icon groups and native class icons verified.'
+            if (-not $process.CloseMainWindow()) { throw 'Packaged GUI rejected normal close request' }
+            if (-not $process.WaitForExit(10000)) { throw 'Packaged GUI did not exit after normal close' }
+            if ($process.ExitCode -ne 0) { throw 'Packaged GUI returned a nonzero exit code' }
+            Write-Output 'Extracted release-mode executable: native window observed; normal close exit 0.'
+        } finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                if (-not $process.WaitForExit(5000)) { throw 'Failed to clean up owned CI test process' }
+            }
+            $process.Dispose()
+        }
+    }
+    Write-Output 'Extracted GUI: Windows UI-language default and explicit Russian launch verified.'
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $zipName" | Set-Content -LiteralPath (Join-Path $output.FullName 'SHA256SUMS.txt') -Encoding utf8
+    Write-Output "CI package verified: $zipName SHA256=$hash, checkout=$head, tree=$tree, unsigned"
+} finally {
+    Pop-Location
+}
+ }).Count -ne 2 -or
         @($inventory | Where-Object { $_ -cmatch '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$' -or $_ -cmatch '^IPv[46]: established TCP sample unavailable$' }).Count -ne 2 -or
         $inventory -cnotcontains 'Sampled TCP listeners, established endpoints and name/service hints. Publisher unverified. No proof of remote control, network reachability, installation completeness or active remote sessions.') {
         throw 'Packaged remote inventory aggregate contract failed'
