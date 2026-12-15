@@ -70,6 +70,13 @@ fn no_foreground() -> io::Result<()> {
     Ok(())
 }
 
+fn report_error(stage: &str, error: &io::Error) {
+    println!(
+        "Win32k fixture stage {stage}: failed; Win32={:?}",
+        error.raw_os_error()
+    );
+}
+
 fn registrations() -> io::Result<Vec<RAWINPUTDEVICE>> {
     let mut devices = vec![RAWINPUTDEVICE::default(); 4];
     let mut count = devices.len() as u32;
@@ -79,7 +86,9 @@ fn registrations() -> io::Result<Vec<RAWINPUTDEVICE>> {
     // even for an empty registration set. Never read device input.
     let result = unsafe { GetRegisteredRawInputDevices(devices.as_mut_ptr(), &mut count, size) };
     if result == u32::MAX {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        report_error("GetRegisteredRawInputDevices", &error);
+        return Err(error);
     }
     if result as usize > devices.len() || count as usize > devices.len() {
         return Err(io::Error::other(
@@ -110,8 +119,11 @@ impl Registration {
         // SAFETY: dedicated test process only; foreground-only, no target
         // window, no background sink, no input message pump or data read.
         if unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            report_error("RegisterRawInputDevices foreground", &error);
+            return Err(error);
         }
+        println!("Win32k fixture stage foreground registration API: succeeded.");
         let owned = Self {
             usage,
             active: true,
@@ -143,7 +155,9 @@ impl Registration {
             if unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) }
                 == 0
             {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                report_error("RegisterRawInputDevices removal", &error);
+                return Err(error);
             }
             self.active = false;
         }
@@ -169,8 +183,9 @@ fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 2]> {
         0x400,
         Some(record),
         action,
-    )?;
-    outcome?;
+    )
+    .inspect_err(|error| report_error("ETW session/consumer", error))?;
+    outcome.inspect_err(|error| report_error("ETW enable or action", error))?;
     let counts = [
         CONTROL.load(Ordering::Relaxed),
         REGISTRATION.load(Ordering::Relaxed),
@@ -210,9 +225,12 @@ fn controlled_foreground_registration() {
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
         // Hold the owned registration through the stop/flush boundary,
         // then remove it outside the observed interval.
+        println!("Win32k fixture scenario: foreground {label} registration.");
         let mut owned = None;
         let result = sample(|| {
+            println!("Win32k fixture stage ETW enabled: action entered.");
             owned = Some(Registration::open(usage)?);
+            println!("Win32k fixture stage registration metadata: verified.");
             Ok(())
         });
         if let Some(mut registration) = owned {
