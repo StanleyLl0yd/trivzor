@@ -152,8 +152,37 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
             "native visual fixture blank or palette incomplete: {counts:?}"
         )));
     }
+    // Inspect each actual rendered native button, not just page-wide colors.
+    for id in theme_button_ids() {
+        let mut button = RECT::default();
+        // SAFETY: geometry of own fixture child only.
+        if unsafe { GetWindowRect(GetDlgItem(window.top, id), &mut button) } == 0 {
+            return Err(io::Error::other("visual fixture button geometry unavailable"));
+        }
+        let left = button.left - rect.left;
+        let right = button.right - rect.left;
+        let top = button.top - rect.top;
+        let bottom = button.bottom - rect.top;
+        if left < 0 || top < 0 || right > width || bottom > height || left >= right || top >= bottom {
+            return Err(io::Error::other("visual fixture button outside window"));
+        }
+        let mut panel = 0;
+        for y in top..bottom {
+            for x in left..right {
+                let offset = (y as usize * width as usize + x as usize) * 4;
+                let pixel = &pixels[offset..offset + 4];
+                if rgb(pixel[2] as u32, pixel[1] as u32, pixel[0] as u32) == palette.panel {
+                    panel += 1;
+                }
+            }
+        }
+        let area = (right - left) * (bottom - top);
+        if panel < area / 2 {
+            return Err(io::Error::other("native visual button palette incomplete"));
+        }
+    }
     bmp(path, width, height, pixels)?;
-    println!("Native own-window render: {width}x{height}; palette present; synthetic data only");
+    println!("Native own-window render: {width}x{height}; palette and native button surfaces present; synthetic data only");
     Ok(())
 }
 
