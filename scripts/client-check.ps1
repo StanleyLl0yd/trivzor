@@ -1,6 +1,74 @@
 # Read-only portable client acceptance. No automatic elevation or remote actions.
+param([switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Test-AggregateShape {
+    param([string]$ProbeName, [string[]]$Rows, [int]$RequiredRows)
+    $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $fixedRows = 0
+    foreach ($line in $Rows) {
+        $optional = $false
+        if ($ProbeName -ceq 'snapshot') {
+            if ($line.StartsWith('examined=', [StringComparison]::Ordinal)) {
+                $key = 'examined'
+            } elseif ($line.StartsWith('ignored=', [StringComparison]::Ordinal)) {
+                $key = 'ignored'
+            } else {
+                $countIndex = $line.LastIndexOf(' count=', [StringComparison]::Ordinal)
+                if ($countIndex -lt 0) { return $false }
+                $key = $line.Substring(0, $countIndex)
+                $optional = $true
+            }
+        } elseif ($ProbeName -ceq 'remote-inventory' -and
+            ($line -cmatch '^IPv[46]: (?:listener|established TCP) sample unavailable$' -or
+                $line -ceq 'Process name sample unavailable.')) {
+            return $false
+        } elseif ($line.Contains(': ')) {
+            $key = $line.Substring(0, $line.IndexOf(': ', [StringComparison]::Ordinal))
+        } else {
+            $key = $ProbeName
+        }
+        if (-not $keys.Add($key)) { return $false }
+        if (-not $optional) { $fixedRows++ }
+    }
+    if ($ProbeName -ceq 'snapshot' -and
+        (-not $keys.Contains('examined') -or -not $keys.Contains('ignored'))) { return $false }
+    return ($fixedRows -eq $RequiredRows)
+}
+
+if ($SelfTest) {
+    # Synthetic allowlisted rows only; no package access or diagnostic launches.
+    $camera = 'camera: state=sampled open_records=0 ended_records=1 invalid=0'
+    $microphone = 'microphone: state=missing open_records=0 ended_records=0 invalid=0'
+    if (-not (Test-AggregateShape 'consent-health' @($camera, $microphone) 2)) {
+        throw 'Aggregate self-test: valid distinct identities rejected'
+    }
+    if (Test-AggregateShape 'consent-health' @($camera, $camera.Replace('ended_records=1', 'ended_records=2')) 2) {
+        throw 'Aggregate self-test: duplicate identity accepted'
+    }
+    if (Test-AggregateShape 'consent-health' @($camera, $microphone, $camera) 2) {
+        throw 'Aggregate self-test: extra duplicate accepted'
+    }
+    $summary = 'examined=2 observations=0 rejected=1 limit=128'
+    $reason = 'rejected event=4625 version=0 reason=invalid count=1'
+    if (-not (Test-AggregateShape 'snapshot' @($summary, 'ignored=1', $reason) 2)) {
+        throw 'Aggregate self-test: valid optional rejection row rejected'
+    }
+    if (Test-AggregateShape 'snapshot' @($summary, $reason) 2) {
+        throw 'Aggregate self-test: missing summary accepted'
+    }
+    if (Test-AggregateShape 'snapshot' @($summary, 'ignored=1', $reason, $reason.Replace('count=1', 'count=2')) 2) {
+        throw 'Aggregate self-test: duplicate rejection identity accepted'
+    }
+    if (Test-AggregateShape 'remote-inventory' @('IPv4: listener sample unavailable') 1) {
+        throw 'Aggregate self-test: unavailable inventory accepted'
+    }
+    if (Test-AggregateShape 'sessions' @() 1) { throw 'Aggregate self-test: empty report accepted' }
+    Write-Output 'Client aggregate report self-test passed.'
+    return
+}
+
 $build = Join-Path $PSScriptRoot 'BUILD.txt'
 $gui = Join-Path $PSScriptRoot 'trivzor.exe'
 $cli = Join-Path $PSScriptRoot 'trivzor-cli.exe'
@@ -119,7 +187,7 @@ foreach ($probe in $probes) {
             'admin-watch' { 3 }
             default { 1 }
         }
-        $result = if ($process.ExitCode -eq 0 -and $rows.Count -ge $minimumRows) { 'completed' } else { 'incomplete' }
+        $result = if ($process.ExitCode -eq 0 -and (Test-AggregateShape $probe.Name $rows $minimumRows)) { 'completed' } else { 'incomplete' }
         Write-Output "probe=$($probe.Name) result=$result exit=$($process.ExitCode)"
         foreach ($row in $rows) { Write-Output "  $row" }
     } catch {
