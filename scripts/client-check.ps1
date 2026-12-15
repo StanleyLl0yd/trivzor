@@ -52,16 +52,17 @@ Write-Output "admin_group_enabled=$admin"
 
 $state = '(?:running|stopped|start pending|stop pending|paused|pause pending|continue pending|enabled|disabled|not installed \(Win32 1060\)|not found \(Win32 15007\)|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown state \(\d+\))'
 $privacy = '^DXGI (?:lifecycle|frame) manifest: (?:available \(2 descriptors; keyword 0x[a-f0-9]{16}\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
+$registration = '^Win32k registration header metadata: (?:available \(2 descriptors; keyword 0x0000000000000400\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
 $controller = '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$'
 $kinds = '(?:RCM authentication record \(1149\)|LSM session (?:logon record \(21\)|logoff record \(23\)|disconnect record \(24\)|reconnect record \(25\))|WinRM client session creation record \(6\)|WinRM server shell creation record \(91\)|WMI operation error record \(5858\))'
 $history = "^$($kinds): (?:[0-7]|8\+|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown \(sample deadline\))$"
 $live = "^$($kinds): \d+ \| (?:subscription open|not open|unavailable/interrupted(?: \(Win32 \d+\))?; reopen app)$"
 $probes = @(
-    @{ Name = 'health'; Args = 'health'; Patterns = @("^(?:Event Log service|Security channel) \(sample\): $state$", '^(?:Logon|Other Logon/Logoff Events|File Share|Detailed File Share): (?:success enabled; failure not enabled|failure enabled; success not enabled|success and failure enabled|no auditing configured|zero flags; effective policy unknown|unknown flags \(0x[a-f0-9]{8}\)|unavailable \(Win32 -?\d+\)|unknown \(invalid policy response\))$', $privacy, $controller) },
+    @{ Name = 'health'; Args = 'health'; Patterns = @("^(?:Event Log service|Security channel) \(sample\): $state$", '^(?:Logon|Other Logon/Logoff Events|File Share|Detailed File Share): (?:success enabled; failure not enabled|failure enabled; success not enabled|success and failure enabled|no auditing configured|zero flags; effective policy unknown|unknown flags \(0x[a-f0-9]{8}\)|unavailable \(Win32 -?\d+\)|unknown \(invalid policy response\))$', $privacy, $registration, $controller) },
     @{ Name = 'admin-health'; Args = 'admin-health'; Patterns = @("^(?:TermService|LanmanServer|RemoteRegistry|WinRM|Winmgmt) service \(sample\): $state$", "^Microsoft-Windows-(?:TerminalServices-RemoteConnectionManager|TerminalServices-LocalSessionManager|WinRM|WMI-Activity)/Operational channel \(sample\): $state$") },
     @{ Name = 'remote-inventory'; Args = 'remote-inventory'; Patterns = @('^IPv[46] TCP (22|445|3389|5985|5986) \((?:SSH|SMB|RDP|WinRM HTTP|WinRM HTTPS)\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$', '^IPv[46]: listener sample unavailable$', '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$', '^IPv[46]: established TCP sample unavailable$', '^IPv[46] TCP non-loopback owner recheck \(bounded\): (?:selected=[0-8] live=[0-8] unresolved=[0-8] capped=[01]|unavailable)$', '^(?:AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$', '^Process name sample unavailable\.$', "^Inventory (?:TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\): (?:$state|service name not found \(Win32 1060\))$") },
     @{ Name = 'consent-health'; Args = 'consent-health'; Patterns = @('^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$') },
-    @{ Name = 'privacy-health'; Args = 'privacy-health'; Patterns = @($privacy, $controller, '^Privacy event monitoring: inactive\. Screen recording and keyboard interception coverage unknown\.$') },
+    @{ Name = 'privacy-health'; Args = 'privacy-health'; Patterns = @($privacy, $registration, $controller, '^Privacy event monitoring: inactive\. Screen recording and keyboard interception coverage unknown\.$') },
     @{ Name = 'sessions'; Args = 'sessions'; Patterns = @('^examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$') },
     @{ Name = 'smb-sessions'; Args = 'smb-sessions'; Patterns = @('^SMB server session entries \(sampled state\): (?:\d+|at least \d+ \(partial; more entries may exist\))$') },
     @{ Name = 'sessions-history'; Args = 'sessions-history'; Patterns = @($history) },
@@ -106,9 +107,9 @@ foreach ($probe in $probes) {
             }
         }
         $minimumRows = switch ($probe.Name) {
-            'health' { 9 }
+            'health' { 10 }
             'admin-health' { 9 }
-            'privacy-health' { 4 }
+            'privacy-health' { 5 }
             'consent-health' { 2 }
             'remote-inventory' { 32 }
             'sessions-history' { 5 }
