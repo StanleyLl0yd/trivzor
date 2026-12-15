@@ -425,7 +425,11 @@ mod tests {
         assert!(display.contains("Win32k registration header metadata: missing"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
         assert!(health.display().contains("Манифест кадров DXGI: доступен"));
-        assert!(health.display().contains("Манифест заголовков регистрации Win32k: отсутствует"));
+        assert!(
+            health
+                .display()
+                .contains("Манифест заголовков регистрации Win32k: отсутствует")
+        );
         assert!(health.display().contains("не активен"));
         crate::localization::initialize(Some(crate::localization::Language::English));
         assert!(
@@ -455,10 +459,22 @@ mod tests {
         assert!(registration_pair([Ok(control)]).is_err());
         assert!(registration_pair([Ok(control), Ok(control), Ok(registration)]).is_err());
         for invalid in [
-            EVENT_DESCRIPTOR { Version: 1, ..registration },
-            EVENT_DESCRIPTOR { Level: 5, ..registration },
-            EVENT_DESCRIPTOR { Opcode: 1, ..registration },
-            EVENT_DESCRIPTOR { Keyword: 0x800, ..registration },
+            EVENT_DESCRIPTOR {
+                Version: 1,
+                ..registration
+            },
+            EVENT_DESCRIPTOR {
+                Level: 5,
+                ..registration
+            },
+            EVENT_DESCRIPTOR {
+                Opcode: 1,
+                ..registration
+            },
+            EVENT_DESCRIPTOR {
+                Keyword: 0x800,
+                ..registration
+            },
         ] {
             assert!(registration_pair([Ok(control), Ok(invalid)]).is_err());
         }
