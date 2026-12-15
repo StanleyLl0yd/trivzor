@@ -1,4 +1,4 @@
-//! Read-only fixed DXGI lifecycle and frame manifest checks. No tracing or event collection.
+//! Read-only fixed privacy manifest checks. No tracing or event collection.
 use std::mem::{offset_of, size_of};
 use std::{io, ptr, slice};
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
@@ -19,6 +19,7 @@ const TASKS: [&str; 2] = ["OutputDuplicationCreate", "OutputDuplicationDestroy"]
 const PROVIDER_KEYWORDS: u64 = 0x0000_ffff_ffff_ffff;
 const MAX_METADATA: usize = 1024 * 1024;
 const MAX_DESCRIPTORS: usize = 4096;
+const WIN32K: GUID = GUID::from_u128(0x8c416c79_d49b_4f01_a467_e56d3aa8234c);
 
 pub(crate) fn same_guid(left: &GUID, right: &GUID) -> bool {
     left.data1 == right.data1
@@ -124,13 +125,16 @@ pub(crate) fn frame_scope() -> io::Result<Scope> {
     )
 }
 
-fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
-    let mut provider = DXGKRNL;
-    let provider_ptr = ptr::addr_of_mut!(provider);
-    let list = metadata(|buffer, size| {
-        // SAFETY: fixed GUID, documented null size query or sized output.
-        unsafe { TdhEnumerateManifestProviderEvents(provider_ptr, buffer.cast(), size) }
-    })?;
+fn manifest_list(provider: &mut GUID) -> io::Result<Metadata> {
+    metadata(|buffer, size| {
+        // SAFETY: live fixed GUID, documented null size query or sized output.
+        unsafe { TdhEnumerateManifestProviderEvents(provider, buffer.cast(), size) }
+    })
+}
+
+fn manifest_descriptors(
+    list: &Metadata,
+) -> io::Result<impl Iterator<Item = io::Result<EVENT_DESCRIPTOR>> + '_> {
     let bytes = list.bytes();
     let count = read_u32(bytes, offset_of!(PROVIDER_EVENT_INFO, NumberOfEvents))
         .ok_or_else(|| io::Error::other("missing provider descriptor count"))?
@@ -142,10 +146,54 @@ fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
     {
         return Err(io::Error::other("invalid provider descriptor list"));
     }
+    Ok((0..count).map(move |index| {
+        descriptor(bytes, start + index * size_of::<EVENT_DESCRIPTOR>())
+            .ok_or_else(|| io::Error::other("invalid event descriptor"))
+    }))
+}
+
+fn registration_pair(
+    items: impl IntoIterator<Item = io::Result<EVENT_DESCRIPTOR>>,
+) -> io::Result<Scope> {
     let mut selected = [None; 2];
-    for index in 0..count {
-        let item = descriptor(bytes, start + index * size_of::<EVENT_DESCRIPTOR>())
-            .ok_or_else(|| io::Error::other("invalid event descriptor"))?;
+    for item in items {
+        let item = item?;
+        let Some(slot) = [1000, 1001].iter().position(|id| *id == item.Id) else {
+            continue;
+        };
+        if item.Version != 0
+            || item.Opcode != 0
+            || item.Level != 4
+            || item.Keyword & PROVIDER_KEYWORDS != 0x400
+            || selected[slot].replace(item).is_some()
+        {
+            return Err(io::Error::other(
+                "unsupported or ambiguous registration descriptor",
+            ));
+        }
+    }
+    let [Some(control), Some(registration)] = selected else {
+        return Err(io::Error::other("registration descriptors unavailable"));
+    };
+    Ok(Scope {
+        descriptors: [control, registration],
+        keyword: 0x400,
+    })
+}
+
+fn registration_scope() -> io::Result<Scope> {
+    let mut provider = WIN32K;
+    let list = manifest_list(&mut provider)?;
+    registration_pair(manifest_descriptors(&list)?)
+}
+
+fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
+    let mut provider = DXGKRNL;
+    let list = manifest_list(&mut provider)?;
+    let provider_ptr = ptr::addr_of_mut!(provider);
+    let mut selected = [None; 2];
+    for item in manifest_descriptors(&list)? {
+        let item = item?;
         if item.Version != 0 {
             continue;
         }
@@ -262,6 +310,7 @@ fn enabled_identity(kind: WELL_KNOWN_SID_TYPE) -> Option<bool> {
 pub(crate) struct Health {
     lifecycle: io::Result<Scope>,
     frame: io::Result<Scope>,
+    registration: io::Result<Scope>,
     identity: ControllerIdentity,
 }
 
@@ -293,6 +342,7 @@ impl Health {
         Self {
             lifecycle: scope(),
             frame: frame_scope(),
+            registration: registration_scope(),
             identity: ControllerIdentity::read(),
         }
     }
@@ -306,15 +356,22 @@ impl Health {
             &self.frame,
             crate::tr!("DXGI frame manifest", "Манифест кадров DXGI"),
         );
+        let registration = manifest_display(
+            &self.registration,
+            crate::tr!(
+                "Win32k registration header metadata",
+                "Манифест заголовков регистрации Win32k"
+            ),
+        );
         let identity = self.identity.label();
         crate::trf!(
-            "{lifecycle}\r\n{frame}\r\nETW default controller identity: {identity}. Authorization not tested.\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
-            "{lifecycle}\r\n{frame}\r\nСтандартный признак прав контроллера ETW: {identity}. Разрешения не проверены.\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
+            "{lifecycle}\r\n{frame}\r\n{registration}\r\nETW default controller identity: {identity}. Authorization not tested.\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
+            "{lifecycle}\r\n{frame}\r\n{registration}\r\nСтандартный признак прав контроллера ETW: {identity}. Разрешения не проверены.\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
         )
     }
 
     fn complete(&self) -> bool {
-        self.lifecycle.is_ok() && self.frame.is_ok()
+        self.lifecycle.is_ok() && self.frame.is_ok() && self.registration.is_ok()
     }
 }
 
@@ -323,8 +380,8 @@ pub(crate) fn run() -> io::Result<()> {
     println!("{}", health.display());
     if !health.complete() {
         return Err(io::Error::other(crate::tr!(
-            "DXGI manifest health incomplete",
-            "Данные манифеста DXGI неполны"
+            "Privacy manifest health incomplete",
+            "Данные манифестов приватности неполны"
         )));
     }
     Ok(())
@@ -344,6 +401,7 @@ mod tests {
         let health = Health {
             lifecycle: Ok(known()),
             frame: Err(io::Error::from_raw_os_error(5)),
+            registration: Ok(known()),
             identity: ControllerIdentity::Absent,
         };
         assert!(!health.complete());
@@ -357,24 +415,54 @@ mod tests {
         let health = Health {
             lifecycle: Err(missing()),
             frame: Ok(known()),
+            registration: Err(missing()),
             identity: ControllerIdentity::Unknown,
         };
         assert!(!health.complete());
         let display = health.display();
         assert!(display.contains("DXGI lifecycle manifest: missing, unsupported or invalid."));
         assert!(display.contains("DXGI frame manifest: available"));
+        assert!(display.contains("Win32k registration header metadata: missing"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
         assert!(health.display().contains("Манифест кадров DXGI: доступен"));
+        assert!(health.display().contains("Манифест заголовков регистрации Win32k: отсутствует"));
         assert!(health.display().contains("не активен"));
         crate::localization::initialize(Some(crate::localization::Language::English));
         assert!(
             Health {
                 lifecycle: Ok(known()),
                 frame: Ok(known()),
+                registration: Ok(known()),
                 identity: ControllerIdentity::Present,
             }
             .complete()
         );
+    }
+
+    #[test]
+    fn registration_requires_unique_supported_descriptors() {
+        let control = EVENT_DESCRIPTOR {
+            Id: 1000,
+            Level: 4,
+            Keyword: 0x400,
+            ..Default::default()
+        };
+        let registration = EVENT_DESCRIPTOR {
+            Id: 1001,
+            ..control
+        };
+        assert!(registration_pair([Ok(control), Ok(registration)]).is_ok());
+        assert!(registration_pair([Ok(control)]).is_err());
+        assert!(registration_pair([Ok(control), Ok(control), Ok(registration)]).is_err());
+        for invalid in [
+            EVENT_DESCRIPTOR { Version: 1, ..registration },
+            EVENT_DESCRIPTOR { Level: 5, ..registration },
+            EVENT_DESCRIPTOR { Opcode: 1, ..registration },
+            EVENT_DESCRIPTOR { Keyword: 0x800, ..registration },
+        ] {
+            assert!(registration_pair([Ok(control), Ok(invalid)]).is_err());
+        }
+        assert!(registration_pair([Ok(control), Err(io::Error::other("invalid"))]).is_err());
     }
 
     #[test]
