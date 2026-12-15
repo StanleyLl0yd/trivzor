@@ -346,6 +346,21 @@ jobs:
           } finally {
             Remove-Item Env:TRIVZOR_CI_RPC_PROBE -ErrorAction SilentlyContinue
           }
+      - name: Controlled Win32k foreground registration metadata experiment
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./scripts/probe-keyboard-metadata.ps1 -RequireRegistrationSchema
+          $env:TRIVZOR_CI_KEYBOARD_REGISTRATION = '1'
+          try {
+            cargo test --locked -p trivzor controlled_foreground_registration -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'Win32k registration experiment incomplete' }
+          } finally {
+            Remove-Item Env:TRIVZOR_CI_KEYBOARD_REGISTRATION -ErrorAction SilentlyContinue
+          }
       - name: Controlled DXGI lifecycle metadata experiment
         if: runner.environment == 'github-hosted'
         shell: pwsh

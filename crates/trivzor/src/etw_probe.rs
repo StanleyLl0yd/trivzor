@@ -78,7 +78,7 @@ impl Session {
         &self,
         provider: &GUID,
         event_ids: [u16; 2],
-        process_ids: Option<[u32; 2]>,
+        process_ids: Option<&[u32]>,
         keyword: u64,
     ) -> io::Result<()> {
         let ids = EventIds {
@@ -87,7 +87,16 @@ impl Session {
             count: 2,
             ids: event_ids,
         };
-        let pids = process_ids.unwrap_or([0; 2]);
+        let pids = process_ids.unwrap_or(&[]);
+        if process_ids.is_some()
+            && (!(1..=2).contains(&pids.len())
+                || pids
+                    .iter()
+                    .enumerate()
+                    .any(|(index, pid)| *pid == 0 || *pid == 4 || pids[..index].contains(pid)))
+        {
+            return Err(io::Error::other("invalid fixture PID filter"));
+        }
         let mut filters = [
             EVENT_FILTER_DESCRIPTOR {
                 Ptr: ptr::from_ref(&ids) as u64,
@@ -96,7 +105,7 @@ impl Session {
             },
             EVENT_FILTER_DESCRIPTOR {
                 Ptr: pids.as_ptr() as u64,
-                Size: size_of::<[u32; 2]>() as u32,
+                Size: std::mem::size_of_val(pids) as u32,
                 Type: EVENT_FILTER_TYPE_PID,
             },
         ];
@@ -162,7 +171,7 @@ impl Drop for Session {
 pub(crate) fn interval(
     provider: &GUID,
     event_ids: [u16; 2],
-    process_ids: Option<[u32; 2]>,
+    process_ids: Option<&[u32]>,
     keyword: u64,
     callback: PEVENT_RECORD_CALLBACK,
     action: impl FnOnce() -> io::Result<()>,
@@ -203,7 +212,9 @@ pub(crate) fn interval(
         .enable(provider, event_ids, process_ids, keyword)
         .and_then(|()| action());
     // Stop flushes buffered events. Always close/join even when the action fails.
-    let stopped = session.stop();
+    let stopped = session.stop().inspect_err(|error| {
+        eprintln!("ETW interval stop failed: Win32={:?}", error.raw_os_error());
+    });
     if stopped.is_err() {
         // SAFETY: cancel our consumer if the controller stop failed.
         unsafe { CloseTrace(consumer) };
@@ -215,12 +226,14 @@ pub(crate) fn interval(
         // SAFETY: processing ended; close the owned consumer exactly once.
         let status = unsafe { CloseTrace(consumer) };
         if status != 0 {
+            eprintln!("ETW interval consumer close failed: Win32={status}");
             return Err(io::Error::from_raw_os_error(status as i32));
         }
     }
     let loss = stopped?;
     let status = processed?;
     if status != 0 {
+        eprintln!("ETW interval consumer processing failed: Win32={status}");
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     Ok((loss, result))
