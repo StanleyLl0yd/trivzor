@@ -157,13 +157,16 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
         let mut button = RECT::default();
         // SAFETY: geometry of own fixture child only.
         if unsafe { GetWindowRect(GetDlgItem(window.top, id), &mut button) } == 0 {
-            return Err(io::Error::other("visual fixture button geometry unavailable"));
+            return Err(io::Error::other(
+                "visual fixture button geometry unavailable",
+            ));
         }
         let left = button.left - rect.left;
         let right = button.right - rect.left;
         let top = button.top - rect.top;
         let bottom = button.bottom - rect.top;
-        if left < 0 || top < 0 || right > width || bottom > height || left >= right || top >= bottom {
+        if left < 0 || top < 0 || right > width || bottom > height || left >= right || top >= bottom
+        {
             return Err(io::Error::other("visual fixture button outside window"));
         }
         let mut panel = 0;
@@ -182,7 +185,9 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
         }
     }
     bmp(path, width, height, pixels)?;
-    println!("Native own-window render: {width}x{height}; palette and native button surfaces present; synthetic data only");
+    println!(
+        "Native own-window render: {width}x{height}; palette and native button surfaces present; synthetic data only"
+    );
     Ok(())
 }
 

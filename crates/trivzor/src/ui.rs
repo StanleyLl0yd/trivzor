@@ -18,8 +18,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DT_CENTER, DT_END_ELLIPSIS,
     DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FillRect, FrameRect,
-    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, RestoreDC, SaveDC, SelectObject, SetBkMode,
-    SetTextColor, SetBkColor, TRANSPARENT,
+    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, RestoreDC, SaveDC, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -290,7 +290,14 @@ impl Appearance {
 }
 
 fn theme_button_ids() -> [i32; 6] {
-    [NAV_START, NAV_START + 1, NAV_START + 2, NAV_START + 3, THEME_ID, LANGUAGE_ID]
+    [
+        NAV_START,
+        NAV_START + 1,
+        NAV_START + 2,
+        NAV_START + 3,
+        THEME_ID,
+        LANGUAGE_ID,
+    ]
 }
 
 fn theme_caption(top: HWND, colors: Option<Colors>) -> bool {
@@ -437,7 +444,10 @@ fn repaint_theme(top: HWND, cycle: bool) {
             APPEARANCE_DIRTY.set(true);
         }
         state.refresh();
-        Some((state.label(), state.palette.as_ref().map(|palette| palette.colors)))
+        Some((
+            state.label(),
+            state.palette.as_ref().map(|palette| palette.colors),
+        ))
     });
     if let Some((label, colors)) = appearance {
         let _ = theme_caption(top, colors);
@@ -2599,9 +2609,15 @@ mod tests {
                 // SAFETY: query styles of each own native fixture button.
                 unsafe {
                     let child = GetDlgItem(first.top, id);
-                    assert_eq!(GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK, expected_style);
+                    assert_eq!(
+                        GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK,
+                        expected_style
+                    );
                     let other = GetDlgItem(second.top, id);
-                    assert_eq!(GetWindowLongW(other, GWL_STYLE) & BS_TYPEMASK, BS_PUSHBUTTON);
+                    assert_eq!(
+                        GetWindowLongW(other, GWL_STYLE) & BS_TYPEMASK,
+                        BS_PUSHBUTTON
+                    );
                 }
             }
         }
