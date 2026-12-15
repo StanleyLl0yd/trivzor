@@ -212,7 +212,9 @@ pub(crate) fn interval(
         .enable(provider, event_ids, process_ids, keyword)
         .and_then(|()| action());
     // Stop flushes buffered events. Always close/join even when the action fails.
-    let stopped = session.stop();
+    let stopped = session.stop().inspect_err(|error| {
+        eprintln!("ETW interval stop failed: Win32={:?}", error.raw_os_error());
+    });
     if stopped.is_err() {
         // SAFETY: cancel our consumer if the controller stop failed.
         unsafe { CloseTrace(consumer) };
@@ -224,12 +226,14 @@ pub(crate) fn interval(
         // SAFETY: processing ended; close the owned consumer exactly once.
         let status = unsafe { CloseTrace(consumer) };
         if status != 0 {
+            eprintln!("ETW interval consumer close failed: Win32={status}");
             return Err(io::Error::from_raw_os_error(status as i32));
         }
     }
     let loss = stopped?;
     let status = processed?;
     if status != 0 {
+        eprintln!("ETW interval consumer processing failed: Win32={status}");
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     Ok((loss, result))

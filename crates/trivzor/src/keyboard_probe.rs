@@ -231,6 +231,9 @@ fn controlled_foreground_registration() {
             println!("Win32k fixture stage ETW enabled: action entered.");
             owned = Some(Registration::open(usage)?);
             println!("Win32k fixture stage registration metadata: verified.");
+            // Match the idle control's finite dwell. Do not read or generate input.
+            // Avoid stopping immediately after the consumer thread is spawned.
+            thread::sleep(Duration::from_millis(100));
             Ok(())
         });
         if let Some(mut registration) = owned {
