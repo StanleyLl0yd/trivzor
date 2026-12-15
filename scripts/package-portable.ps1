@@ -222,6 +222,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only session smoke incomplete' }
     & $unpackedCli snapshot --counts-only
     if ($LASTEXITCODE -ne 0) { throw 'Packaged read-only diagnostic snapshot incomplete' }
+    $selfTest = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1') -SelfTest)
+    if ($selfTest.Count -ne 1 -or $selfTest[0] -cne 'Client aggregate report self-test passed.') {
+        throw 'Extracted client aggregate report self-test failed'
+    }
     $clientReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1'))
     foreach ($name in @('health','admin-health','privacy-health','sessions','smb-sessions','sessions-history','admin-history','snapshot','security-watch','sessions-watch','admin-watch')) {
         if (@($clientReport | Where-Object { $_ -ceq "probe=$name result=completed exit=0" }).Count -ne 1) {
