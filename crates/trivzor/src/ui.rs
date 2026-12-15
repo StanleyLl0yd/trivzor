@@ -12,9 +12,14 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_FAILED, WAIT_OBJECT_0,
     WAIT_TIMEOUT, WPARAM,
 };
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
+};
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DeleteObject, FillRect,
-    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, SetBkColor, SetTextColor,
+    COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawFocusRect,
+    DrawTextW, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, RestoreDC,
+    SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -25,6 +30,9 @@ use windows_sys::Win32::System::RemoteDesktop::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, INFINITE, OpenProcessToken};
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_NOFOCUSRECT, ODS_SELECTED, ODT_BUTTON,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
@@ -183,6 +191,7 @@ struct Palette {
     colors: Colors,
     canvas: HBRUSH,
     panel: HBRUSH,
+    accent: HBRUSH,
 }
 
 impl Drop for Palette {
@@ -194,6 +203,9 @@ impl Drop for Palette {
             }
             if !self.panel.is_null() {
                 DeleteObject(self.panel);
+            }
+            if !self.accent.is_null() {
+                DeleteObject(self.accent);
             }
         }
     }
@@ -207,9 +219,10 @@ impl Palette {
                 colors,
                 canvas: CreateSolidBrush(colors.canvas),
                 panel: CreateSolidBrush(colors.panel),
+                accent: CreateSolidBrush(colors.accent),
             }
         };
-        if result.canvas.is_null() || result.panel.is_null() {
+        if result.canvas.is_null() || result.panel.is_null() || result.accent.is_null() {
             None
         } else {
             Some(result)
@@ -276,8 +289,160 @@ impl Appearance {
     }
 }
 
+fn theme_button_ids() -> [i32; 6] {
+    [
+        NAV_START,
+        NAV_START + 1,
+        NAV_START + 2,
+        NAV_START + 3,
+        THEME_ID,
+        LANGUAGE_ID,
+    ]
+}
+
+fn theme_caption(top: HWND, colors: Option<Colors>) -> bool {
+    // Windows 11 documented caption attributes; unsupported systems keep their
+    // native frame. Never alter global appearance or use private DWM ordinals.
+    let set = |attribute: u32, color: u32| {
+        // SAFETY: own top-level HWND and a live COLORREF scalar.
+        unsafe {
+            DwmSetWindowAttribute(
+                top,
+                attribute,
+                ptr::from_ref(&color).cast(),
+                std::mem::size_of::<u32>() as u32,
+            ) >= 0
+        }
+    };
+    let (background, text) = colors.map_or((u32::MAX, u32::MAX), |c| (c.canvas, c.text));
+    let bg = set(DWMWA_CAPTION_COLOR as u32, background);
+    let fg = set(DWMWA_TEXT_COLOR as u32, text);
+    if !bg || !fg {
+        let _ = set(DWMWA_CAPTION_COLOR as u32, u32::MAX);
+        let _ = set(DWMWA_TEXT_COLOR as u32, u32::MAX);
+    }
+    bg && fg
+}
+
+fn theme_buttons(top: HWND, themed: bool) {
+    // Native BUTTON handles, labels and notification routes are unchanged.
+    // System/high-contrast mode restores standard native pushbutton painting.
+    let style = if themed { BS_OWNERDRAW } else { BS_PUSHBUTTON };
+    for id in theme_button_ids() {
+        // SAFETY: own same-thread child, documented button style message.
+        unsafe {
+            let child = GetDlgItem(top, id);
+            if !child.is_null() {
+                SendMessageW(child, BM_SETSTYLE, (style | BS_MULTILINE) as usize, 1);
+                InvalidateRect(child, ptr::null(), 1);
+            }
+        }
+    }
+}
+
+fn paint_button(top: HWND, item: &DRAWITEMSTRUCT) -> Option<LRESULT> {
+    let id = i32::try_from(item.CtlID).ok()?;
+    if item.CtlType != ODT_BUTTON
+        || !theme_button_ids().contains(&id)
+        || item.hDC.is_null()
+        || item.hwndItem.is_null()
+        || item.rcItem.right <= item.rcItem.left
+        || item.rcItem.bottom <= item.rcItem.top
+    {
+        return None;
+    }
+    let mut label = [0u16; 128];
+    // SAFETY: verify own native child before bounded text/font queries; no
+    // palette borrow is held across synchronous window calls.
+    let (len, font) = unsafe {
+        if GetDlgItem(top, id) != item.hwndItem {
+            return None;
+        }
+        (
+            GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32),
+            SendMessageW(item.hwndItem, WM_GETFONT, 0, 0),
+        )
+    };
+    if len <= 0 || len as usize >= label.len() - 1 {
+        return None;
+    }
+    let active = Page::from_command(id).is_some() && label[0] == u16::from(b'>');
+    let disabled = item.itemState & ODS_DISABLED != 0;
+    let pressed = !disabled && item.itemState & ODS_SELECTED != 0;
+    let focused = item.itemState & ODS_FOCUS != 0 && item.itemState & ODS_NOFOCUSRECT == 0;
+    let pad = crate::dpi::px(4, crate::dpi::current(top)).max(1);
+    THEMES.with(|themes| {
+        let themes = themes.borrow();
+        let palette = themes.get(&(top as usize))?.palette.as_ref()?;
+        // SAFETY: callback-borrowed drawing DC, owned brushes, bounded text.
+        // Save/restore the DC, including the borrowed native control font.
+        unsafe {
+            let saved = SaveDC(item.hDC);
+            if saved == 0 {
+                return None;
+            }
+            FillRect(item.hDC, &item.rcItem, palette.panel);
+            if active || pressed {
+                FrameRect(item.hDC, &item.rcItem, palette.accent);
+            }
+            if font != 0 {
+                SelectObject(item.hDC, font as _);
+            }
+            SetBkMode(item.hDC, TRANSPARENT as i32);
+            SetTextColor(
+                item.hDC,
+                if disabled {
+                    if palette.colors.canvas == rgb(0x11, 0x1c, 0x26) {
+                        rgb(0x9b, 0xae, 0xbe)
+                    } else {
+                        rgb(0x60, 0x6a, 0x72)
+                    }
+                } else if active || pressed {
+                    palette.colors.accent
+                } else {
+                    palette.colors.text
+                },
+            );
+            let mut inner = item.rcItem;
+            if inner.right - inner.left > pad * 2 && inner.bottom - inner.top > pad * 2 {
+                inner.left += pad;
+                inner.right -= pad;
+                inner.top += pad;
+                inner.bottom -= pad;
+            }
+            let mut text_rect = inner;
+            let mut measured = inner;
+            // Keep the native multiline label behavior when the wrapped
+            // text fits. Otherwise use a centered, bounded ellipsis.
+            let wrapped_height = DrawTextW(
+                item.hDC,
+                label.as_ptr(),
+                len,
+                &mut measured,
+                DT_CALCRECT | DT_CENTER | DT_WORDBREAK,
+            );
+            let available_height = inner.bottom - inner.top;
+            let flags = if wrapped_height > 0
+                && wrapped_height <= available_height
+                && measured.right - measured.left <= inner.right - inner.left
+            {
+                text_rect.top += (available_height - wrapped_height) / 2;
+                DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS
+            } else {
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
+            };
+            DrawTextW(item.hDC, label.as_ptr(), len, &mut text_rect, flags);
+            if focused {
+                DrawFocusRect(item.hDC, &inner);
+            }
+            RestoreDC(item.hDC, saved);
+        }
+        Some(1)
+    })
+}
+
 fn repaint_theme(top: HWND, cycle: bool) {
-    let label = THEMES.with(|themes| {
+    let appearance = THEMES.with(|themes| {
         let mut themes = themes.borrow_mut();
         let state = themes.get_mut(&(top as usize))?;
         if cycle {
@@ -293,9 +458,14 @@ fn repaint_theme(top: HWND, cycle: bool) {
             APPEARANCE_DIRTY.set(true);
         }
         state.refresh();
-        Some(state.label())
+        Some((
+            state.label(),
+            state.palette.as_ref().map(|palette| palette.colors),
+        ))
     });
-    if let Some(label) = label {
+    if let Some((label, colors)) = appearance {
+        let _ = theme_caption(top, colors);
+        theme_buttons(top, colors.is_some());
         // SAFETY: native owned child and top-level window on this thread.
         // Do not hold the map borrow while calling window functions.
         unsafe {
@@ -642,6 +812,13 @@ unsafe extern "system" fn window_proc(
         WM_ERASEBKGND => paint_background(top, wparam as HDC)
             // SAFETY: untouched original message on fallback.
             .unwrap_or_else(|| unsafe { DefWindowProcW(top, message, wparam, lparam) }),
+        WM_DRAWITEM if lparam != 0 => {
+            // SAFETY: documented synchronous WM_DRAWITEM supplies this
+            // structure. Copy before any native child or DC calls.
+            let item = unsafe { *(lparam as *const DRAWITEMSTRUCT) };
+            paint_button(top, &item)
+                .unwrap_or_else(|| unsafe { DefWindowProcW(top, message, wparam, lparam) })
+        }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
             paint_control(top, lparam as HWND, wparam as HDC)
                 // SAFETY: untouched original message on fallback.
@@ -2437,6 +2614,26 @@ mod tests {
                 }
                 assert_eq!(themes[&(second.top as usize)].choice, Theme::System);
             });
+            let expected_style = if expected == Theme::System || contrast_required() {
+                BS_PUSHBUTTON
+            } else {
+                BS_OWNERDRAW
+            };
+            for id in theme_button_ids() {
+                // SAFETY: query styles of each own native fixture button.
+                unsafe {
+                    let child = GetDlgItem(first.top, id);
+                    assert_eq!(
+                        GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK,
+                        expected_style
+                    );
+                    let other = GetDlgItem(second.top, id);
+                    assert_eq!(
+                        GetWindowLongW(other, GWL_STYLE) & BS_TYPEMASK,
+                        BS_PUSHBUTTON
+                    );
+                }
+            }
         }
         let key = first.top as usize;
         drop(first);
