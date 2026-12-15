@@ -16,10 +16,10 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DT_CENTER, DT_END_ELLIPSIS,
-    DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FillRect, FrameRect,
-    GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, RestoreDC, SaveDC, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawFocusRect,
+    DrawTextW, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect,
+    RestoreDC, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -411,13 +411,27 @@ fn paint_button(top: HWND, item: &DRAWITEMSTRUCT) -> Option<LRESULT> {
                 inner.bottom -= pad;
             }
             let mut text_rect = inner;
-            DrawTextW(
+            let mut measured = inner;
+            // Keep the native multiline label behavior when the wrapped
+            // text fits. Otherwise use a centered, bounded ellipsis.
+            let wrapped_height = DrawTextW(
                 item.hDC,
                 label.as_ptr(),
                 len,
-                &mut text_rect,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
+                &mut measured,
+                DT_CALCRECT | DT_CENTER | DT_WORDBREAK,
             );
+            let available_height = inner.bottom - inner.top;
+            let flags = if wrapped_height > 0
+                && wrapped_height <= available_height
+                && measured.right - measured.left <= inner.right - inner.left
+            {
+                text_rect.top += (available_height - wrapped_height) / 2;
+                DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS
+            } else {
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
+            };
+            DrawTextW(item.hDC, label.as_ptr(), len, &mut text_rect, flags);
             if focused {
                 DrawFocusRect(item.hDC, &inner);
             }
