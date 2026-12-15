@@ -18,8 +18,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_WINDOW, CreateFontW, CreateSolidBrush, DEFAULT_GUI_FONT, DT_CALCRECT, DT_CENTER,
     DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawFocusRect,
-    DrawTextW, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect,
-    RestoreDC, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    DrawTextW, FillRect, FrameRect, GetStockObject, HBRUSH, HDC, HFONT, InvalidateRect, RestoreDC,
+    SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
