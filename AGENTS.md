@@ -17,3 +17,17 @@ Continue independent useful work when blocked. No routine owner approval; escala
 README.md is the default English public product introduction; README.ru.md is its Russian counterpart. Both are independently written, idiomatic product presentations, accessible and lightly humorous without trivializing privacy or security, not literal translations. Keep their product facts, limitations, development stage and next goals aligned, with reciprocal language links and matching English/Russian localized banners (same approved visual identity, single-language descriptor and slogan). Use the owner-approved visual reference contract in BRAND.md and DESIGN.md and canonical assets/brand vectors. Preserve the broad three-chevron geometry and contrasting ring/dot, primary Night/Mint icon, approved layout, typography, palette and Quiet Security style; do not silently redesign or substitute the mark. Distinguish approved design direction from actual native visual acceptance. Explain what Trivzor is, why it is useful, intended features, the current broad development stage, and the next product goal. Distinguish planned capabilities from verified ones. Never append per-PR reports, CI results, detailed diagnostic commands, experiment logs or checkpoint chronology; keep these in the relevant technical documents and canonical checkpoint. Update both READMEs together only when the product description or meaningful stage changes.
 
 Measure progress in supported user scenarios and verified capability, not numbers of crates, PRs, tests or documents.
+
+### CI/CD Continuity Policy
+
+- Pending, queued, or running GitHub Actions workflows are temporary execution states, not terminal development blockers.
+- Never terminate an otherwise productive development session solely because CI is running.
+- Continue independent high-value implementation, testing, review, or remediation while awaiting CI results.
+- Enable protected auto-merge for eligible, reviewed, and authorized pull requests.
+- Use event-driven workflows for deterministic downstream integration and release steps where appropriate.
+- When no independent work remains, use bounded, resource-efficient waiting where supported by the execution environment.
+- Resume from existing workflow results without restarting completed work.
+- Do not repeatedly poll unchanged workflow states or unnecessarily restart workflows.
+- Preserve all required checks, independent approvals, repository protections, security boundaries, full repository-wide audits, and release acceptance criteria.
+- If execution limits prevent further waiting, persist exact workflow IDs, commit SHAs, PR numbers, pending checks, and the next executable action in the canonical checkpoint.
+- Distinguish temporary CI dependencies from genuine external blockers requiring owner intervention.
