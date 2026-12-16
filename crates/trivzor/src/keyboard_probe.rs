@@ -1,9 +1,12 @@
-//! Hosted-only foreground registration experiment; never reads any input.
+//! Hosted-only foreground registration metadata experiment; never reads any input.
+use crate::snapshot::wide;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use std::{io, ptr, thread};
-use windows_sys::Win32::System::Diagnostics::Etw::EVENT_RECORD;
+use windows_sys::Win32::System::Diagnostics::Etw::{
+    EVENT_RECORD, PROPERTY_DATA_DESCRIPTOR, TdhGetProperty, TdhGetPropertySize,
+};
 use windows_sys::Win32::UI::Input::{
     GetRegisteredRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
 };
@@ -14,6 +17,59 @@ const WIN32K: GUID = GUID::from_u128(0x8c416c79_d49b_4f01_a467_e56d3aa8234c);
 static REGISTRATION: AtomicU32 = AtomicU32::new(0);
 static CONTROL: AtomicU32 = AtomicU32::new(0);
 static REJECTED: AtomicU32 = AtomicU32::new(0);
+static CLASSES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+#[derive(Debug, PartialEq, Eq)]
+enum RegistrationClass {
+    ForegroundMouse = 0,
+    ForegroundKeyboard = 1,
+    Other = 2,
+    Failed = 3,
+}
+
+fn registration_class(result: u32, page: u16, usage: u16, flags: u32) -> RegistrationClass {
+    if result == 0 {
+        return RegistrationClass::Failed;
+    }
+    match (page, usage, flags) {
+        (1, 2, 0) => RegistrationClass::ForegroundMouse,
+        (1, 6, 0) => RegistrationClass::ForegroundKeyboard,
+        _ => RegistrationClass::Other,
+    }
+}
+
+// SAFETY: event is a live borrowed record in its callback, with the exact
+// own-process descriptor and preflighted fixed-size schema. The only callers
+// request four numeric registration metadata fields; never input or pointers.
+unsafe fn fixed_property<const N: usize>(event: *mut EVENT_RECORD, name: &str) -> Option<[u8; N]> {
+    let name = wide(name);
+    let property = PROPERTY_DATA_DESCRIPTOR {
+        PropertyName: name.as_ptr() as u64,
+        ArrayIndex: u32::MAX,
+        Reserved: 0,
+    };
+    let expected = u32::try_from(N).ok()?;
+    let mut length = 0u32;
+    // SAFETY: borrowed live event, exact named descriptor and writable size.
+    let status = unsafe { TdhGetPropertySize(event, 0, ptr::null(), 1, &property, &mut length) };
+    if status != 0 || length != expected {
+        return None;
+    }
+    let mut value = [0u8; N];
+    // SAFETY: exact checked length, bounded stack output and live record.
+    let status = unsafe {
+        TdhGetProperty(
+            event,
+            0,
+            ptr::null(),
+            1,
+            &property,
+            length,
+            value.as_mut_ptr(),
+        )
+    };
+    (status == 0).then_some(value)
+}
 
 fn increment(counter: &AtomicU32) {
     if counter
@@ -31,8 +87,8 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         increment(&REJECTED);
         return;
     }
-    // SAFETY: callback-borrowed header only; never inspect UserData,
-    // extended data, keyboard state, input messages, or pointer fields.
+    // SAFETY: callback-borrowed header; no direct UserData access, extended
+    // data, keyboard state, input messages, or pointer fields.
     let header = unsafe { &(*event).EventHeader };
     if !crate::dxgi_manifest::same_guid(&header.ProviderId, &WIN32K)
         || header.ProcessId != std::process::id()
@@ -54,6 +110,41 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         return;
     }
     increment(counter);
+    if item.Id != 1001 {
+        return;
+    }
+    // SAFETY: exact own-process descriptor; the hosted workflow preflights
+    // the complete v0 schema fingerprint. Read only these four scalars via TDH.
+    let (Some(result), Some(page), Some(usage), Some(flags)) = (unsafe {
+        (
+            fixed_property::<4>(event, "ReturnValue"),
+            fixed_property::<2>(event, "UsagePage"),
+            fixed_property::<2>(event, "Usage"),
+            fixed_property::<4>(event, "Flags"),
+        )
+    }) else {
+        increment(&REJECTED);
+        return;
+    };
+    let class = registration_class(
+        u32::from_le_bytes(result),
+        u16::from_le_bytes(page),
+        u16::from_le_bytes(usage),
+        u32::from_le_bytes(flags),
+    );
+    increment(&CLASSES[class as usize]);
+}
+
+#[test]
+fn registration_metadata_does_not_promote_other_or_failed_calls() {
+    use RegistrationClass::*;
+    assert_eq!(registration_class(1, 1, 2, 0), ForegroundMouse);
+    assert_eq!(registration_class(1, 1, 6, 0), ForegroundKeyboard);
+    assert_eq!(registration_class(0, 1, 6, 0), Failed);
+    assert_eq!(registration_class(0, 1, 2, 0), Failed);
+    assert_eq!(registration_class(1, 2, 6, 0), Other);
+    assert_eq!(registration_class(1, 1, 7, 0), Other);
+    assert_eq!(registration_class(1, 1, 6, u32::MAX), Other);
 }
 
 fn no_foreground() -> io::Result<()> {
@@ -171,10 +262,13 @@ impl Drop for Registration {
     }
 }
 
-fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 2]> {
+fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
     REGISTRATION.store(0, Ordering::Relaxed);
     CONTROL.store(0, Ordering::Relaxed);
     REJECTED.store(0, Ordering::Relaxed);
+    for counter in &CLASSES {
+        counter.store(0, Ordering::Relaxed);
+    }
     let pids = [std::process::id()];
     let (loss, outcome) = crate::etw_probe::interval(
         &WIN32K,
@@ -189,8 +283,15 @@ fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 2]> {
     let counts = [
         CONTROL.load(Ordering::Relaxed),
         REGISTRATION.load(Ordering::Relaxed),
+        CLASSES[0].load(Ordering::Relaxed),
+        CLASSES[1].load(Ordering::Relaxed),
+        CLASSES[2].load(Ordering::Relaxed),
+        CLASSES[3].load(Ordering::Relaxed),
     ];
-    if loss != (0, 0, 0) || REJECTED.load(Ordering::Relaxed) != 0 {
+    let classified = counts[2..]
+        .iter()
+        .try_fold(0u32, |sum, count| sum.checked_add(*count));
+    if loss != (0, 0, 0) || REJECTED.load(Ordering::Relaxed) != 0 || classified != Some(counts[1]) {
         return Err(io::Error::other(
             "registration metadata interval incomplete",
         ));
@@ -221,7 +322,7 @@ fn controlled_foreground_registration() {
         Ok(())
     })
     .expect("idle registration metadata interval");
-    assert_eq!(idle, [0, 0], "unexpected idle registration header");
+    assert_eq!(idle, [0; 6], "unexpected idle registration metadata");
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
         // Hold the owned registration through the stop/flush boundary,
         // then remove it outside the observed interval.
@@ -253,14 +354,23 @@ fn controlled_foreground_registration() {
             counts[0], counts[1]
         );
         assert_eq!(counts[0], 0, "unexpected WinEvent control header");
-        if counts[1] == 0 {
-            println!(
-                "INCONCLUSIVE: successful foreground {label} registration, no matching header."
-            );
-            continue;
-        }
+        assert_ne!(
+            counts[1], 0,
+            "INCONCLUSIVE: successful foreground {label} registration, no matching header."
+        );
+        let expected = if usage == 2 {
+            [counts[1], 0, 0, 0]
+        } else {
+            [0, counts[1], 0, 0]
+        };
+        assert_eq!(
+            counts[2..],
+            expected,
+            "event registration metadata differs from independent own API action"
+        );
         println!(
-            "Observed registration header for owned {label} API action; not input delivery or keyboard interception."
+            "Win32k own-process registration classes: mouse={}, keyboard={}, other={}, failed={}; not input delivery or interception.",
+            counts[2], counts[3], counts[4], counts[5]
         );
     }
 }
