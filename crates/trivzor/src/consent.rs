@@ -9,7 +9,10 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_QWORD, RegCloseKey, RegEnumKeyExW, RegGetValueW,
     RegOpenKeyExW,
 };
-use windows_sys::Win32::System::Time::FileTimeToSystemTime;
+use windows_sys::Win32::System::Time::{
+    DYNAMIC_TIME_ZONE_INFORMATION, FileTimeToSystemTime, GetDynamicTimeZoneInformation,
+    SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx, TIME_ZONE_ID_INVALID,
+};
 
 const ROOT: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
@@ -104,21 +107,75 @@ fn label(name: &str, desktop: bool) -> Option<String> {
     Some(name.to_owned())
 }
 
-fn utc(value: u64) -> String {
+fn current_zone() -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: writable initialized structure; read-only Windows time-zone query.
+    let result = unsafe { GetDynamicTimeZoneInformation(&mut zone) };
+    (result != TIME_ZONE_ID_INVALID).then_some(zone)
+}
+
+fn ticks(time: &SYSTEMTIME) -> Option<u64> {
+    let mut file = FILETIME::default();
+    // SAFETY: initialized SYSTEMTIME and writable FILETIME.
+    (unsafe { SystemTimeToFileTime(time, &mut file) } != 0)
+        .then_some((u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime))
+}
+
+fn clock_text(time: &SYSTEMTIME) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
+    )
+}
+
+fn offset_minutes(utc: u64, local: u64) -> Option<i32> {
+    let delta = i128::from(local) - i128::from(utc);
+    const TICKS_PER_MINUTE: i128 = 600_000_000;
+    if delta % TICKS_PER_MINUTE != 0 {
+        return None;
+    }
+    let minutes = i32::try_from(delta / TICKS_PER_MINUTE).ok()?;
+    (-24 * 60..=24 * 60).contains(&minutes).then_some(minutes)
+}
+
+fn local_label(time: &SYSTEMTIME, minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let absolute = minutes.unsigned_abs();
+    format!(
+        "{} UTC{sign}{:02}:{:02}",
+        clock_text(time),
+        absolute / 60,
+        absolute % 60
+    )
+}
+
+fn display_time(value: u64, zone: Option<&DYNAMIC_TIME_ZONE_INFORMATION>) -> Option<String> {
     let file = FILETIME {
         dwLowDateTime: value as u32,
         dwHighDateTime: (value >> 32) as u32,
     };
-    let mut time = SYSTEMTIME::default();
-    // SAFETY: initialized FILETIME and writable SYSTEMTIME; no time-zone conversion.
-    if unsafe { FileTimeToSystemTime(&file, &mut time) } == 0 {
-        return crate::tr!("unknown time", "неизвестное время").into();
+    let mut utc = SYSTEMTIME::default();
+    // SAFETY: initialized FILETIME and writable SYSTEMTIME.
+    if unsafe { FileTimeToSystemTime(&file, &mut utc) } == 0 {
+        return None;
     }
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
-    )
+    if let Some(zone) = zone {
+        let mut local = SYSTEMTIME::default();
+        // SAFETY: valid captured time-zone data and initialized UTC/output.
+        if unsafe { SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &mut local) } != 0 {
+            // Interpret both calendar values as UTC solely to derive the offset.
+            if let Some(minutes) = ticks(&utc)
+                .zip(ticks(&local))
+                .and_then(|(a, b)| offset_minutes(a, b))
+            {
+                return Some(local_label(&local, minutes));
+            }
+        }
+    }
+    Some(format!("{} UTC", clock_text(&utc)))
 }
+
+type RowTimes = (Option<String>, Option<String>);
 
 #[derive(Default)]
 struct Sample {
@@ -238,11 +295,20 @@ impl Sample {
         )
     }
 
-    fn display(&self, title: &str) -> String {
-        self.display_rows(title, MAX_SHOWN)
+    fn row_times(&self, zone: Option<&DYNAMIC_TIME_ZONE_INFORMATION>) -> Vec<RowTimes> {
+        self.rows
+            .iter()
+            .map(|(_, usage)| match usage {
+                Usage::Open(start) => (display_time(*start, zone), None),
+                Usage::Ended(start, stop) => {
+                    (display_time(*start, zone), display_time(*stop, zone))
+                }
+                _ => (None, None),
+            })
+            .collect()
     }
 
-    fn display_rows(&self, title: &str, limit: usize) -> String {
+    fn display_rows(&self, title: &str, limit: usize, times: &[RowTimes]) -> String {
         let state = if self.incomplete {
             crate::tr!("partial or unavailable", "неполная выборка или недоступно")
         } else if self.present {
@@ -257,14 +323,26 @@ impl Sample {
             self.ended,
             self.invalid
         );
-        for (name, usage) in self.rows.iter().take(limit) {
+        for (index, (name, usage)) in self.rows.iter().take(limit).enumerate() {
+            let time = |end: bool| {
+                times
+                    .get(index)
+                    .and_then(|pair| {
+                        if end {
+                            pair.1.as_deref()
+                        } else {
+                            pair.0.as_deref()
+                        }
+                    })
+                    .unwrap_or(crate::tr!("unknown time", "неизвестное время"))
+            };
             let row = match usage {
-                Usage::Open(start) => crate::trf!(
+                Usage::Open(_) => crate::trf!(
                     "{name}: Windows start {}, stop=0 (may be stale)",
                     "{name}: начало по данным Windows {}, окончание не записано (запись может устареть)",
-                    utc(*start)
+                    time(false)
                 ),
-                Usage::Ended(start, stop) => format!("{name}: {} — {}", utc(*start), utc(*stop)),
+                Usage::Ended(_, _) => format!("{name}: {} — {}", time(false), time(true)),
                 _ => continue,
             };
             let _ = write!(text, "{row}\r\n");
@@ -285,11 +363,18 @@ fn read() -> [Sample; 2] {
 
 pub(crate) fn sample_display() -> crate::localization::Localized {
     let [camera, microphone] = read();
+    let zone = current_zone();
+    let camera_times = camera.row_times(zone.as_ref());
+    let microphone_times = microphone.row_times(zone.as_ref());
     crate::localization::Localized::render(|| {
         format!(
             "{}\r\n{}\r\n{}",
-            camera.display(crate::tr!("Camera", "Камера")),
-            microphone.display(crate::tr!("Microphone", "Микрофон")),
+            camera.display_rows(crate::tr!("Camera", "Камера"), MAX_SHOWN, &camera_times),
+            microphone.display_rows(
+                crate::tr!("Microphone", "Микрофон"),
+                MAX_SHOWN,
+                &microphone_times
+            ),
             crate::tr!(
                 "Windows ConsentStore records for the current user; not proof of recording or current use. Coverage unknown.",
                 "Записи Windows ConsentStore текущего пользователя; не доказательство записи или текущего использования. Покрытие неизвестно."
@@ -299,8 +384,8 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
     .with_overview(|| {
         format!(
             "{}{}{}",
-            camera.display_rows(crate::tr!("Camera", "Камера"), 1),
-            microphone.display_rows(crate::tr!("Microphone", "Микрофон"), 1),
+            camera.display_rows(crate::tr!("Camera", "Камера"), 1, &camera_times),
+            microphone.display_rows(crate::tr!("Microphone", "Микрофон"), 1, &microphone_times),
             crate::tr!(
                 "Windows usage records; may be stale or incomplete. Not proof of current use or recording.",
                 "Записи Windows; могут быть устаревшими или неполными. Не доказательство текущего использования или записи."
@@ -343,6 +428,38 @@ mod tests {
         ] {
             assert_eq!(classify(pair.0, pair.1), Usage::Invalid);
         }
+    }
+
+    #[test]
+    fn timestamp_display_preserves_utc_fallback_and_explicit_offsets() {
+        let instant = SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 12,
+            wDay: 16,
+            wHour: 23,
+            wMinute: 45,
+            ..Default::default()
+        };
+        let value = ticks(&instant).expect("valid fixture instant");
+        assert_eq!(
+            display_time(value, None).as_deref(),
+            Some("2026-12-16 23:45:00 UTC")
+        );
+        assert_eq!(offset_minutes(0, 1), None);
+        assert_eq!(offset_minutes(0, 600_000_000 * 1500), None);
+        assert_eq!(offset_minutes(0, 600_000_000 * 330), Some(330));
+        assert_eq!(offset_minutes(600_000_000 * 210, 0), Some(-210));
+        assert_eq!(local_label(&instant, -210), "2026-12-16 23:45:00 UTC-03:30");
+        let zone = current_zone().expect("host time-zone query");
+        let rendered = display_time(value, Some(&zone)).expect("host local time");
+        assert!(
+            rendered.contains(" UTC+") || rendered.contains(" UTC-"),
+            "valid host conversion must include the offset"
+        );
+        assert_eq!(
+            classify(Some(value), Some(value)),
+            Usage::Ended(value, value)
+        );
     }
 
     #[test]
@@ -432,7 +549,12 @@ mod tests {
                 Usage::Ended(start, start + 10_000_000)
             )
         );
-        assert!(!sample.display("Camera").contains("Private"));
+        let times = sample.row_times(None);
+        assert!(
+            !sample
+                .display_rows("Camera", MAX_SHOWN, &times)
+                .contains("Private")
+        );
         assert!(!sample.counts("camera").contains("fixture.exe"));
         set(&app, STOP, start + 20_000_000);
         let sample = Sample::read(&path);
