@@ -48,6 +48,9 @@ const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
 const METRIC_LABELS: [i32; 3] = [20, 22, 24];
 const METRIC_VALUES: [i32; 3] = [21, 23, 25];
+// Winuser.h static styles: SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS.
+// Keep the existing narrow windows-sys feature set (SystemServices not enabled).
+const METRIC_STATIC_STYLE: u32 = 0x0001 | 0x0200 | 0x4000;
 const THEME_ID: i32 = 6;
 const LANGUAGE_ID: i32 = 7;
 const NAV_START: i32 = 10;
@@ -1201,7 +1204,7 @@ impl Window {
                 "STATIC",
                 label,
                 METRIC_LABELS[index],
-                SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                METRIC_STATIC_STYLE,
                 0,
             )?;
             child_control(
@@ -1210,7 +1213,7 @@ impl Window {
                 "STATIC",
                 "0",
                 METRIC_VALUES[index],
-                SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                METRIC_STATIC_STYLE,
                 0,
             )?;
         }
@@ -1299,7 +1302,9 @@ impl Window {
                         CONTENT_ID,
                         THEME_ID,
                         LANGUAGE_ID,
-                    ]).chain(METRIC_LABELS) {
+                    ])
+                    .chain(METRIC_LABELS)
+                    {
                         SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, body as usize, 1);
                     }
                     for id in METRIC_VALUES {
@@ -2798,7 +2803,10 @@ mod tests {
                         )
                     };
                     assert!(count > 0);
-                    assert_eq!(String::from_utf16(&text[..count as usize]).unwrap(), expected);
+                    assert_eq!(
+                        String::from_utf16(&text[..count as usize]).unwrap(),
+                        expected
+                    );
                 }
             }
         }
