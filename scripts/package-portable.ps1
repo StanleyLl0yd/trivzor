@@ -1,4 +1,4 @@
-# Assemble a disposable CI test package; never publish a GitHub Release.
+# Assemble and verify the portable package; publication is separate.
 param(
     [Parameter(Mandatory = $true)]
     [string] $OutputDirectory
@@ -98,7 +98,7 @@ try {
     $cliSignature = (Get-AuthenticodeSignature -LiteralPath $cliExe).Status.ToString()
     if ($signature -ne 'NotSigned' -or $cliSignature -ne 'NotSigned') { throw 'Unexpected executable signing status' }
     @(
-        'Trivzor M0 CI test package; NOT a published release'
+        'Trivzor 0.1.0 portable package; publication verified separately'
         "version=$version"
         "checkout=$head"
         "tree=$tree"
@@ -113,7 +113,7 @@ try {
         $toolchain
     ) | Set-Content -LiteralPath (Join-Path $stage.FullName 'BUILD.txt') -Encoding utf8
 
-    $zipName = 'trivzor-m0-windows-x64.zip'
+    $zipName = "trivzor-$version-windows-x64.zip"
     $zip = Join-Path $output.FullName $zipName
     if (Test-Path -LiteralPath $zip) { throw 'Refusing to overwrite an existing package' }
     Compress-Archive -Path (Join-Path $stage.FullName '*') -DestinationPath $zip -CompressionLevel Optimal
@@ -259,6 +259,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Current session Windows remote control: (?:reported|not_reported|unknown)$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }

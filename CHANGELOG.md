@@ -1,14 +1,15 @@
 # Changelog
 
-## Unreleased — v0.1.0 Technical Preview
+## 0.1.0 — Technical Preview
 
 - Native bilingual portable UI, tray and explicit coverage limits.
 - Security audit observations and monitoring health; sampled WTS and SMB state; Terminal Services and WinRM/WMI record counts.
 - Read-only administration prerequisites, separate DXGI lifecycle/frame manifest health in Coverage & Health and CLI (candidate), and thirteen-probe client report. Privacy event monitoring remains inactive.
 - Camera and microphone Windows usage records in Overview, refreshed while portable UI is open; hosted reader and package tests passed, physical client validation pending.
+- Candidate current-session Windows Terminal Services remote-control indication in the existing WTS sample and aggregate client report; not general remote-control coverage, positive native scenario pending.
 - Candidate local TCP listener, established endpoint, service and known-tool name inventory, publisher unverified. Established TCP signal is independent of name/port, hosted native verification passed; physical client acceptance pending; no remote-control inference.
 - Candidate concise unified Overview with explicit coverage gaps and detailed cached evidence in Coverage & Health.
 - PolyForm Noncommercial 1.0.0 license and portable-first preview plan.
-- No public release yet. Screen capture and keyboard interception remain unverified; no production installed mode or active response.
+- First normal GitHub release scope. Screen capture and keyboard interception remain unsupported; production ETW inactive. No installed mode or active response. Unsigned portable binaries; client acceptance follows publication.
 
 Technical evidence: [TESTING.md](TESTING.md), [DETECTION_MATRIX.md](DETECTION_MATRIX.md), [checkpoint #2](https://github.com/StanleyLl0yd/trivzor/issues/2).

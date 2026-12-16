@@ -2245,6 +2245,9 @@ pub(crate) fn assert_session_snapshot() {
     }
     assert!(SESSION_HINT.replace(false));
     assert!(!SESSION_HINT.replace(false));
+    // Remote-control changes are refresh hints, never trusted observations.
+    unsafe { SendMessageW(window.top, WM_WTSSESSION_CHANGE, 9, 0) };
+    assert!(SESSION_HINT.replace(false));
     let mut view = ActivityView::new("WTS fixture: coverage unknown".into());
     let receiver = start_check(crate::sessions::sample_display).expect("native WTS worker");
     view.session_status = receiver
@@ -2258,6 +2261,7 @@ pub(crate) fn assert_session_snapshot() {
         view.session_status
             .contains("Visible sessions only; last sample")
     );
+    assert!(view.session_status.contains("Current session:"));
     let text = view.text();
     assert!(text.contains("Coverage: unknown"));
     window

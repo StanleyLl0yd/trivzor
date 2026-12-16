@@ -1,12 +1,12 @@
-# Trivzor M0 portable test build / Тестовая portable-сборка
+# Trivzor 0.1.0 portable / Тривзор 0.1.0
 
-**Engineering test artifact, not a released product.** The executable is unsigned. No installer, background service, automatic startup, persistent history, active response or verified client Windows 10/11 coverage. Do not treat absence of an observation as safety.
+**Early portable monitor (0.1.0).** A CI artifact is not itself a GitHub release. The executable is unsigned. No installer, background service, automatic startup, persistent history, active response or verified client Windows 10/11 coverage. Do not treat absence of an observation as safety.
 
 Extract the entire ZIP into an ordinary user-owned directory. Verify SHA-256 using the accompanying SHA256SUMS.txt and check BUILD.txt for the source checkout, toolchain and executable hash. Run trivzor.exe (GUI subsystem, no console); use trivzor-cli.exe only for diagnostics. Closing the window ends monitoring. Delete the extracted directory to remove the package. Do not bypass security warnings or change organizational policies. Security audit data may be unavailable to ordinary users; the application reports the limitation. No elevation is automatic.
 
 Current scope: selected Security audit records, generic session reconnect/disconnect records and sampled visible WTS state, with explicit monitoring health. Startup history shows a bounded recent Security sample separately from live events; it may overlap the live list, is not added to live counts, and is not recovery. RDP and remote origin, screen capture and keyboard interception coverage remain unverified. No captured content or network transmission. Additional diagnostics: trivzor-cli.exe health, trivzor-cli.exe sessions, trivzor-cli.exe snapshot --counts-only. Do not publish raw Security logs or identifying data. Report sanitized observations, Windows version, whether the UI starts/closes and visible errors.
 
-**Инженерная тестовая сборка, не опубликованный релиз.** Исполняемый файл не подписан. Нет установщика, службы, автозапуска, постоянной истории и активного реагирования. Совместимость с клиентской Windows 10/11 ещё не подтверждена. Отсутствие событий не означает безопасность.
+**Ранняя portable-версия (0.1.0).** Артефакт CI сам по себе не является опубликованным релизом. Исполняемый файл не подписан. Нет установщика, службы, автозапуска, постоянной истории и активного реагирования. Совместимость с клиентской Windows 10/11 ещё не подтверждена. Отсутствие событий не означает безопасность.
 
 Распакуйте ZIP в собственный каталог, проверьте SHA-256 по SHA256SUMS.txt и сведения о сборке в BUILD.txt. Запустите trivzor.exe (графическое приложение без консольного окна); trivzor-cli.exe предназначен для командной диагностики. При закрытии окна мониторинг прекращается; для удаления достаточно удалить распакованный каталог. Не отключайте защитные механизмы Windows и не меняйте корпоративные политики. Без соответствующих прав журнал Security может быть недоступен, приложение явно сообщает об этом. Автоматического повышения прав нет.
 

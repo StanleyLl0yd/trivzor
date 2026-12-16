@@ -64,7 +64,16 @@ if ($SelfTest) {
     if (Test-AggregateShape 'remote-inventory' @('IPv4: listener sample unavailable') 1) {
         throw 'Aggregate self-test: unavailable inventory accepted'
     }
-    if (Test-AggregateShape 'sessions' @() 1) { throw 'Aggregate self-test: empty report accepted' }
+    $sessionCounts = 'examined=1 active_rdp=0 active_console=1 disconnected_rdp=0 other=0 unknown=0 limit=64'
+    $remoteControl = 'Current session Windows remote control: not_reported'
+    if (-not (Test-AggregateShape 'sessions' @($sessionCounts, $remoteControl) 2)) {
+        throw 'Aggregate self-test: distinct session rows rejected'
+    }
+    if (Test-AggregateShape 'sessions' @($sessionCounts) 2) { throw 'Aggregate self-test: missing remote-control row accepted' }
+    if (Test-AggregateShape 'sessions' @($remoteControl, $remoteControl.Replace('not_reported', 'reported')) 2) {
+        throw 'Aggregate self-test: duplicate remote-control row accepted'
+    }
+    if (Test-AggregateShape 'sessions' @() 2) { throw 'Aggregate self-test: empty report accepted' }
     Write-Output 'Client aggregate report self-test passed.'
     return
 }
@@ -131,7 +140,7 @@ $probes = @(
     @{ Name = 'remote-inventory'; Args = 'remote-inventory'; Patterns = @('^IPv[46] TCP (22|445|3389|5985|5986) \((?:SSH|SMB|RDP|WinRM HTTP|WinRM HTTPS)\): loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$', '^IPv[46]: listener sample unavailable$', '^IPv[46] TCP established \(sampled peer scope\): loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$', '^IPv[46]: established TCP sample unavailable$', '^IPv[46] TCP non-loopback owner recheck \(bounded\): (?:selected=[0-8] live=[0-8] unresolved=[0-8] capped=[01]|unavailable)$', '^(?:AnyDesk|RustDesk|TeamViewer|Chrome Remote Desktop|Quick Assist|VNC|OpenSSH server): process name matches=\d+$', '^Process name sample unavailable\.$', "^Inventory (?:TermService|LanmanServer|WinRM|RemoteRegistry|Winmgmt|sshd|AnyDesk|RustDesk|TeamViewer|chromoting|tvnserver) service \(sample\): (?:$state|service name not found \(Win32 1060\))$") },
     @{ Name = 'consent-health'; Args = 'consent-health'; Patterns = @('^(camera|microphone): state=(sampled|missing|partial) open_records=\d+ ended_records=\d+ invalid=\d+$') },
     @{ Name = 'privacy-health'; Args = 'privacy-health'; Patterns = @($privacy, $registration, $controller, '^Privacy event monitoring: inactive\. Screen recording and keyboard interception coverage unknown\.$') },
-    @{ Name = 'sessions'; Args = 'sessions'; Patterns = @('^examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$') },
+    @{ Name = 'sessions'; Args = 'sessions'; Patterns = @('^examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$', '^Current session Windows remote control: (?:reported|not_reported|unknown)$') },
     @{ Name = 'smb-sessions'; Args = 'smb-sessions'; Patterns = @('^SMB server session entries \(sampled state\): (?:\d+|at least \d+ \(partial; more entries may exist\))$') },
     @{ Name = 'sessions-history'; Args = 'sessions-history'; Patterns = @($history) },
     @{ Name = 'admin-history'; Args = 'admin-history'; Patterns = @($history) },
@@ -180,6 +189,7 @@ foreach ($probe in $probes) {
             'privacy-health' { 5 }
             'consent-health' { 2 }
             'remote-inventory' { 32 }
+            'sessions' { 2 }
             'sessions-history' { 5 }
             'admin-history' { 3 }
             'snapshot' { 2 }
