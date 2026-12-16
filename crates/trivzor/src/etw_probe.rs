@@ -146,6 +146,16 @@ impl Session {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "ci-privacy-probe"))]
+    fn stop_after_setup_error(&mut self, error: io::Error) -> io::Error {
+        match self.stop() {
+            Ok(_) => error,
+            Err(stop_error) => io::Error::other(format!(
+                "ETW setup failed ({error}); controller stop failed ({stop_error})"
+            )),
+        }
+    }
+
     fn stop(&mut self) -> io::Result<(u32, u32, u32)> {
         if !self.active {
             return Err(io::Error::other("ETW stop handle retired"));
@@ -269,16 +279,22 @@ fn consume_interval(
     action: impl FnOnce(&Session) -> io::Result<()>,
 ) -> io::Result<((u32, u32, u32), io::Result<()>)> {
     let mut logfile = EVENT_TRACE_LOGFILEW {
-        LoggerName: name.as_mut_ptr(),
+        LoggerName: if name.is_empty() {
+            ptr::null_mut()
+        } else {
+            name.as_mut_ptr()
+        },
         ..Default::default()
     };
     logfile.Anonymous1.ProcessTraceMode =
         PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
     logfile.Anonymous2.EventRecordCallback = callback;
-    // SAFETY: live name and initialized real-time logfile, static callback.
+    // SAFETY: live NUL-terminated name (or null for the invalid-source
+    // fixture), initialized real-time logfile and static callback.
     let consumer = unsafe { OpenTraceW(&mut logfile) };
     if consumer.Value == u64::MAX {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        return Err(session.stop_after_setup_error(error));
     }
     let (notify, completed) = std::sync::mpsc::sync_channel(1);
     let worker = match thread::Builder::new().spawn(move || {
@@ -290,8 +306,15 @@ fn consume_interval(
         Ok(value) => value,
         Err(error) => {
             // SAFETY: processing never began; close the owned consumer.
-            unsafe { CloseTrace(consumer) };
-            return Err(error);
+            let status = unsafe { CloseTrace(consumer) };
+            let error = if status == ERROR_SUCCESS {
+                error
+            } else {
+                io::Error::other(format!(
+                    "ETW worker start failed ({error}); consumer close failed (Win32={status})"
+                ))
+            };
+            return Err(session.stop_after_setup_error(error));
         }
     };
     // Keep the owned consumer and its callback state alive through cleanup
@@ -700,6 +723,54 @@ mod tests {
         owned_trace_consumer_cleanup(false, true);
         owned_trace_action_failure(false);
         owned_trace_action_failure(true);
+        owned_trace_setup_failure();
+    }
+
+    fn owned_trace_setup_failure() {
+        use windows_sys::Win32::Foundation::{
+            ERROR_ALREADY_EXISTS, ERROR_BAD_PATHNAME, ERROR_INVALID_PARAMETER,
+        };
+
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
+        let name = wide(FIXTURE_NAME);
+        let session = Session::open_with_guid(&name, FIXTURE_GUID).expect("own empty controller");
+        let created = session.handle.Value;
+        assert_eq!(
+            query_owned(&FIXTURE_GUID).expect("own identity").map(|h| h.Value),
+            Some(created)
+        );
+        let Err(collision) = Session::open_with_guid(&name, WRONG_GUID) else {
+            panic!("existing fixture name must reject a second controller");
+        };
+        assert_eq!(collision.raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32));
+        assert_eq!(
+            query_owned(&FIXTURE_GUID).expect("identity after collision").map(|h| h.Value),
+            Some(created)
+        );
+        // No logger and no file: force a documented native OpenTrace failure.
+        // No provider is enabled, and no action or consumer should run.
+        let error = consume_interval(session, &mut [], Some(discard_record), |_| {
+            panic!("invalid consumer source must reject before action");
+        })
+        .expect_err("native consumer setup must fail");
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("independent postflight")
+                .is_none(),
+            "owned empty controller still present"
+        );
+        assert!(
+            error.raw_os_error().is_some_and(|code| {
+                code == ERROR_BAD_PATHNAME as i32 || code == ERROR_INVALID_PARAMETER as i32
+            }),
+            "expected original native setup error after cleanup: {error}"
+        );
+        println!("Owned empty ETW setup: collision rejected, native consumer failure, absence verified");
     }
 
     fn owned_trace_action_failure(panic_action: bool) {
