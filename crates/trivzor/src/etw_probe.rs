@@ -741,7 +741,9 @@ mod tests {
         let session = Session::open_with_guid(&name, FIXTURE_GUID).expect("own empty controller");
         let created = session.handle.Value;
         assert_eq!(
-            query_owned(&FIXTURE_GUID).expect("own identity").map(|h| h.Value),
+            query_owned(&FIXTURE_GUID)
+                .expect("own identity")
+                .map(|h| h.Value),
             Some(created)
         );
         let Err(collision) = Session::open_with_guid(&name, WRONG_GUID) else {
@@ -749,7 +751,9 @@ mod tests {
         };
         assert_eq!(collision.raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32));
         assert_eq!(
-            query_owned(&FIXTURE_GUID).expect("identity after collision").map(|h| h.Value),
+            query_owned(&FIXTURE_GUID)
+                .expect("identity after collision")
+                .map(|h| h.Value),
             Some(created)
         );
         // No logger and no file: force a documented native OpenTrace failure.
@@ -770,7 +774,9 @@ mod tests {
             }),
             "expected original native setup error after cleanup: {error}"
         );
-        println!("Owned empty ETW setup: collision rejected, native consumer failure, absence verified");
+        println!(
+            "Owned empty ETW setup: collision rejected, native consumer failure, absence verified"
+        );
     }
 
     fn owned_trace_action_failure(panic_action: bool) {
