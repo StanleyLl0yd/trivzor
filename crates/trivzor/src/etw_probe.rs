@@ -711,7 +711,10 @@ mod tests {
                 "--nocapture",
             ])
             .env("TRIVZOR_CI_ETW_CONSUMER_CHILD", "1")
-            .env("TRIVZOR_CI_ETW_CONSUMER_CANCEL", if cancel { "1" } else { "0" })
+            .env(
+                "TRIVZOR_CI_ETW_CONSUMER_CANCEL",
+                if cancel { "1" } else { "0" },
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
