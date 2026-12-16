@@ -645,7 +645,9 @@ mod tests {
         }
         if std::env::var("TRIVZOR_CI_ETW_CONSUMER_CANCEL").as_deref() == Ok("1") {
             // The parent owns the controller and retains its existing watchdog.
-            // Keep the receipt pipe quiet after acknowledgement.
+            // Wait until the parent has enabled and revalidated the controller.
+            std::io::stdin().read_exact(&mut gate).expect("cancel gate");
+            assert_eq!(gate, [2]);
             let (notify, completed) = mpsc::sync_channel(1);
             let worker = thread::spawn(move || {
                 // SAFETY: own live consumer; discard-only callback.
@@ -734,7 +736,6 @@ mod tests {
                 .take()
                 .ok_or_else(|| io::Error::other("missing gate"))?;
             input.write_all(&[1])?;
-            drop(input);
             if receive
                 .recv_timeout(Duration::from_secs(5))
                 .map_err(io::Error::other)??
@@ -757,8 +758,12 @@ mod tests {
                     return Err(io::Error::other("consumer did not terminate abnormally"));
                 }
             } else if cancel {
+                if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created) {
+                    return Err(io::Error::other("cancel controller identity mismatch"));
+                }
                 // The child must return before the parent stops the controller.
                 let started = Instant::now();
+                input.write_all(&[2])?;
                 if !wait_child(&mut child.0)?.success() {
                     return Err(io::Error::other("consumer cancellation incomplete"));
                 }
