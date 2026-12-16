@@ -561,9 +561,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "disposable hosted ETW active-consumer death fixture only"]
-    fn native_owned_trace_cleanup_after_consumer_death() {
+    #[ignore = "disposable hosted ETW active-consumer lifecycle fixture only"]
+    fn native_owned_trace_consumer_lifecycle() {
         hosted_guard();
+        owned_trace_consumer_cleanup(false);
+        owned_trace_consumer_cleanup(true);
+    }
+
+    fn owned_trace_consumer_cleanup(abrupt: bool) {
         assert!(
             query_owned(&FIXTURE_GUID)
                 .expect("read-only preflight")
@@ -624,13 +629,15 @@ mod tests {
             }
             owned.enable(&crate::dxgi_manifest::DXGKRNL, ids, None, scope.keyword())?;
             if child.0.try_wait()?.is_some() {
-                return Err(io::Error::other("consumer exited before death control"));
+                return Err(io::Error::other("consumer exited before lifecycle control"));
             }
-            // Only the process created by this fixture; never a supplied PID.
-            child.0.kill()?;
-            let exited = wait_child(&mut child.0)?;
-            if exited.success() {
-                return Err(io::Error::other("consumer did not terminate abnormally"));
+            if abrupt {
+                // Only the process created by this fixture; never a supplied PID.
+                child.0.kill()?;
+                let exited = wait_child(&mut child.0)?;
+                if exited.success() {
+                    return Err(io::Error::other("consumer did not terminate abnormally"));
+                }
             }
             if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
                 || query_owned(&WRONG_GUID).is_ok()
@@ -638,9 +645,23 @@ mod tests {
             {
                 return Err(io::Error::other("owned controller identity check failed"));
             }
+            if !abrupt && child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("consumer exited before normal stop"));
+            }
             let started = Instant::now();
-            let _loss = owned.stop()?;
+            let loss = owned.stop()?;
             let elapsed = started.elapsed();
+            if !abrupt {
+                let drain_started = Instant::now();
+                let exited = wait_child(&mut child.0)?;
+                if !exited.success() || loss != (0, 0, 0) {
+                    return Err(io::Error::other("normal consumer drain incomplete"));
+                }
+                println!(
+                    "Owned active consumer returned normally; drain_ms={}; loss={loss:?}",
+                    drain_started.elapsed().as_millis()
+                );
+            }
             if query_owned(&FIXTURE_GUID)?.is_some() {
                 return Err(io::Error::other("owned session still present"));
             }
@@ -648,13 +669,13 @@ mod tests {
         })();
         drop(child);
         reader.join().expect("owned receipt reader");
-        let elapsed = result.expect("active provider cleanup after consumer death");
+        let elapsed = result.expect("active provider consumer lifecycle cleanup");
         assert!(
             elapsed <= Duration::from_secs(5),
             "native stop exceeded observation budget"
         );
         println!(
-            "Owned active DXGI controller stopped after owned consumer death; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
+            "Owned active DXGI controller stopped; abrupt={abrupt}; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
             elapsed.as_millis()
         );
     }
