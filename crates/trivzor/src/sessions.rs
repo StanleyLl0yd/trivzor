@@ -373,9 +373,8 @@ mod tests {
         let text = crate::localization::Localized::render(|| {
             overview(&sample, RemoteControl::NotReported)
         });
-        let unavailable = crate::localization::Localized::render(|| {
-            overview(&failed, RemoteControl::Reported)
-        });
+        let unavailable =
+            crate::localization::Localized::render(|| overview(&failed, RemoteControl::Reported));
         let unknown = overview(&Ok(Snapshot::default()), RemoteControl::Unknown);
         assert!(text.contains("active=1 | disconnected=2 | unclassified=3"));
         assert!(text.contains("not reported"));

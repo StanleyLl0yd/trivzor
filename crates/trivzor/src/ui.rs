@@ -2461,7 +2461,9 @@ mod tests {
         assert!(overview.contains("SMB summary"));
         assert!(!overview.contains("Detailed RDP sentinel"));
         assert!(!overview.contains("Detailed SMB sentinel"));
-        assert!(overview.find("Inventory summary").unwrap() < overview.find("Camera summary").unwrap());
+        assert!(
+            overview.find("Inventory summary").unwrap() < overview.find("Camera summary").unwrap()
+        );
         assert!(overview.contains("Camera summary"));
         assert!(overview.contains("Inventory summary"));
         assert!(overview.contains("Screen capture and keyboard interception: not monitored."));
