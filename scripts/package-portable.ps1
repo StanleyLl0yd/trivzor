@@ -197,13 +197,13 @@ try {
         throw 'Packaged read-only DXGI metadata health failed'
     }
     if (@($privacyHealth | Where-Object { $_ -cmatch '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 1) { throw 'Packaged ETW controller identity missing' }
-    if (@($privacyHealth | Where-Object { $_ -ceq 'Win32k registration header metadata: available (2 descriptors; keyword 0x0000000000000400).' }).Count -ne 1) { throw 'Packaged Win32k header metadata missing' }
+    if (@($privacyHealth | Where-Object { $_ -ceq 'Win32k registration header and scalar metadata: available (2 descriptors; keyword 0x0000000000000400).' }).Count -ne 1) { throw 'Packaged Win32k header and scalar metadata missing' }
     $privacyRu = @(& $unpackedCli --lang=ru privacy-health)
     if ($LASTEXITCODE -ne 0 -or $privacyRu.Count -ne 5 -or $privacyRu -notcontains 'Мониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно.' -or @($privacyRu | Where-Object { $_ -cmatch '^Манифест кадров DXGI: доступен \(2 дескриптора; маска 0x[0-9a-f]{16}\)\.$' }).Count -ne 1) {
         throw 'Packaged Russian privacy health presentation failed'
     }
     if (@($privacyRu | Where-Object { $_ -cmatch '^Стандартный признак прав контроллера ETW: (?:присутствует|отсутствует|неизвестно)\. Разрешения не проверены\.$' }).Count -ne 1) { throw 'Packaged Russian ETW controller identity missing' }
-    if (@($privacyRu | Where-Object { $_ -ceq 'Манифест заголовков регистрации Win32k: доступен (2 дескриптора; маска 0x0000000000000400).' }).Count -ne 1) { throw 'Packaged Russian Win32k header metadata missing' }
+    if (@($privacyRu | Where-Object { $_ -ceq 'Манифест заголовков и числовых полей регистрации Win32k: доступен (2 дескриптора; маска 0x0000000000000400).' }).Count -ne 1) { throw 'Packaged Russian Win32k header and scalar metadata missing' }
     $inactive = Start-Process -FilePath $unpackedCli -ArgumentList @('privacy', '--experimental', '1') -NoNewWindow -Wait -PassThru
     if ($inactive.ExitCode -ne 1) { throw 'Packaged CLI unexpectedly accepts hosted experimental command' }
     Write-Output 'Extracted CLI: bilingual read-only DXGI manifest health; tracing command excluded.'
@@ -244,7 +244,7 @@ try {
         throw 'Packaged client check missing remote inventory aggregate rows'
     }
     if (@($clientReport | Where-Object { $_ -cmatch '^  ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$' }).Count -ne 2) { throw 'Client check missing controller identity aggregates' }
-    if (@($clientReport | Where-Object { $_ -ceq '  Win32k registration header metadata: available (2 descriptors; keyword 0x0000000000000400).' }).Count -ne 2) { throw 'Client check missing Win32k header metadata aggregates' }
+    if (@($clientReport | Where-Object { $_ -ceq '  Win32k registration header and scalar metadata: available (2 descriptors; keyword 0x0000000000000400).' }).Count -ne 2) { throw 'Client check missing Win32k header and scalar metadata aggregates' }
     foreach ($expectedRow in @(
         "checkout=$head", "tree=$tree", "gui_sha256=$exeHash", "cli_sha256=$cliHash",
         'package_metadata_hashes=matched; publisher authenticity not established',
