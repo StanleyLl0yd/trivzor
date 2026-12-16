@@ -301,8 +301,8 @@ public static class TrivzorIconGate {
     # Launch the exact extracted GUI executable, verify its own visible
     # native window, then request ordinary close and require exit code zero.
     # This is a disposable CI process; forced cleanup is a failure, not PASS.
-    $englishTitle = 'Trivzor | Activity and coverage (M0)'
-    $russianTitle = 'Trivzor | Активность и покрытие (M0)'
+    $englishTitle = 'Trivzor | Activity and coverage'
+    $russianTitle = 'Trivzor | Активность и покрытие'
     $defaultTitle = if (([TrivzorIconGate]::GetUserDefaultUILanguage() -band 0x3ff) -eq 0x19) { $russianTitle } else { $englishTitle }
     foreach ($case in @(
         @{ Argument = $null; Title = $defaultTitle },

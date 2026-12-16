@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 0.2.0
+
+- Separate native bilingual monitoring-counter cards and clearer window title (candidate).
+
 ## 0.1.0 — Technical Preview
 
 - Native bilingual portable UI, tray and explicit coverage limits.
