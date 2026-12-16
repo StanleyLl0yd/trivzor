@@ -3,8 +3,8 @@ use crate::snapshot::wide;
 use std::io::{Read, Write};
 use std::mem::size_of;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, mpsc};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 use std::{io, ptr, thread};
 use windows_sys::Win32::System::Diagnostics::Etw::{
@@ -397,7 +397,6 @@ fn controlled_foreground_registration() {
         external_registration(usage, label).expect("owned external registration attribution");
     }
 }
-
 
 struct OwnedChild(Child);
 
