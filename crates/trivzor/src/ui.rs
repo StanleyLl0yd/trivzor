@@ -1296,14 +1296,9 @@ impl Window {
                         heading as usize,
                         1,
                     );
-                    for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32).chain([
-                        STATUS_ID,
-                        FOOTER_ID,
-                        CONTENT_ID,
-                        THEME_ID,
-                        LANGUAGE_ID,
-                    ])
-                    .chain(METRIC_LABELS)
+                    for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32)
+                        .chain([STATUS_ID, FOOTER_ID, CONTENT_ID, THEME_ID, LANGUAGE_ID])
+                        .chain(METRIC_LABELS)
                     {
                         SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, body as usize, 1);
                     }
