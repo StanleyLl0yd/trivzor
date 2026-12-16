@@ -280,7 +280,9 @@ pub(crate) fn registration_scope() -> io::Result<Scope> {
         || actual.Level != item.Level
         || actual.Keyword != item.Keyword
     {
-        return Err(io::Error::other("Win32k registration manifest identity mismatch"));
+        return Err(io::Error::other(
+            "Win32k registration manifest identity mismatch",
+        ));
     }
     registration_scalar_fields(bytes)?;
     Ok(scope)
