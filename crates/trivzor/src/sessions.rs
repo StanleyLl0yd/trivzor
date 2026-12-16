@@ -2,10 +2,10 @@
 //! addresses, session content or remote connections.
 use std::{io, ptr, slice};
 use windows_sys::Win32::System::RemoteDesktop::{
-    WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive, WTSClientProtocolType,
-    WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected, WTSDown,
+    ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive,
+    WTSClientProtocolType, WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected, WTSDown,
     WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSQuerySessionInformationW,
-    WTSReset, WTSShadow, ProcessIdToSessionId,
+    WTSReset, WTSShadow,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTECONTROL};
 
@@ -326,7 +326,10 @@ mod tests {
     fn remote_control_metric_is_session_scoped_and_zero_is_not_absence() {
         assert_eq!(RemoteControl::classify(Some(1), 1), RemoteControl::Reported);
         assert_eq!(RemoteControl::classify(Some(1), -1), RemoteControl::Reported);
-        assert_eq!(RemoteControl::classify(Some(1), 0), RemoteControl::NotReported);
+        assert_eq!(
+            RemoteControl::classify(Some(1), 0),
+            RemoteControl::NotReported
+        );
         for session in [None, Some(0), Some(u32::MAX)] {
             assert_eq!(RemoteControl::classify(session, 1), RemoteControl::Unknown);
             assert_eq!(RemoteControl::classify(session, 0), RemoteControl::Unknown);
