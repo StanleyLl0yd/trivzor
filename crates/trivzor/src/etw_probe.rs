@@ -4,7 +4,7 @@ use std::mem::{offset_of, size_of};
 #[cfg(any(test, feature = "ci-privacy-probe"))]
 use std::thread;
 #[cfg(any(test, feature = "ci-privacy-probe"))]
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, ptr};
 use windows_sys::Win32::Foundation::{
     ERROR_ACTIVE_CONNECTIONS, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND,
@@ -187,6 +187,56 @@ impl Drop for Session {
 }
 
 #[cfg(any(test, feature = "ci-privacy-probe"))]
+fn finish_consumer(
+    consumer: PROCESSTRACE_HANDLE,
+    worker: thread::JoinHandle<u32>,
+    completed: std::sync::mpsc::Receiver<()>,
+    stopped: bool,
+    drain_budget: Duration,
+) -> io::Result<u32> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use windows_sys::Win32::Foundation::ERROR_CTX_CLOSE_PENDING;
+
+    let timed_out = stopped
+        && matches!(
+            completed.recv_timeout(drain_budget),
+            Err(RecvTimeoutError::Timeout)
+        );
+    let cancel = !stopped || timed_out;
+    let close_status = if cancel {
+        // SAFETY: only the OpenTrace handle owned by this interval. A
+        // real-time consumer may be closed while ProcessTrace is running.
+        Some(unsafe { CloseTrace(consumer) })
+    } else {
+        None
+    };
+    // Never detach a worker that may still access callback state. The
+    // drain budget triggers cancellation, not a hard native-call deadline.
+    let processed = worker
+        .join()
+        .map_err(|_| io::Error::other("ETW worker panic"));
+    let status = close_status.unwrap_or_else(|| {
+        // SAFETY: processing has returned; close our consumer exactly once.
+        unsafe { CloseTrace(consumer) }
+    });
+    if status != ERROR_SUCCESS && !(cancel && status == ERROR_CTX_CLOSE_PENDING) {
+        eprintln!("ETW interval consumer close failed: Win32={status}");
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let processed = processed?;
+    if timed_out {
+        eprintln!(
+            "ETW interval drain budget exceeded; cancellation close={status}; process={processed}"
+        );
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "ETW consumer drain incomplete",
+        ));
+    }
+    Ok(processed)
+}
+
+#[cfg(any(test, feature = "ci-privacy-probe"))]
 pub(crate) fn interval(
     provider: &GUID,
     event_ids: [u16; 2],
@@ -216,9 +266,12 @@ pub(crate) fn interval(
     if consumer.Value == u64::MAX {
         return Err(io::Error::last_os_error());
     }
+    let (notify, completed) = std::sync::mpsc::sync_channel(1);
     let worker = match thread::Builder::new().spawn(move || {
         // SAFETY: one live processing handle; other inputs intentionally null.
-        unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) }
+        let status = unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) };
+        let _ = notify.send(());
+        status
     }) {
         Ok(value) => value,
         Err(error) => {
@@ -234,21 +287,13 @@ pub(crate) fn interval(
     let stopped = session.stop().inspect_err(|error| {
         eprintln!("ETW interval stop failed: Win32={:?}", error.raw_os_error());
     });
-    if stopped.is_err() {
-        // SAFETY: cancel our consumer if the controller stop failed.
-        unsafe { CloseTrace(consumer) };
-    }
-    let processed = worker
-        .join()
-        .map_err(|_| io::Error::other("ETW worker panic"));
-    if stopped.is_ok() {
-        // SAFETY: processing ended; close the owned consumer exactly once.
-        let status = unsafe { CloseTrace(consumer) };
-        if status != 0 {
-            eprintln!("ETW interval consumer close failed: Win32={status}");
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-    }
+    let processed = finish_consumer(
+        consumer,
+        worker,
+        completed,
+        stopped.is_ok(),
+        Duration::from_secs(5),
+    );
     let loss = stopped?;
     let status = processed?;
     if status != 0 {
@@ -598,23 +643,49 @@ mod tests {
             receipt.write_all(&[0xa1]).expect("consumer receipt");
             receipt.flush().expect("consumer receipt flush");
         }
-        // SAFETY: owned live processing handle, no payload callback.
-        let processed = unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) };
-        // SAFETY: processing ended; close the owned consumer once.
-        let closed = unsafe { CloseTrace(consumer) };
-        assert_eq!(processed, 0);
-        assert_eq!(closed, 0);
+        if std::env::var("TRIVZOR_CI_ETW_CONSUMER_CANCEL").as_deref() == Ok("1") {
+            // The parent owns the controller and retains its existing watchdog.
+            // Wait until the parent has enabled and revalidated the controller.
+            std::io::stdin().read_exact(&mut gate).expect("cancel gate");
+            assert_eq!(gate, [2]);
+            let (notify, completed) = mpsc::sync_channel(1);
+            let worker = thread::spawn(move || {
+                // SAFETY: own live consumer; discard-only callback.
+                let status = unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) };
+                let _ = notify.send(());
+                status
+            });
+            let started = Instant::now();
+            let error = finish_consumer(
+                consumer,
+                worker,
+                completed,
+                true,
+                Duration::from_millis(200),
+            )
+            .expect_err("live controller must not produce a complete drain");
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+            assert!(started.elapsed() <= Duration::from_secs(5));
+        } else {
+            // SAFETY: owned live processing handle, no payload callback.
+            let processed = unsafe { ProcessTrace(&consumer, 1, ptr::null(), ptr::null()) };
+            // SAFETY: processing ended; close the owned consumer once.
+            let closed = unsafe { CloseTrace(consumer) };
+            assert_eq!(processed, 0);
+            assert_eq!(closed, 0);
+        }
     }
 
     #[test]
     #[ignore = "disposable hosted ETW active-consumer lifecycle fixture only"]
     fn native_owned_trace_consumer_lifecycle() {
         hosted_guard();
-        owned_trace_consumer_cleanup(false);
-        owned_trace_consumer_cleanup(true);
+        owned_trace_consumer_cleanup(false, false);
+        owned_trace_consumer_cleanup(true, false);
+        owned_trace_consumer_cleanup(false, true);
     }
 
-    fn owned_trace_consumer_cleanup(abrupt: bool) {
+    fn owned_trace_consumer_cleanup(abrupt: bool, cancel: bool) {
         assert!(
             query_owned(&FIXTURE_GUID)
                 .expect("read-only preflight")
@@ -640,6 +711,10 @@ mod tests {
                 "--nocapture",
             ])
             .env("TRIVZOR_CI_ETW_CONSUMER_CHILD", "1")
+            .env(
+                "TRIVZOR_CI_ETW_CONSUMER_CANCEL",
+                if cancel { "1" } else { "0" },
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -653,6 +728,8 @@ mod tests {
                 let mut byte = [0];
                 let result = receipt.read_exact(&mut byte).map(|()| byte[0]);
                 let _ = send.send(result);
+                // Drain only the owned child pipe to EOF; retain no diagnostics.
+                let _ = std::io::copy(&mut receipt, &mut std::io::sink());
             })
             .expect("owned receipt reader");
         let result = (|| -> io::Result<Duration> {
@@ -662,7 +739,6 @@ mod tests {
                 .take()
                 .ok_or_else(|| io::Error::other("missing gate"))?;
             input.write_all(&[1])?;
-            drop(input);
             if receive
                 .recv_timeout(Duration::from_secs(5))
                 .map_err(io::Error::other)??
@@ -684,6 +760,23 @@ mod tests {
                 if exited.success() {
                     return Err(io::Error::other("consumer did not terminate abnormally"));
                 }
+            } else if cancel {
+                if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created) {
+                    return Err(io::Error::other("cancel controller identity mismatch"));
+                }
+                // The child must return before the parent stops the controller.
+                let started = Instant::now();
+                input.write_all(&[2])?;
+                if !wait_child(&mut child.0)?.success() {
+                    return Err(io::Error::other("consumer cancellation incomplete"));
+                }
+                if started.elapsed() > Duration::from_secs(5) {
+                    return Err(io::Error::other("consumer cancellation exceeded budget"));
+                }
+                println!(
+                    "Owned consumer drain timeout cancellation returned; elapsed_ms={}; no coverage accepted",
+                    started.elapsed().as_millis()
+                );
             }
             if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
                 || query_owned(&WRONG_GUID).is_ok()
@@ -691,13 +784,13 @@ mod tests {
             {
                 return Err(io::Error::other("owned controller identity check failed"));
             }
-            if !abrupt && child.0.try_wait()?.is_some() {
+            if !abrupt && !cancel && child.0.try_wait()?.is_some() {
                 return Err(io::Error::other("consumer exited before normal stop"));
             }
             let started = Instant::now();
             let loss = owned.stop()?;
             let elapsed = started.elapsed();
-            if !abrupt {
+            if !abrupt && !cancel {
                 let drain_started = Instant::now();
                 let exited = wait_child(&mut child.0)?;
                 if !exited.success() || loss != (0, 0, 0) {
@@ -721,7 +814,7 @@ mod tests {
             "native stop exceeded observation budget"
         );
         println!(
-            "Owned active DXGI controller stopped; abrupt={abrupt}; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
+            "Owned active DXGI controller stopped; abrupt={abrupt}; cancel={cancel}; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
             elapsed.as_millis()
         );
     }
