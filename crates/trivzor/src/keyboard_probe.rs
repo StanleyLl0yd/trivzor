@@ -291,10 +291,7 @@ fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
     let classified = counts[2..]
         .iter()
         .try_fold(0u32, |sum, count| sum.checked_add(*count));
-    if loss != (0, 0, 0)
-        || REJECTED.load(Ordering::Relaxed) != 0
-        || classified != Some(counts[1])
-    {
+    if loss != (0, 0, 0) || REJECTED.load(Ordering::Relaxed) != 0 || classified != Some(counts[1]) {
         return Err(io::Error::other(
             "registration metadata interval incomplete",
         ));
@@ -357,12 +354,10 @@ fn controlled_foreground_registration() {
             counts[0], counts[1]
         );
         assert_eq!(counts[0], 0, "unexpected WinEvent control header");
-        if counts[1] == 0 {
-            println!(
-                "INCONCLUSIVE: successful foreground {label} registration, no matching header."
-            );
-            continue;
-        }
+        assert_ne!(
+            counts[1], 0,
+            "INCONCLUSIVE: successful foreground {label} registration, no matching header."
+        );
         let expected = if usage == 2 {
             [counts[1], 0, 0, 0]
         } else {
