@@ -243,6 +243,24 @@ fn snapshot() -> io::Result<Snapshot> {
     Ok(result)
 }
 
+fn overview(sample: &io::Result<Snapshot>, remote_control: RemoteControl) -> String {
+    let sessions = match sample {
+        Ok(value) => crate::trf!(
+            "Visible RDP: active={} | disconnected={} | unclassified={}",
+            "Видимые RDP-сеансы: активные={} | отключённые={} | неклассифицированные={}",
+            value.active_rdp,
+            value.disconnected_rdp,
+            value.unknown
+        ),
+        Err(_) => crate::tr!(
+            "RDP sample unavailable; coverage unknown.",
+            "Выборка RDP недоступна; покрытие неизвестно."
+        )
+        .into(),
+    };
+    format!("{sessions}\r\n{}", remote_control.display())
+}
+
 pub(crate) fn sample_display() -> crate::localization::Localized {
     let remote_control = RemoteControl::read();
     let sample = snapshot();
@@ -258,6 +276,7 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
         };
         format!("{sessions}\r\n{}", remote_control.display())
     })
+    .with_overview(|| overview(&sample, remote_control))
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -340,6 +359,34 @@ mod tests {
         assert_eq!(RemoteControl::Reported.label(), "reported");
         assert_eq!(RemoteControl::NotReported.label(), "not_reported");
         assert_eq!(RemoteControl::Unknown.label(), "unknown");
+    }
+
+    #[test]
+    fn compact_session_evidence_preserves_unknown_and_independent_indication() {
+        let sample = Ok(Snapshot {
+            active_rdp: 1,
+            disconnected_rdp: 2,
+            unknown: 3,
+            ..Snapshot::default()
+        });
+        let failed = Err(io::Error::from_raw_os_error(5));
+        let text = crate::localization::Localized::render(|| {
+            overview(&sample, RemoteControl::NotReported)
+        });
+        let unavailable = crate::localization::Localized::render(|| {
+            overview(&failed, RemoteControl::Reported)
+        });
+        let unknown = overview(&Ok(Snapshot::default()), RemoteControl::Unknown);
+        assert!(text.contains("active=1 | disconnected=2 | unclassified=3"));
+        assert!(text.contains("not reported"));
+        assert!(unavailable.contains("RDP sample unavailable"));
+        assert!(unavailable.contains("Windows reports"));
+        assert!(unknown.contains("indication unavailable"));
+        crate::localization::initialize(Some(crate::localization::Language::Russian));
+        assert!(text.contains("активные=1 | отключённые=2 | неклассифицированные=3"));
+        assert!(unavailable.contains("Выборка RDP недоступна"));
+        assert!(unavailable.contains("Windows сообщает"));
+        crate::localization::initialize(Some(crate::localization::Language::English));
     }
 
     #[test]
