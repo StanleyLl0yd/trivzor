@@ -6,6 +6,9 @@ use std::thread;
 #[cfg(any(test, feature = "ci-privacy-probe"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{io, ptr};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACTIVE_CONNECTIONS, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND,
+};
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 use windows_sys::core::GUID;
 
@@ -46,7 +49,15 @@ struct EventIds {
 
 struct Session {
     handle: CONTROLTRACE_HANDLE,
+    // Whether another stop may be attempted, not a coverage indicator.
     active: bool,
+}
+
+fn retire_after_stop(status: u32) -> bool {
+    matches!(
+        status,
+        ERROR_SUCCESS | ERROR_MORE_DATA | ERROR_WMI_INSTANCE_NOT_FOUND | ERROR_ACTIVE_CONNECTIONS
+    )
 }
 
 impl Session {
@@ -136,6 +147,9 @@ impl Session {
     }
 
     fn stop(&mut self) -> io::Result<(u32, u32, u32)> {
+        if !self.active {
+            return Err(io::Error::other("ETW stop handle retired"));
+        }
         let mut properties = Properties::new();
         // SAFETY: only the successfully created session handle; writable
         // properties buffer with trailing name storage, no existing session by name.
@@ -147,10 +161,15 @@ impl Session {
                 EVENT_TRACE_CONTROL_STOP,
             )
         };
-        if status != 0 {
+        // ControlTrace may report an error after stopping (MORE_DATA), when
+        // already absent, or while stopping. Never reuse that handle. A
+        // non-success status still fails the sample; statistics are unknown.
+        if retire_after_stop(status) {
+            self.active = false;
+        }
+        if status != ERROR_SUCCESS {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
-        self.active = false;
         Ok((
             properties.native.EventsLost,
             properties.native.RealTimeBuffersLost,
@@ -419,6 +438,33 @@ mod tests {
     const FIXTURE_NAME: &str = "Trivzor-M0-Hosted-OwnershipFixture";
     const FIXTURE_GUID: GUID = GUID::from_u128(0x513f423e_5daa_4358_ae31_ac8c3d6b7a82);
     const WRONG_GUID: GUID = GUID::from_u128(0x83a70bc8_7bc8_4b41_8a6e_345807b5d424);
+
+    #[test]
+    fn terminal_stop_status_retires_handle_without_accepting_error() {
+        for status in [
+            ERROR_SUCCESS,
+            ERROR_MORE_DATA,
+            ERROR_WMI_INSTANCE_NOT_FOUND,
+            ERROR_ACTIVE_CONNECTIONS,
+        ] {
+            assert!(retire_after_stop(status));
+        }
+        for status in [
+            ERROR_ACCESS_DENIED,
+            windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER,
+            u32::MAX,
+        ] {
+            assert!(!retire_after_stop(status));
+        }
+        let mut retired = Session {
+            handle: CONTROLTRACE_HANDLE::default(),
+            active: false,
+        };
+        assert_eq!(
+            retired.stop().unwrap_err().to_string(),
+            "ETW stop handle retired"
+        );
+    }
 
     fn hosted_guard() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
