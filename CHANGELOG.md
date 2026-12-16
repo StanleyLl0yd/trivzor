@@ -2,7 +2,8 @@
 
 ## Unreleased — 0.2.0
 
-- Separate native bilingual monitoring-counter cards and clearer window title (candidate).
+- Separate native bilingual monitoring-counter cards and clearer window title.
+- Device usage records displayed in local time with explicit UTC offsets and safe UTC fallback (candidate).
 
 ## 0.1.0 — Technical Preview
 
