@@ -327,7 +327,13 @@ impl Sample {
             let time = |end: bool| {
                 times
                     .get(index)
-                    .and_then(|pair| if end { pair.1.as_deref() } else { pair.0.as_deref() })
+                    .and_then(|pair| {
+                        if end {
+                            pair.1.as_deref()
+                        } else {
+                            pair.0.as_deref()
+                        }
+                    })
                     .unwrap_or(crate::tr!("unknown time", "неизвестное время"))
             };
             let row = match usage {
@@ -443,17 +449,17 @@ mod tests {
         assert_eq!(offset_minutes(0, 600_000_000 * 1500), None);
         assert_eq!(offset_minutes(0, 600_000_000 * 330), Some(330));
         assert_eq!(offset_minutes(600_000_000 * 210, 0), Some(-210));
-        assert_eq!(
-            local_label(&instant, -210),
-            "2026-12-16 23:45:00 UTC-03:30"
-        );
+        assert_eq!(local_label(&instant, -210), "2026-12-16 23:45:00 UTC-03:30");
         let zone = current_zone().expect("host time-zone query");
         let rendered = display_time(value, Some(&zone)).expect("host local time");
         assert!(
             rendered.contains(" UTC+") || rendered.contains(" UTC-"),
             "valid host conversion must include the offset"
         );
-        assert_eq!(classify(Some(value), Some(value)), Usage::Ended(value, value));
+        assert_eq!(
+            classify(Some(value), Some(value)),
+            Usage::Ended(value, value)
+        );
     }
 
     #[test]
@@ -544,7 +550,11 @@ mod tests {
             )
         );
         let times = sample.row_times(None);
-        assert!(!sample.display_rows("Camera", MAX_SHOWN, &times).contains("Private"));
+        assert!(
+            !sample
+                .display_rows("Camera", MAX_SHOWN, &times)
+                .contains("Private")
+        );
         assert!(!sample.counts("camera").contains("fixture.exe"));
         set(&app, STOP, start + 20_000_000);
         let sample = Sample::read(&path);
