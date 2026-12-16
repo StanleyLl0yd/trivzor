@@ -253,7 +253,21 @@ pub(crate) fn interval(
     #[cfg(not(test))]
     println!("Requested transient ETW session: {session_name}");
     let mut name = wide(&session_name);
-    let mut session = Session::open(&name)?;
+    let session = Session::open(&name)?;
+    consume_interval(session, &mut name, callback, |session| {
+        session
+            .enable(provider, event_ids, process_ids, keyword)
+            .and_then(|()| action())
+    })
+}
+
+#[cfg(any(test, feature = "ci-privacy-probe"))]
+fn consume_interval(
+    mut session: Session,
+    name: &mut [u16],
+    callback: PEVENT_RECORD_CALLBACK,
+    action: impl FnOnce(&Session) -> io::Result<()>,
+) -> io::Result<((u32, u32, u32), io::Result<()>)> {
     let mut logfile = EVENT_TRACE_LOGFILEW {
         LoggerName: name.as_mut_ptr(),
         ..Default::default()
@@ -280,9 +294,9 @@ pub(crate) fn interval(
             return Err(error);
         }
     };
-    let result = session
-        .enable(provider, event_ids, process_ids, keyword)
-        .and_then(|()| action());
+    // Keep the owned consumer and its callback state alive through cleanup
+    // even if the Rust action unwinds. This does not catch aborts or faults.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(&session)));
     // Stop flushes buffered events. Always close/join even when the action fails.
     let stopped = session.stop().inspect_err(|error| {
         eprintln!("ETW interval stop failed: Win32={:?}", error.raw_os_error());
@@ -300,6 +314,7 @@ pub(crate) fn interval(
         eprintln!("ETW interval consumer processing failed: Win32={status}");
         return Err(io::Error::from_raw_os_error(status as i32));
     }
+    let result = result.map_err(|_| io::Error::other("ETW interval action panicked"))?;
     Ok((loss, result))
 }
 
@@ -683,6 +698,58 @@ mod tests {
         owned_trace_consumer_cleanup(false, false);
         owned_trace_consumer_cleanup(true, false);
         owned_trace_consumer_cleanup(false, true);
+        owned_trace_action_failure(false);
+        owned_trace_action_failure(true);
+    }
+
+    fn owned_trace_action_failure(panic_action: bool) {
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("read-only preflight")
+                .is_none(),
+            "fixture already exists; no takeover"
+        );
+        let scope = crate::dxgi_manifest::scope().expect("validated lifecycle descriptors");
+        let ids = scope.descriptors.map(|item| item.Id);
+        let mut name = wide(FIXTURE_NAME);
+        let session = Session::open_with_guid(&name, FIXTURE_GUID).expect("own controller");
+        let created = session.handle.Value;
+        let outcome = consume_interval(session, &mut name, Some(discard_record), |session| {
+            if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created) {
+                return Err(io::Error::other("fixture controller identity mismatch"));
+            }
+            session.enable(
+                &crate::dxgi_manifest::DXGKRNL,
+                ids,
+                Some(&[std::process::id()]),
+                scope.keyword(),
+            )?;
+            thread::sleep(Duration::from_millis(100));
+            assert!(!panic_action, "synthetic owned ETW action panic");
+            Err(io::Error::other("synthetic owned ETW action error"))
+        });
+        assert!(
+            query_owned(&FIXTURE_GUID)
+                .expect("independent postflight")
+                .is_none(),
+            "owned session still present"
+        );
+        if panic_action {
+            assert_eq!(
+                outcome.expect_err("panic must reject interval").to_string(),
+                "ETW interval action panicked"
+            );
+        } else {
+            let (loss, result) = outcome.expect("owned cleanup completed");
+            assert_eq!(loss, (0, 0, 0));
+            assert_eq!(
+                result.expect_err("action must fail").to_string(),
+                "synthetic owned ETW action error"
+            );
+        }
+        println!(
+            "Owned ETW action failure cleanup: panic={panic_action}; interval rejected; consumer joined; absence verified"
+        );
     }
 
     fn owned_trace_consumer_cleanup(abrupt: bool, cancel: bool) {
