@@ -46,7 +46,8 @@ const CONTENT_ID: i32 = 1;
 const HEADING_ID: i32 = 2;
 const FOOTER_ID: i32 = 3;
 const STATUS_ID: i32 = 4;
-const METRIC_ID: i32 = 5;
+const METRIC_LABELS: [i32; 3] = [20, 22, 24];
+const METRIC_VALUES: [i32; 3] = [21, 23, 25];
 const THEME_ID: i32 = 6;
 const LANGUAGE_ID: i32 = 7;
 const NAV_START: i32 = 10;
@@ -54,6 +55,18 @@ const NAV_START: i32 = 10;
 const EDIT_SET_MARGINS: u32 = 0x00d3;
 const NAV_LABELS: [&str; 4] = ["Overview", "Activity", "History", "Coverage & Health"];
 const NAV_LABELS_RU: [&str; 4] = ["Обзор", "Активность", "История", "Покрытие и состояние"];
+
+fn metric_labels() -> [&'static str; 3] {
+    [
+        crate::tr!("Live observations", "Наблюдения"),
+        crate::tr!("Rejected records", "Отклонено"),
+        crate::tr!("Interruptions", "Прерывания"),
+    ]
+}
+
+fn metric_ids() -> impl Iterator<Item = i32> {
+    METRIC_LABELS.into_iter().chain(METRIC_VALUES)
+}
 
 fn nav_label(index: usize) -> &'static str {
     match crate::localization::current() {
@@ -474,7 +487,10 @@ fn repaint_theme(top: HWND, cycle: bool) {
                 let _ = set_child_text(button, &label);
             }
             InvalidateRect(top, ptr::null(), 1);
-            for id in [HEADING_ID, STATUS_ID, METRIC_ID, CONTENT_ID, FOOTER_ID] {
+            for id in [HEADING_ID, STATUS_ID, CONTENT_ID, FOOTER_ID]
+                .into_iter()
+                .chain(metric_ids())
+            {
                 let child = GetDlgItem(top, id);
                 if !child.is_null() {
                     InvalidateRect(child, ptr::null(), 1);
@@ -532,13 +548,14 @@ fn paint_background(top: HWND, dc: HDC) -> Option<LRESULT> {
 fn paint_control(top: HWND, child: HWND, dc: HDC) -> Option<LRESULT> {
     // SAFETY: child handle passed by synchronous WM_CTLCOLOR* message.
     let id = unsafe { GetDlgCtrlID(child) };
-    if ![HEADING_ID, STATUS_ID, METRIC_ID, CONTENT_ID, FOOTER_ID].contains(&id) {
+    let metric = metric_ids().any(|metric_id| id == metric_id);
+    if !metric && ![HEADING_ID, STATUS_ID, CONTENT_ID, FOOTER_ID].contains(&id) {
         return None;
     }
     THEMES.with(|themes| {
         let themes = themes.borrow();
         let palette = themes.get(&(top as usize))?.palette.as_ref()?;
-        let panel = matches!(id, STATUS_ID | METRIC_ID | CONTENT_ID);
+        let panel = metric || matches!(id, STATUS_ID | CONTENT_ID);
         let background = if panel {
             palette.colors.panel
         } else {
@@ -702,8 +719,16 @@ fn resize(top: HWND) {
         }
         move_child(THEME_ID, s(12), s(180), nav_width, s(40));
         move_child(LANGUAGE_ID, s(12), s(226), nav_width, s(40));
-        move_child(METRIC_ID, left, s(116), body_width, s(42));
-        move_child(CONTENT_ID, left, s(162), body_width, height - s(212));
+        let gap = s(8);
+        let available = (body_width - gap * 2).max(0);
+        for index in 0..3 {
+            let start = available * index as i32 / 3;
+            let end = available * (index as i32 + 1) / 3;
+            let x = left + start + gap * index as i32;
+            move_child(METRIC_LABELS[index], x, s(116), end - start, s(24));
+            move_child(METRIC_VALUES[index], x, s(140), end - start, s(40));
+        }
+        move_child(CONTENT_ID, left, s(188), body_width, height - s(238));
         move_child(
             FOOTER_ID,
             s(12),
@@ -1076,8 +1101,8 @@ impl Window {
             tray: None,
         };
         let title = wide(crate::tr!(
-            "Trivzor | Activity and coverage (M0)",
-            "Trivzor | Активность и покрытие (M0)"
+            "Trivzor | Activity and coverage",
+            "Trivzor | Активность и покрытие"
         ));
         // SAFETY: registered class, live title, valid module, no creation parameter.
         window.top = unsafe {
@@ -1169,15 +1194,26 @@ impl Window {
             0,
             0,
         )?;
-        child_control(
-            window.top,
-            instance,
-            "STATIC",
-            crate::tr!("Live observations: 0", "Текущие наблюдения: 0"),
-            METRIC_ID,
-            0,
-            0,
-        )?;
+        for (index, label) in metric_labels().into_iter().enumerate() {
+            child_control(
+                window.top,
+                instance,
+                "STATIC",
+                label,
+                METRIC_LABELS[index],
+                SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                0,
+            )?;
+            child_control(
+                window.top,
+                instance,
+                "STATIC",
+                "0",
+                METRIC_VALUES[index],
+                SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                0,
+            )?;
+        }
         child_control(
             window.top,
             instance,
@@ -1259,13 +1295,15 @@ impl Window {
                     );
                     for id in (NAV_START..NAV_START + NAV_LABELS.len() as i32).chain([
                         STATUS_ID,
-                        METRIC_ID,
                         FOOTER_ID,
                         CONTENT_ID,
                         THEME_ID,
                         LANGUAGE_ID,
-                    ]) {
+                    ]).chain(METRIC_LABELS) {
                         SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, body as usize, 1);
+                    }
+                    for id in METRIC_VALUES {
+                        SendMessageW(GetDlgItem(self.top, id), WM_SETFONT, heading as usize, 1);
                     }
                     if !self.heading_font.is_null() {
                         DeleteObject(self.heading_font);
@@ -1343,11 +1381,10 @@ impl Window {
 
     fn render(&self, view: &ActivityView, page: Page) -> io::Result<()> {
         // SAFETY: these native child controls are owned by this live window.
-        let (heading, status, metric) = unsafe {
+        let (heading, status) = unsafe {
             (
                 GetDlgItem(self.top, HEADING_ID),
                 GetDlgItem(self.top, STATUS_ID),
-                GetDlgItem(self.top, METRIC_ID),
             )
         };
         set_child_text(
@@ -1362,16 +1399,21 @@ impl Window {
                 view.status
             ),
         )?;
-        set_child_text(
-            metric,
-            &crate::trf!(
-                "Live observations: {}    Rejected: {}    Interruptions: {}",
-                "Текущие наблюдения: {}    Отклонено: {}    Прерывания: {}",
-                view.observed,
-                view.rejected,
-                view.recovery.interruptions
-            ),
-        )?;
+        for (index, (label, value)) in metric_labels()
+            .into_iter()
+            .zip([view.observed, view.rejected, view.recovery.interruptions])
+            .enumerate()
+        {
+            // SAFETY: owned native child controls, exact bounded IDs.
+            let (label_child, value_child) = unsafe {
+                (
+                    GetDlgItem(self.top, METRIC_LABELS[index]),
+                    GetDlgItem(self.top, METRIC_VALUES[index]),
+                )
+            };
+            set_child_text(label_child, label)?;
+            set_child_text(value_child, &value.to_string())?;
+        }
         for index in 0..NAV_LABELS.len() {
             let label = nav_label(index);
             // SAFETY: owned native navigation button.
@@ -1404,8 +1446,8 @@ impl Window {
         set_child_text(
             self.top,
             crate::tr!(
-                "Trivzor | Activity and coverage (M0)",
-                "Trivzor | Активность и покрытие (M0)"
+                "Trivzor | Activity and coverage",
+                "Trivzor | Активность и покрытие"
             ),
         )?;
         repaint_theme(self.top, false);
@@ -2726,6 +2768,41 @@ mod tests {
         second
             .set_text("second fixture still owns its window")
             .unwrap();
+    }
+
+    #[test]
+    fn native_metrics_display_typed_counts_in_both_languages() {
+        let window = Window::new().expect("native metric cards");
+        let mut view = ActivityView::new("Security fixture".into());
+        view.observed = 23;
+        view.rejected = 7;
+        view.recovery.interruptions = 2;
+        for language in [
+            crate::localization::Language::English,
+            crate::localization::Language::Russian,
+        ] {
+            crate::localization::initialize(Some(language));
+            window.render(&view, Page::Overview).expect("metric render");
+            for (index, label) in metric_labels().into_iter().enumerate() {
+                for (id, expected) in [
+                    (METRIC_LABELS[index], label),
+                    (METRIC_VALUES[index], ["23", "7", "2"][index]),
+                ] {
+                    let mut text = [0u16; 64];
+                    // SAFETY: own native child and bounded writable text buffer.
+                    let count = unsafe {
+                        GetWindowTextW(
+                            GetDlgItem(window.top, id),
+                            text.as_mut_ptr(),
+                            text.len() as i32,
+                        )
+                    };
+                    assert!(count > 0);
+                    assert_eq!(String::from_utf16(&text[..count as usize]).unwrap(), expected);
+                }
+            }
+        }
+        crate::localization::initialize(None);
     }
 
     #[test]

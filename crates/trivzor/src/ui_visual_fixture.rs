@@ -152,6 +152,46 @@ fn save_window(window: &Window, theme: Theme, path: &Path) -> io::Result<()> {
             "native visual fixture blank or palette incomplete: {counts:?}"
         )));
     }
+    // Inspect the native card surfaces as well as the existing buttons.
+    for id in metric_ids() {
+        let mut child = RECT::default();
+        // SAFETY: only geometry of the fixture's own native static control.
+        if unsafe { GetWindowRect(GetDlgItem(window.top, id), &mut child) } == 0 {
+            return Err(io::Error::other("metric geometry unavailable"));
+        }
+        let left = child.left - rect.left;
+        let right = child.right - rect.left;
+        let top = child.top - rect.top;
+        let bottom = child.bottom - rect.top;
+        if left < 0 || top < 0 || right > width || bottom > height || left >= right || top >= bottom
+        {
+            return Err(io::Error::other("metric outside fixture window"));
+        }
+        let mut panel = 0;
+        let mut foreground = 0;
+        for y in top..bottom {
+            for x in left..right {
+                let offset = (y as usize * width as usize + x as usize) * 4;
+                let pixel = &pixels[offset..offset + 4];
+                let color = rgb(
+                    u32::from(pixel[2]),
+                    u32::from(pixel[1]),
+                    u32::from(pixel[0]),
+                );
+                if color == palette.panel {
+                    panel += 1;
+                }
+                if color == palette.text {
+                    foreground += 1;
+                }
+            }
+        }
+        if panel < (right - left) * (bottom - top) / 2 || foreground < 4 {
+            return Err(io::Error::other(format!(
+                "metric surface or text missing: id={id}, panel={panel}, foreground={foreground}"
+            )));
+        }
+    }
     // Inspect each actual rendered native button, not just page-wide colors.
     let inset = crate::dpi::px(4, crate::dpi::current(window.top)).max(1);
     for id in theme_button_ids() {
