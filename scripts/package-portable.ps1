@@ -259,6 +259,7 @@ try {
         @($clientReport | Where-Object { $_ -cmatch '^  live interval ended; examined=\d+ observations=\d+; rejected=\d+; pending at cutoff=\d+; coverage unknown$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ observations=\d+ rejected=\d+ limit=\d+$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  examined=\d+ active_rdp=\d+ active_console=\d+ disconnected_rdp=\d+ other=\d+ unknown=\d+ limit=\d+$' }).Count -ne 1 -or
+        @($clientReport | Where-Object { $_ -cmatch '^  Current session Windows remote control: (?:reported|not_reported|unknown)$' }).Count -ne 1 -or
         @($clientReport | Where-Object { $_ -cmatch '^  SMB server session entries \(sampled state\): \d+$' }).Count -ne 1) {
         throw 'Client check missing expected aggregate rows'
     }

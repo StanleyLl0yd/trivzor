@@ -5,8 +5,9 @@ use windows_sys::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive, WTSClientProtocolType,
     WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected, WTSDown,
     WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSQuerySessionInformationW,
-    WTSReset, WTSShadow,
+    WTSReset, WTSShadow, ProcessIdToSessionId,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTECONTROL};
 
 const ACTIVE: i32 = WTSActive;
 const DISCONNECTED: i32 = WTSDisconnected;
@@ -20,6 +21,62 @@ const DOWN: i32 = WTSDown;
 const INIT: i32 = WTSInit;
 
 const LIMIT: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoteControl {
+    Reported,
+    NotReported,
+    Unknown,
+}
+
+impl RemoteControl {
+    fn classify(session: Option<u32>, metric: i32) -> Self {
+        match session {
+            None | Some(0 | u32::MAX) => Self::Unknown,
+            Some(_) if metric != 0 => Self::Reported,
+            Some(_) => Self::NotReported,
+        }
+    }
+
+    fn read() -> Self {
+        let mut id = u32::MAX;
+        // SAFETY: only the current process, writable scalar session ID.
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut id) } == 0
+            || id == 0
+            || id == u32::MAX
+        {
+            return Self::Unknown;
+        }
+        // SAFETY: read-only metric for the calling session. Zero does not
+        // distinguish a negative indication from an unavailable metric.
+        Self::classify(Some(id), unsafe { GetSystemMetrics(SM_REMOTECONTROL) })
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Reported => "reported",
+            Self::NotReported => "not_reported",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn display(self) -> &'static str {
+        match self {
+            Self::Reported => crate::tr!(
+                "Current session: Windows reports Terminal Services remote control. Not proof of input or recording.",
+                "Текущий сеанс: Windows сообщает об удалённом управлении через службы терминалов. Не доказательство ввода или записи."
+            ),
+            Self::NotReported => crate::tr!(
+                "Current session: Terminal Services remote control not reported (zero metric). Other methods and availability unknown.",
+                "Текущий сеанс: удалённое управление через службы терминалов не отмечено (нулевая метрика). Другие способы и доступность неизвестны."
+            ),
+            Self::Unknown => crate::tr!(
+                "Current session: Terminal Services remote-control indication unavailable. Coverage unknown.",
+                "Текущий сеанс: признак удалённого управления через службы терминалов недоступен. Покрытие неизвестно."
+            ),
+        }
+    }
+}
 
 struct Buffer(*mut core::ffi::c_void);
 
@@ -187,15 +244,19 @@ fn snapshot() -> io::Result<Snapshot> {
 }
 
 pub(crate) fn sample_display() -> crate::localization::Localized {
+    let remote_control = RemoteControl::read();
     let sample = snapshot();
-    crate::localization::Localized::render(|| match &sample {
-        Ok(value) => value.display(),
-        Err(error) => {
-            crate::trf!(
-                "RDP sessions (sampled state): unavailable ({error}). Coverage unknown.",
-                "RDP-сеансы: данные недоступны ({error}). Покрытие неизвестно."
-            )
-        }
+    crate::localization::Localized::render(|| {
+        let sessions = match &sample {
+            Ok(value) => value.display(),
+            Err(error) => {
+                crate::trf!(
+                    "RDP sessions (sampled state): unavailable ({error}). Coverage unknown.",
+                    "RDP-сеансы: данные недоступны ({error}). Покрытие неизвестно."
+                )
+            }
+        };
+        format!("{sessions}\r\n{}", remote_control.display())
     })
 }
 
@@ -207,6 +268,16 @@ pub(crate) fn run() -> io::Result<()> {
             "M0: локальная выборка сеансов WTS; не непрерывный мониторинг и не определение удалённого узла."
         )
     );
+    let remote_control = RemoteControl::read();
+    if crate::localization::current() == crate::localization::Language::Russian {
+        println!("{}", remote_control.display());
+    } else {
+        println!(
+            "Current session Windows remote control: {}",
+            remote_control.label()
+        );
+        println!("Terminal Services metric only; zero may be unavailable. Other methods unknown.");
+    }
     let result = snapshot()?;
     if crate::localization::current() == crate::localization::Language::Russian {
         println!("{}", result.display());
@@ -252,6 +323,20 @@ mod tests {
     }
 
     #[test]
+    fn remote_control_metric_is_session_scoped_and_zero_is_not_absence() {
+        assert_eq!(RemoteControl::classify(Some(1), 1), RemoteControl::Reported);
+        assert_eq!(RemoteControl::classify(Some(1), -1), RemoteControl::Reported);
+        assert_eq!(RemoteControl::classify(Some(1), 0), RemoteControl::NotReported);
+        for session in [None, Some(0), Some(u32::MAX)] {
+            assert_eq!(RemoteControl::classify(session, 1), RemoteControl::Unknown);
+            assert_eq!(RemoteControl::classify(session, 0), RemoteControl::Unknown);
+        }
+        assert_eq!(RemoteControl::Reported.label(), "reported");
+        assert_eq!(RemoteControl::NotReported.label(), "not_reported");
+        assert_eq!(RemoteControl::Unknown.label(), "unknown");
+    }
+
+    #[test]
     #[ignore = "read-only sample on disposable hosted Windows CI only"]
     fn native_session_snapshot() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
@@ -267,6 +352,10 @@ mod tests {
                 + result.unknown
         );
         println!("{}", result.counts());
+        println!(
+            "Current session Windows remote control: {}",
+            RemoteControl::read().label()
+        );
         crate::ui::assert_session_snapshot();
         println!(
             "Native WTS sample and startup UI; positive RDP and complete visibility not established."
