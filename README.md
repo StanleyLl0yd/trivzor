@@ -48,7 +48,7 @@ Local processing and storage, no required account or cloud service, and optional
 
 ## Where things stand
 
-**0.1.0 · Technical Preview.** The first portable version offers a native bilingual window and tray, selected Windows Security observations, sampled visible RDP/SMB state, camera/microphone Windows usage records, local TCP and remote-tool inventory, and explicit monitoring health. Use the portable ZIP when available on the Releases page; no installer or automatic elevation.
+**0.1.0 · Technical Preview.** The first portable version offers a native bilingual window and tray, selected Windows Security observations, sampled visible RDP/SMB state, camera/microphone Windows usage records, local TCP and remote-tool inventory, and explicit monitoring health. [Download the published portable ZIP](https://github.com/StanleyLl0yd/trivzor/releases/tag/v0.1.0); no installer or automatic elevation.
 
 Screen recording and keyboard interception are not monitored in this version. Windows usage records and sampled remote-access hints do not establish recording, malicious activity or comprehensive coverage. Hosted Windows Server verification is not physical Windows 10/11 client acceptance. The executables are unsigned. Closing the window ends monitoring.
 
