@@ -6,7 +6,7 @@ A personal security and privacy monitor for Windows 10/11 x64.
 
 **English** · [Русский](README.ru.md)
 
-`Rust-native` · `Local First` · `Early development (M0)`
+`Rust-native` · `Local First` · `0.1.0 · Technical Preview`
 
 [Official project page](https://stanleyll0yd.github.io/en/apps/trivzor/)
 
@@ -48,13 +48,11 @@ Local processing and storage, no required account or cloud service, and optional
 
 ## Where things stand
 
-**M0 · Technical Discovery.** Trivzor is an early prototype, not a finished security product.
+**0.1.0 · Technical Preview.** The first portable version offers a native bilingual window and tray, selected Windows Security observations, sampled visible RDP/SMB state, camera/microphone Windows usage records, local TCP and remote-tool inventory, and explicit monitoring health. Use the portable ZIP when available on the Releases page; no installer or automatic elevation.
 
-A native diagnostic window already displays selected Windows Security observations and audit-policy status. Controlled Windows Server tests have demonstrated local event delivery and identified promising metadata for certain Event Log RPC operations and the DXGI desktop-duplication object lifecycle.
+Screen recording and keyboard interception are not monitored in this version. Windows usage records and sampled remote-access hints do not establish recording, malicious activity or comprehensive coverage. Hosted Windows Server verification is not physical Windows 10/11 client acceptance. The executables are unsigned. Closing the window ends monitoring.
 
-Those experiments do not establish remote origin, screen recording detection, comprehensive coverage or Windows 10/11 client compatibility. There is no downloadable release or installer yet.
-
-The next destination is **v0.1.0 Technical Preview**: a useful portable monitor with camera/microphone usage records, remote-access inventory, a unified overview and explicit coverage limits. Later milestones will expand privacy monitoring, contextual analysis and user-authorized response, leading toward **v1.0.0**.
+Next: 0.2.0 expands verified privacy and remote-access detection, safe sensor activation and the branded interface.
 
 [Roadmap](ROADMAP.md) · [Detection coverage and evidence](DETECTION_MATRIX.md) · [Releases](https://github.com/StanleyLl0yd/trivzor/releases)
 

@@ -1,0 +1,129 @@
+name: Publish Trivzor 0.1.0
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: publish-trivzor-0-1-0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'StanleyLl0yd/trivzor' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: StanleyLl0yd/trivzor
+      SOURCE_RUN: ${{ github.event.workflow_run.id }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Verify trusted CI, package provenance and publish once
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tag=v0.1.0
+          repo="repos/$GH_REPO"
+          work="$(mktemp -d)"
+          cd "$work"
+
+          # Never replace an existing tag, draft or published release.
+          gh api --paginate "$repo/releases" --jq '.[] | select(.tag_name == "v0.1.0") | [.draft,.prerelease] | @tsv' > existing
+          if [[ -s existing ]]; then
+            [[ "$(cat existing)" == $'false\tfalse' ]] || { echo 'Existing draft or unexpected release; refusing overwrite'; exit 1; }
+            echo 'Version 0.1.0 already published; no changes.'
+            exit 0
+          fi
+          gh api "$repo/git/matching-refs/tags/v0.1.0" --jq '.[] | select(.ref == "refs/tags/v0.1.0") | .ref' > tags
+          [[ ! -s tags ]] || { echo 'Existing tag; refusing overwrite'; exit 1; }
+
+          gh api "$repo/actions/runs/$SOURCE_RUN" > run.json
+          jq -e --arg sha "$SOURCE_SHA" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == $repo and .path == ".github/workflows/ci.yml"
+          ' run.json >/dev/null
+          gh api "$repo/actions/runs/$SOURCE_RUN/jobs?per_page=100" > jobs.json
+          jq -e '
+            .total_count == 3 and
+            ([.jobs[] | select(.status == "completed" and .conclusion == "success") | .name] | sort) ==
+            (["Portable core","Rust Windows x64","RustSec dependency audit"] | sort)
+          ' jobs.json >/dev/null
+          gh api "$repo/branches/main" > main.json
+          jq -e --arg sha "$SOURCE_SHA" '.protected == true and .commit.sha == $sha and .commit.commit.verification.verified == true' main.json >/dev/null
+          tree="$(jq -er '.commit.commit.tree.sha' main.json)"
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
+          gh api "$repo/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
+          jq -e '[.artifacts[] | select(.name == "trivzor-m0-windows-x64-test" and .expired == false)] | length == 1' artifacts.json >/dev/null
+          gh run download "$SOURCE_RUN" --name trivzor-m0-windows-x64-test --dir package
+          gh api "$repo/contents/Cargo.lock?ref=$SOURCE_SHA" --jq .content | base64 -d > Cargo.lock
+
+          # Treat the trusted CI archive as data only; never run extracted code.
+          python3 - "$SOURCE_SHA" "$tree" <<'PY'
+          import hashlib, pathlib, re, stat, sys, zipfile
+          source, tree = sys.argv[1:]
+          root = pathlib.Path("package")
+          name = "trivzor-0.1.0-windows-x64.zip"
+          assert {p.name for p in root.iterdir()} == {name, "SHA256SUMS.txt"}
+          assert all(p.is_file() and not p.is_symlink() for p in root.iterdir())
+          archive = root / name
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          assert 0 < archive.stat().st_size <= 20 * 1024 * 1024
+          expected = digest(archive.read_bytes()) + "  " + name
+          assert (root / "SHA256SUMS.txt").read_text(encoding="utf-8-sig").strip() == expected
+          with zipfile.ZipFile(archive) as z:
+              infos = z.infolist()
+              names = [i.filename for i in infos]
+              assert len(names) == len(set(names)) and len(names) <= 64
+              assert sum(i.file_size for i in infos) <= 64 * 1024 * 1024
+              for i in infos:
+                  p = pathlib.PurePosixPath(i.filename)
+                  assert not p.is_absolute() and ".." not in p.parts and chr(92) not in i.filename
+                  assert not stat.S_ISLNK(i.external_attr >> 16)
+              assert z.testzip() is None
+              required = {"BUILD.txt","trivzor.exe","trivzor-cli.exe","LICENSE.txt","START-HERE.md","CLIENT-ACCEPTANCE.md","CLIENT-CHECK.ps1","licenses/INVENTORY.txt"}
+              assert required <= set(names)
+              assert all(n in required or n.startswith("licenses/") for n in names)
+              meta = {}
+              for line in z.read("BUILD.txt").decode("utf-8-sig").splitlines():
+                  if "=" in line:
+                      k, v = line.split("=", 1)
+                      assert k not in meta
+                      meta[k] = v
+              assert meta["version"] == "0.1.0" and meta["checkout"] == source and meta["tree"] == tree
+              assert meta["target"] == "x86_64-pc-windows-msvc"
+              assert meta["authenticode"] == meta["cli_authenticode"] == "NotSigned"
+              assert meta["gui_subsystem"] == "2" and meta["cli_subsystem"] == "3"
+              assert meta["cargo_lock_sha256"] == digest(pathlib.Path("Cargo.lock").read_bytes())
+              assert meta["executable_sha256"] == digest(z.read("trivzor.exe"))
+              assert meta["cli_sha256"] == digest(z.read("trivzor-cli.exe"))
+          print("Verified exact-main archive and executable hashes:", expected)
+          PY
+          # Recheck main after downloading the artifact. No checkout or code execution.
+          gh api "$repo/branches/main" | jq -e --arg sha "$SOURCE_SHA" '.protected and .commit.sha == $sha and .commit.commit.verification.verified' >/dev/null
+          cat > notes.md <<'NOTES'
+          First public portable version for Windows 10/11 x64 (Technical Preview).
+
+          - Native bilingual interface, light/dark/system themes, tray and explicit monitoring-health information.
+          - Selected Windows Security records; sampled RDP/SMB sessions, Terminal Services and remote administration metadata.
+          - Current-session Windows remote-control indication, camera/microphone usage records, TCP and remote-tool inventory.
+          - Read-only monitoring; no installer, service, automatic elevation or active response.
+
+          **Limitations:** screen recording and keyboard interception are not monitored. Privacy ETW remains inactive. Windows metadata, network observations and zero counts do not establish complete coverage, actual recording, malicious intent or absence of activity. Positive remote-control and device-use client acceptance remains pending. Hosted Windows Server tests do not establish Windows 10/11 client compatibility. Both executables are unsigned; do not bypass Windows or organizational security policies.
+
+          Extract the ZIP, verify SHA256SUMS.txt, read START-HERE.md and start trivzor.exe. Closing the window ends portable monitoring. License: PolyForm Noncommercial 1.0.0.
+
+          Первая публичная portable-версия для Windows 10/11 x64. Русский и английский интерфейс, темы, трей, выбранные события аудита Windows, выборки RDP/SMB, записи камеры и микрофона и инвентаризация удалённого доступа. Перехват клавиатуры и запись экрана не отслеживаются; ETW-сенсоры приватности не активированы. EXE не подписаны, клиентская приёмка ещё предстоит. Распакуйте ZIP, проверьте SHA-256, прочитайте START-HERE.md и запустите trivzor.exe.
+          NOTES
+          printf '\nSource: %s\nCI: https://github.com/%s/actions/runs/%s\n' "$SOURCE_SHA" "$GH_REPO" "$SOURCE_RUN" >> notes.md
+          gh release create "$tag" package/trivzor-0.1.0-windows-x64.zip package/SHA256SUMS.txt --target "$SOURCE_SHA" --title "Trivzor 0.1.0" --notes-file notes.md --prerelease=false --latest
+          gh api "$repo/releases/tags/$tag" > release.json
+          jq -e '.draft == false and .prerelease == false and .tag_name == "v0.1.0" and ([.assets[].name] | sort) == ["SHA256SUMS.txt","trivzor-0.1.0-windows-x64.zip"]' release.json >/dev/null
+          gh api "$repo/git/ref/tags/$tag" | jq -e --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha' >/dev/null
+          jq -r .html_url release.json

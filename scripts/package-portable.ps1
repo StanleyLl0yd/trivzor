@@ -1,4 +1,4 @@
-# Assemble a disposable CI test package; never publish a GitHub Release.
+# Assemble and verify the portable package; publication is separate.
 param(
     [Parameter(Mandatory = $true)]
     [string] $OutputDirectory
@@ -98,7 +98,7 @@ try {
     $cliSignature = (Get-AuthenticodeSignature -LiteralPath $cliExe).Status.ToString()
     if ($signature -ne 'NotSigned' -or $cliSignature -ne 'NotSigned') { throw 'Unexpected executable signing status' }
     @(
-        'Trivzor M0 CI test package; NOT a published release'
+        'Trivzor 0.1.0 portable package; publication verified separately'
         "version=$version"
         "checkout=$head"
         "tree=$tree"
@@ -113,7 +113,7 @@ try {
         $toolchain
     ) | Set-Content -LiteralPath (Join-Path $stage.FullName 'BUILD.txt') -Encoding utf8
 
-    $zipName = 'trivzor-m0-windows-x64.zip'
+    $zipName = "trivzor-$version-windows-x64.zip"
     $zip = Join-Path $output.FullName $zipName
     if (Test-Path -LiteralPath $zip) { throw 'Refusing to overwrite an existing package' }
     Compress-Archive -Path (Join-Path $stage.FullName '*') -DestinationPath $zip -CompressionLevel Optimal

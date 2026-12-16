@@ -3,9 +3,9 @@
 use std::{io, ptr, slice};
 use windows_sys::Win32::System::RemoteDesktop::{
     ProcessIdToSessionId, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS, WTS_SESSION_INFOW, WTSActive,
-    WTSClientProtocolType, WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected, WTSDown,
-    WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen, WTSQuerySessionInformationW,
-    WTSReset, WTSShadow,
+    WTSClientProtocolType, WTSConnectQuery, WTSConnectState, WTSConnected, WTSDisconnected,
+    WTSDown, WTSEnumerateSessionsW, WTSFreeMemory, WTSIdle, WTSInit, WTSListen,
+    WTSQuerySessionInformationW, WTSReset, WTSShadow,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTECONTROL};
 
@@ -325,7 +325,10 @@ mod tests {
     #[test]
     fn remote_control_metric_is_session_scoped_and_zero_is_not_absence() {
         assert_eq!(RemoteControl::classify(Some(1), 1), RemoteControl::Reported);
-        assert_eq!(RemoteControl::classify(Some(1), -1), RemoteControl::Reported);
+        assert_eq!(
+            RemoteControl::classify(Some(1), -1),
+            RemoteControl::Reported
+        );
         assert_eq!(
             RemoteControl::classify(Some(1), 0),
             RemoteControl::NotReported

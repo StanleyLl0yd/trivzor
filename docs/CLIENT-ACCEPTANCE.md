@@ -4,7 +4,7 @@ Use the exact extracted candidate on a Windows 10/11 machine that you own or are
 
 ## Preparation
 
-- Verify archive SHA-256 against its published CI checksum; keep the exact version, checkout and GUI/CLI SHA-256 from BUILD.txt.
+- Verify archive SHA-256 against the accompanying published checksum; keep the exact version, checkout and GUI/CLI SHA-256 from BUILD.txt.
 - Run CLIENT-CHECK.ps1 if permitted. Keep only the allowlisted report; it never includes app names, timestamps, addresses or PIDs. A matching hash is consistency, not publisher authentication. A completed probe requires a successful exit and distinct expected aggregate rows; duplicate or missing summary rows are incomplete. Completion never establishes sensor coverage or absence of activity. `CLIENT-CHECK.ps1 -SelfTest` checks synthetic aggregate shape only, without opening package files or launching diagnostics.
 - Start Trivzor as an ordinary user. Verify Overview, Coverage & Health, language switching and ordinary close/relaunch. Verify the actual Windows version/build.
 

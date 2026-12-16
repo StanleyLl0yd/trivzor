@@ -1,8 +1,11 @@
 //! Hosted-only foreground registration metadata experiment; never reads any input.
 use crate::snapshot::wide;
+use std::io::{Read, Write};
 use std::mem::size_of;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
 use std::{io, ptr, thread};
 use windows_sys::Win32::System::Diagnostics::Etw::{
     EVENT_RECORD, PROPERTY_DATA_DESCRIPTOR, TdhGetProperty, TdhGetPropertySize,
@@ -14,6 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow
 use windows_sys::core::GUID;
 
 const WIN32K: GUID = GUID::from_u128(0x8c416c79_d49b_4f01_a467_e56d3aa8234c);
+static SAMPLE_LOCK: Mutex<()> = Mutex::new(());
+static TARGET: AtomicU32 = AtomicU32::new(0);
 static REGISTRATION: AtomicU32 = AtomicU32::new(0);
 static CONTROL: AtomicU32 = AtomicU32::new(0);
 static REJECTED: AtomicU32 = AtomicU32::new(0);
@@ -39,7 +44,7 @@ fn registration_class(result: u32, page: u16, usage: u16, flags: u32) -> Registr
 }
 
 // SAFETY: event is a live borrowed record in its callback, with the exact
-// own-process descriptor and preflighted fixed-size schema. The only callers
+// owned-fixture descriptor and preflighted fixed-size schema. The only callers
 // request four numeric registration metadata fields; never input or pointers.
 unsafe fn fixed_property<const N: usize>(event: *mut EVENT_RECORD, name: &str) -> Option<[u8; N]> {
     let name = wide(name);
@@ -90,8 +95,10 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
     // SAFETY: callback-borrowed header; no direct UserData access, extended
     // data, keyboard state, input messages, or pointer fields.
     let header = unsafe { &(*event).EventHeader };
+    let target = TARGET.load(Ordering::Relaxed);
     if !crate::dxgi_manifest::same_guid(&header.ProviderId, &WIN32K)
-        || header.ProcessId != std::process::id()
+        || target == 0
+        || header.ProcessId != target
     {
         return;
     }
@@ -113,7 +120,7 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
     if item.Id != 1001 {
         return;
     }
-    // SAFETY: exact own-process descriptor; the hosted workflow preflights
+    // SAFETY: exact owned-fixture descriptor; the hosted workflow preflights
     // the complete v0 schema fingerprint. Read only these four scalars via TDH.
     let (Some(result), Some(page), Some(usage), Some(flags)) = (unsafe {
         (
@@ -262,23 +269,32 @@ impl Drop for Registration {
     }
 }
 
-fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
+fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
+    if target == 0 || target == 4 {
+        return Err(io::Error::other("invalid owned fixture target"));
+    }
+    let _guard = SAMPLE_LOCK
+        .try_lock()
+        .map_err(|_| io::Error::other("registration sample unavailable"))?;
     REGISTRATION.store(0, Ordering::Relaxed);
     CONTROL.store(0, Ordering::Relaxed);
     REJECTED.store(0, Ordering::Relaxed);
     for counter in &CLASSES {
         counter.store(0, Ordering::Relaxed);
     }
-    let pids = [std::process::id()];
-    let (loss, outcome) = crate::etw_probe::interval(
+    let pids = [target];
+    TARGET.store(target, Ordering::Relaxed);
+    let interval = crate::etw_probe::interval(
         &WIN32K,
         [1000, 1001],
         Some(&pids),
         0x400,
         Some(record),
         action,
-    )
-    .inspect_err(|error| report_error("ETW session/consumer", error))?;
+    );
+    TARGET.store(0, Ordering::Relaxed);
+    let (loss, outcome) =
+        interval.inspect_err(|error| report_error("ETW session/consumer", error))?;
     outcome.inspect_err(|error| report_error("ETW enable or action", error))?;
     let counts = [
         CONTROL.load(Ordering::Relaxed),
@@ -299,9 +315,7 @@ fn sample(action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
     Ok(counts)
 }
 
-#[test]
-#[ignore = "disposable hosted foreground registration metadata fixture only"]
-fn controlled_foreground_registration() {
+fn hosted_guard() {
     assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
     assert_eq!(
         std::env::var("RUNNER_ENVIRONMENT").as_deref(),
@@ -311,13 +325,19 @@ fn controlled_foreground_registration() {
         std::env::var("TRIVZOR_CI_KEYBOARD_REGISTRATION").as_deref(),
         Ok("1")
     );
+}
+
+#[test]
+#[ignore = "disposable hosted foreground registration metadata fixture only"]
+fn controlled_foreground_registration() {
+    hosted_guard();
     no_foreground().expect("fixture has no foreground window");
     assert!(
         registrations()
             .expect("initial registration metadata")
             .is_empty()
     );
-    let idle = sample(|| {
+    let idle = sample(std::process::id(), || {
         thread::sleep(Duration::from_millis(100));
         Ok(())
     })
@@ -328,7 +348,7 @@ fn controlled_foreground_registration() {
         // then remove it outside the observed interval.
         println!("Win32k fixture scenario: foreground {label} registration.");
         let mut owned = None;
-        let result = sample(|| {
+        let result = sample(std::process::id(), || {
             println!("Win32k fixture stage ETW enabled: action entered.");
             owned = Some(Registration::open(usage)?);
             println!("Win32k fixture stage registration metadata: verified.");
@@ -373,4 +393,143 @@ fn controlled_foreground_registration() {
             counts[2], counts[3], counts[4], counts[5]
         );
     }
+    for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
+        external_registration(usage, label).expect("owned external registration attribution");
+    }
+}
+
+struct OwnedChild(Child);
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            // Only the directly spawned fixture, never an externally supplied PID.
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn external_registration(usage: u16, label: &str) -> io::Result<()> {
+    let child = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "keyboard_probe::external_registration_child",
+            "--ignored",
+        ])
+        .env("TRIVZOR_CI_KEYBOARD_CHILD", label)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut child = OwnedChild(child);
+    let pid = child.0.id();
+    let identity = crate::inventory::ProcessIdentity::open(pid)?;
+    let mut input = child
+        .0
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("missing fixture gate"))?;
+    let mut receipt = child
+        .0
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("missing fixture receipt"))?;
+    let (notify, receive) = mpsc::sync_channel(1);
+    let reader = thread::Builder::new().spawn(move || {
+        let mut byte = [0];
+        let result = receipt.read_exact(&mut byte).map(|()| byte[0]);
+        let _ = notify.send(result);
+        // Drain the owned receipt pipe without retaining any diagnostics.
+        let _ = io::copy(&mut receipt, &mut io::sink());
+    })?;
+    let result = (|| -> io::Result<()> {
+        let idle = sample(pid, || {
+            if !identity.live() {
+                return Err(io::Error::other("fixture identity unavailable"));
+            }
+            thread::sleep(Duration::from_millis(100));
+            Ok(())
+        })?;
+        if idle != [0; 6] || !identity.live() || child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("external idle control incomplete"));
+        }
+        let counts = sample(pid, || {
+            if !identity.live() {
+                return Err(io::Error::other("fixture identity unavailable"));
+            }
+            input.write_all(&[1])?;
+            if receive
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(io::Error::other)??
+                != 0xa1
+                || !identity.live()
+            {
+                return Err(io::Error::other("external registration receipt invalid"));
+            }
+            thread::sleep(Duration::from_millis(100));
+            Ok(())
+        })?;
+        if !identity.live() || child.0.try_wait()?.is_some() {
+            return Err(io::Error::other("fixture identity lost through ETW drain"));
+        }
+        let expected = if usage == 2 {
+            [0, 1, 1, 0, 0, 0]
+        } else {
+            [0, 1, 0, 1, 0, 0]
+        };
+        if counts != expected {
+            return Err(io::Error::other("external registration class mismatch"));
+        }
+        input.write_all(&[2])?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.0.try_wait()? {
+                if !status.success() || identity.live() {
+                    return Err(io::Error::other("external fixture cleanup incomplete"));
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::other("external fixture exit timed out"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        println!(
+            "Win32k external owned {label} registration: exact class and live identity through drain verified; not interception."
+        );
+        Ok(())
+    })();
+    drop(input);
+    drop(child);
+    reader
+        .join()
+        .map_err(|_| io::Error::other("fixture receipt reader panicked"))?;
+    result
+}
+
+#[test]
+#[ignore = "directly owned hosted foreground registration child only"]
+fn external_registration_child() {
+    hosted_guard();
+    let usage = match std::env::var("TRIVZOR_CI_KEYBOARD_CHILD").as_deref() {
+        Ok("mouse") => 2,
+        Ok("keyboard") => 6,
+        _ => panic!("unsupported fixture mode"),
+    };
+    let mut input = io::stdin().lock();
+    let mut gate = [0];
+    input.read_exact(&mut gate).expect("registration gate");
+    assert_eq!(gate, [1]);
+    let mut owned = Registration::open(usage).expect("foreground registration metadata");
+    {
+        let mut receipt = io::stderr().lock();
+        receipt.write_all(&[0xa1]).expect("registration receipt");
+        receipt.flush().expect("flush receipt");
+    }
+    input.read_exact(&mut gate).expect("cleanup gate");
+    assert_eq!(gate, [2]);
+    owned.remove().expect("remove exact registration");
+    assert!(registrations().expect("postflight metadata").is_empty());
+    no_foreground().expect("fixture remains outside foreground");
 }
