@@ -252,13 +252,10 @@ pub(crate) fn registration_scope() -> io::Result<Scope> {
     let list = manifest_list(&mut provider)?;
     let scope = registration_pair(manifest_descriptors(&list)?)?;
     let item = scope.descriptors[1];
-    let mut requested = item;
     let info = metadata(|buffer, size| {
         // SAFETY: exact fixed provider and selected v0 descriptor, checked
         // static metadata output only; no trace or event instance.
-        unsafe {
-            TdhGetManifestEventInformation(&mut provider, &mut requested, buffer.cast(), size)
-        }
+        unsafe { TdhGetManifestEventInformation(&provider, &item, buffer.cast(), size) }
     })?;
     let bytes = info.bytes();
     if bytes.len() < offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray) {
