@@ -394,7 +394,9 @@ mod tests {
         assert!(unavailable.contains("Windows reports"));
         assert!(unknown.contains("indication unavailable"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
-        assert!(text.contains("активные RDP=1 | отключённые RDP=2 | неклассифицированные сеансы=3"));
+        assert!(
+            text.contains("активные RDP=1 | отключённые RDP=2 | неклассифицированные сеансы=3")
+        );
         assert!(unavailable.contains("Выборка RDP недоступна"));
         assert!(unavailable.contains("Windows сообщает"));
         crate::localization::initialize(Some(crate::localization::Language::English));
