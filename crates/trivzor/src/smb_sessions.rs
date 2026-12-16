@@ -76,6 +76,24 @@ fn snapshot() -> io::Result<Sample> {
     Sample::from_response(status, entries, !buffer.0.is_null())
 }
 
+fn overview(sample: &io::Result<Sample>) -> String {
+    match sample {
+        Ok(Sample::Complete(count)) => crate::trf!(
+            "SMB server entries: {count} (may include local and idle sessions; not file activity).",
+            "Записи сеансов SMB: {count} (включая возможные локальные и неактивные сеансы; не работа с файлами)."
+        ),
+        Ok(Sample::Partial(count)) => crate::trf!(
+            "SMB server entries: at least {count} (partial; may include local and idle sessions; not file activity).",
+            "Записи сеансов SMB: не менее {count} (неполная выборка; возможны локальные и неактивные сеансы; не работа с файлами)."
+        ),
+        Err(_) => crate::tr!(
+            "SMB sample unavailable; coverage unknown.",
+            "Выборка SMB недоступна; покрытие неизвестно."
+        )
+        .into(),
+    }
+}
+
 pub(crate) fn sample_display() -> crate::localization::Localized {
     let sample = snapshot();
     crate::localization::Localized::render(|| match &sample {
@@ -85,6 +103,12 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
             "Сеансы SMB-сервера: данные недоступны ({error}). Покрытие неизвестно."
         ),
     })
+    .with_overview(|| overview(&sample))
+}
+
+#[cfg(test)]
+pub(crate) fn visual_fixture() -> crate::localization::Localized {
+    crate::localization::Localized::render(|| overview(&Ok(Sample::Partial(2))))
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -102,6 +126,25 @@ pub(crate) fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_smb_evidence_distinguishes_zero_partial_and_failure() {
+        let zero = crate::localization::Localized::render(|| overview(&Ok(Sample::Complete(0))));
+        let partial = crate::localization::Localized::render(|| overview(&Ok(Sample::Partial(0))));
+        let failed = crate::localization::Localized::render(|| {
+            overview(&Err(io::Error::from_raw_os_error(5)))
+        });
+        assert!(zero.contains("entries: 0"));
+        assert!(zero.contains("not file activity"));
+        assert!(partial.contains("at least 0 (partial"));
+        assert!(partial.contains("local and idle sessions"));
+        assert!(failed.contains("unavailable; coverage unknown"));
+        crate::localization::initialize(Some(crate::localization::Language::Russian));
+        assert!(zero.contains("SMB: 0"));
+        assert!(partial.contains("не менее 0 (неполная выборка"));
+        assert!(failed.contains("Выборка SMB недоступна"));
+        crate::localization::initialize(Some(crate::localization::Language::English));
+    }
 
     #[test]
     fn exact_zero_partial_and_unavailable_remain_distinct() {

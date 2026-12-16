@@ -1714,17 +1714,17 @@ impl ActivityView {
             Page::Coverage => self.coverage_text(),
             Page::Overview => {
                 let mut text = crate::trf!(
-                    "MONITOR STATUS\r\nPortable, read-only. No installed service.\r\nCoverage: unknown. Screen capture and keyboard interception: not monitored.\r\nNo observations does not mean no activity.\r\n\r\nREMOTE SESSIONS (last samples)\r\n{}\r\n\r\n{}\r\n\r\nCAMERA / MICROPHONE (current-user Windows records)\r\n",
-                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nPortable, только чтение. Служба не установлена.\r\nПокрытие неизвестно. Захват экрана и перехват клавиатуры не отслеживаются.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\n\r\nУДАЛЁННЫЕ СЕАНСЫ (последние выборки)\r\n{}\r\n\r\n{}\r\n\r\nКАМЕРА И МИКРОФОН (записи Windows текущего пользователя)\r\n",
-                    self.session_status,
-                    self.smb_status
+                    "MONITOR STATUS\r\nPortable, read-only. No installed service.\r\nCoverage: unknown. Screen capture and keyboard interception: not monitored.\r\nNo observations does not mean no activity.\r\n\r\nREMOTE ACCESS (last samples; not continuous coverage)\r\n{}\r\n{}\r\n\r\n",
+                    "СОСТОЯНИЕ МОНИТОРИНГА\r\nPortable, только чтение. Служба не установлена.\r\nПокрытие неизвестно. Захват экрана и перехват клавиатуры не отслеживаются.\r\nОтсутствие наблюдений не означает отсутствие активности.\r\n\r\nУДАЛЁННЫЙ ДОСТУП (последние выборки; не непрерывное покрытие)\r\n{}\r\n{}\r\n\r\n",
+                    self.session_status.overview(),
+                    self.smb_status.overview()
                 );
-                text.push_str(self.consent_status.overview());
-                text.push_str(crate::tr!(
-                    "\r\n\r\nREMOTE ACCESS INVENTORY (sample)\r\n",
-                    "\r\n\r\nВОЗМОЖНОСТИ УДАЛЁННОГО ДОСТУПА (выборка)\r\n"
-                ));
                 text.push_str(self.inventory_status.overview());
+                text.push_str(crate::tr!(
+                    "\r\n\r\nCAMERA / MICROPHONE (current-user Windows records)\r\n",
+                    "\r\n\r\nКАМЕРА И МИКРОФОН (записи Windows текущего пользователя)\r\n"
+                ));
+                text.push_str(self.consent_status.overview());
                 text.push_str(&crate::trf!(
                     "\r\n\r\nMONITORING HEALTH (this run)\r\nPolicy changes={} | Log cleared={} | Audit loss={} | Shutdown={}\r\nThese records do not establish malicious intent.\r\n\r\nRECENT LIVE EVENTS (up to 4)\r\n",
                     "\r\n\r\nРАБОТОСПОСОБНОСТЬ МОНИТОРИНГА (этот запуск)\r\nИзменения политики={} | Очистка журнала={} | Потери аудита={} | Остановка службы={}\r\nЭти записи не доказывают вредоносный характер действий.\r\n\r\nПОСЛЕДНИЕ НОВЫЕ СОБЫТИЯ (до 4)\r\n",
@@ -2452,7 +2452,18 @@ mod tests {
         view.inventory_status =
             crate::localized!("Detailed inventory sentinel", "Подробная инвентаризация")
                 .with_overview(|| crate::tr!("Inventory summary", "Кратко: инвентаризация").into());
+        view.session_status = crate::localized!("Detailed RDP sentinel", "Подробные RDP")
+            .with_overview(|| crate::tr!("RDP summary", "Кратко: RDP").into());
+        view.smb_status = crate::localized!("Detailed SMB sentinel", "Подробные SMB")
+            .with_overview(|| crate::tr!("SMB summary", "Кратко: SMB").into());
         let overview = view.page_text(Page::Overview);
+        assert!(overview.contains("RDP summary"));
+        assert!(overview.contains("SMB summary"));
+        assert!(!overview.contains("Detailed RDP sentinel"));
+        assert!(!overview.contains("Detailed SMB sentinel"));
+        assert!(
+            overview.find("Inventory summary").unwrap() < overview.find("Camera summary").unwrap()
+        );
         assert!(overview.contains("Camera summary"));
         assert!(overview.contains("Inventory summary"));
         assert!(overview.contains("Screen capture and keyboard interception: not monitored."));
@@ -2461,8 +2472,12 @@ mod tests {
         let coverage = view.page_text(Page::Coverage);
         assert!(coverage.contains("Detailed camera sentinel"));
         assert!(coverage.contains("Detailed inventory sentinel"));
+        assert!(coverage.contains("Detailed RDP sentinel"));
+        assert!(coverage.contains("Detailed SMB sentinel"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
         assert!(view.page_text(Page::Overview).contains("Кратко: камера"));
+        assert!(view.page_text(Page::Overview).contains("Кратко: RDP"));
+        assert!(view.page_text(Page::Overview).contains("Кратко: SMB"));
         assert!(view.page_text(Page::Coverage).contains("Подробная камера"));
         crate::localization::initialize(Some(crate::localization::Language::English));
         view.consent_status = SessionKind::Consent.pending();

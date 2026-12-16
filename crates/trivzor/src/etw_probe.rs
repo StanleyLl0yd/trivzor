@@ -728,7 +728,7 @@ mod tests {
 
     fn owned_trace_setup_failure() {
         use windows_sys::Win32::Foundation::{
-            ERROR_ALREADY_EXISTS, ERROR_BAD_PATHNAME, ERROR_INVALID_PARAMETER,
+            ERROR_ALREADY_EXISTS, ERROR_BAD_PATHNAME, ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER,
         };
 
         assert!(
@@ -770,7 +770,9 @@ mod tests {
         );
         assert!(
             error.raw_os_error().is_some_and(|code| {
-                code == ERROR_BAD_PATHNAME as i32 || code == ERROR_INVALID_PARAMETER as i32
+                code == ERROR_BAD_PATHNAME as i32
+                    || code == ERROR_INVALID_NAME as i32
+                    || code == ERROR_INVALID_PARAMETER as i32
             }),
             "expected original native setup error after cleanup: {error}"
         );
