@@ -246,8 +246,8 @@ fn snapshot() -> io::Result<Snapshot> {
 fn overview(sample: &io::Result<Snapshot>, remote_control: RemoteControl) -> String {
     let sessions = match sample {
         Ok(value) => crate::trf!(
-            "Visible RDP: active={} | disconnected={} | unclassified={}",
-            "Видимые RDP-сеансы: активные={} | отключённые={} | неклассифицированные={}",
+            "Visible sessions: active RDP={} | disconnected RDP={} | unclassified sessions={}",
+            "Видимые сеансы: активные RDP={} | отключённые RDP={} | неклассифицированные сеансы={}",
             value.active_rdp,
             value.disconnected_rdp,
             value.unknown
@@ -277,6 +277,18 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
         format!("{sessions}\r\n{}", remote_control.display())
     })
     .with_overview(|| overview(&sample, remote_control))
+}
+
+#[cfg(test)]
+pub(crate) fn visual_fixture() -> crate::localization::Localized {
+    let sample = Ok(Snapshot {
+        active_rdp: 1,
+        disconnected_rdp: 2,
+        unknown: 3,
+        examined: 6,
+        ..Snapshot::default()
+    });
+    crate::localization::Localized::render(|| overview(&sample, RemoteControl::NotReported))
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -376,13 +388,13 @@ mod tests {
         let unavailable =
             crate::localization::Localized::render(|| overview(&failed, RemoteControl::Reported));
         let unknown = overview(&Ok(Snapshot::default()), RemoteControl::Unknown);
-        assert!(text.contains("active=1 | disconnected=2 | unclassified=3"));
+        assert!(text.contains("active RDP=1 | disconnected RDP=2 | unclassified sessions=3"));
         assert!(text.contains("not reported"));
         assert!(unavailable.contains("RDP sample unavailable"));
         assert!(unavailable.contains("Windows reports"));
         assert!(unknown.contains("indication unavailable"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
-        assert!(text.contains("активные=1 | отключённые=2 | неклассифицированные=3"));
+        assert!(text.contains("активные RDP=1 | отключённые RDP=2 | неклассифицированные сеансы=3"));
         assert!(unavailable.contains("Выборка RDP недоступна"));
         assert!(unavailable.contains("Windows сообщает"));
         crate::localization::initialize(Some(crate::localization::Language::English));

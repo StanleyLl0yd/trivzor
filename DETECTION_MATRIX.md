@@ -1,6 +1,6 @@
-# Detection matrix — M0
+# Detection matrix — M2
 
-Status: documented candidate / implemented candidate / runtime verified / unsupported or unknown. Controlled local 4625 audit-path evidence exists; no verified remote-origin or privacy detections yet. All require actual Windows 10/11 positive, negative, attribution, coverage, compatibility and failure tests where applicable.
+Status distinguishes production read-only observations, controlled hosted method evidence and unsupported or unknown coverage. v0.1.0 is published with read-only monitoring; physical Windows 11 acceptance is partial. Hosted DXGI frame and foreground input-registration evidence is not production detection, and no general remote-origin, recording or keyboard-interception claim is justified. Actual Windows 10/11 positive, negative, attribution, coverage, compatibility and failure acceptance remain required where applicable.
 
 | Capability | Candidate evidence | Prerequisite and limit | Status |
 |---|---|---|---|
@@ -12,11 +12,13 @@ Status: documented candidate / implemented candidate / runtime verified / unsupp
 | RDP session snapshot / lifecycle | WTS state; Security 4778/4779; fixed TerminalServices RCM/LSM history and future-only counts | existing LSM native delivery verified; no unique session or remote attribution; no future-positive client evidence | implemented; limited hosted runtime evidence |
 | Remote Registry | 5145 exact IPC$ / winreg endpoint hint | share check only; no RPC execution, registry read/write or host attribution proof | implemented candidate |
 | Remote Event Log (legacy) | 5145 exact IPC$ / eventlog endpoint hint | share check only; no RPC execution or log read proof | implemented candidate |
-| Remote Event Log (modern) | RPC/TCP, supported channels/ETW research | legacy pipe heuristic cannot cover MS-EVEN6 | discovery |
-| WMI/WinRM | fixed WinRM 6/91 and WMI-Activity 5858 v0 operational record counts | creation/error records only, no command outcome or remote attribution | implemented candidate, native gate pending |
+| Remote Event Log (modern) | hosted MS-EVEN6 RPC interface start metadata | legacy pipe heuristic cannot cover MS-EVEN6; no remote origin, successful call outcome or content read inferred | controlled same-host method evidence; production inactive |
+| WMI/WinRM | fixed WinRM 6/91 and WMI-Activity 5858 v0 operational record counts | creation/error records only, no command outcome or remote attribution | published read-only; hosted existing WinRM 91/WMI 5858 and local WMI future-only delivery verified; positive live WinRM/client acceptance open |
 | RPC/DCOM | method-specific hosted RPC ETW experiments / supported channels | MS-EVEN6 same-host start metadata verified, no general RPC/DCOM or remote-origin claim | discovery |
-| Screen capture/sharing/recording | method-specific DXGI duplication lifecycle headers (hosted fixture only); read-only manifest health candidate | object lifecycle not frame acquisition or recording; no production activation, attribution or complete coverage | hosted positive create/destroy 1/1 vs device-only 0; production coverage unknown |
-| Keyboard interception | Win32k generic registration headers (controlled hosted evidence); read-only header metadata health (#67 merged) | registration is not input delivery or interception; header cannot distinguish mouse/keyboard; no production activation; never collect input content | #66 hosted idle 0, separate own mouse/keyboard registrations 1/1; interception coverage unknown |
+| Screen capture/sharing/recording | hosted DXGI duplication lifecycle and frame headers; published static manifest health | lifecycle is not frame acquisition; controlled frame association is not universal attribution or recording; no pixel access | #51 external owned process create/destroy 1/1, successful opaque frame acquire/release 1/1 vs controls 0/0; production inactive |
+| Keyboard interception | hosted Win32k foreground registration headers plus four fixed numeric registration metadata fields; published static header health | bare header cannot distinguish devices; controlled classification is not input delivery, background monitoring or interception; no input content | #73/#75 owned foreground mouse/keyboard classifications matched independent native metadata, including external owned process; production inactive |
+| Camera/microphone | bounded current-user ConsentStore timestamps | open record may be stale; no capture or complete usage claim | published read-only; synthetic registry and physical historical sample verified; controlled device-use transition open |
+| Current-session remote control | Windows SM_REMOTECONTROL, scoped to calling nonzero session | zero is not reported, not proof of absence; no actual input/recording or other methods inferred | published read-only; hosted classification/sample verified; positive client shadowing open |
 | Health/audit degradation | Security 4719, 1100–1102; subscription health | record evidence, not proof of malicious activity or complete loss detection | implemented candidate; new event types require native validation |
 | P1/P2 | see PRODUCT.md | per-method experiments required | planned |
 

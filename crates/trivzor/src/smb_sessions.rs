@@ -83,8 +83,8 @@ fn overview(sample: &io::Result<Sample>) -> String {
             "Записи сеансов SMB: {count} (включая возможные локальные и неактивные сеансы; не работа с файлами)."
         ),
         Ok(Sample::Partial(count)) => crate::trf!(
-            "SMB server entries: at least {count} (partial; not file activity).",
-            "Записи сеансов SMB: не менее {count} (неполная выборка; не работа с файлами)."
+            "SMB server entries: at least {count} (partial; may include local and idle sessions; not file activity).",
+            "Записи сеансов SMB: не менее {count} (неполная выборка; возможны локальные и неактивные сеансы; не работа с файлами)."
         ),
         Err(_) => crate::tr!(
             "SMB sample unavailable; coverage unknown.",
@@ -104,6 +104,11 @@ pub(crate) fn sample_display() -> crate::localization::Localized {
         ),
     })
     .with_overview(|| overview(&sample))
+}
+
+#[cfg(test)]
+pub(crate) fn visual_fixture() -> crate::localization::Localized {
+    crate::localization::Localized::render(|| overview(&Ok(Sample::Partial(2))))
 }
 
 pub(crate) fn run() -> io::Result<()> {
@@ -132,6 +137,7 @@ mod tests {
         assert!(zero.contains("entries: 0"));
         assert!(zero.contains("not file activity"));
         assert!(partial.contains("at least 0 (partial"));
+        assert!(partial.contains("local and idle sessions"));
         assert!(failed.contains("unavailable; coverage unknown"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
         assert!(zero.contains("SMB: 0"));

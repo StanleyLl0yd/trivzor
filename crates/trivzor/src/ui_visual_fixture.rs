@@ -275,14 +275,9 @@ fn native_visual_fixture() {
             "Visual test fixture — synthetic data, sensors inactive.",
             "Визуальный тест — синтетические данные, сенсоры выключены."
         ));
-        view.session_status = crate::localized!(
-            "RDP sessions: not sampled in visual fixture.",
-            "RDP-сеансы: в визуальном тесте не проверяются."
-        );
-        view.smb_status = crate::localized!(
-            "SMB sessions: not sampled in visual fixture.",
-            "SMB-сеансы: в визуальном тесте не проверяются."
-        );
+        // Fixed synthetic samples through the production compact renderers.
+        view.session_status = crate::sessions::visual_fixture();
+        view.smb_status = crate::smb_sessions::visual_fixture();
         view.consent_status = crate::localized!(
             "Camera / microphone: not sampled in visual fixture.",
             "Камера / микрофон: в визуальном тесте не проверяются."
