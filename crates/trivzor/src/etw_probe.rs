@@ -6,6 +6,9 @@ use std::thread;
 #[cfg(any(test, feature = "ci-privacy-probe"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{io, ptr};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACTIVE_CONNECTIONS, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_WMI_INSTANCE_NOT_FOUND,
+};
 use windows_sys::Win32::System::Diagnostics::Etw::*;
 use windows_sys::core::GUID;
 
@@ -46,7 +49,15 @@ struct EventIds {
 
 struct Session {
     handle: CONTROLTRACE_HANDLE,
+    // Whether another stop may be attempted, not a coverage indicator.
     active: bool,
+}
+
+fn retire_after_stop(status: u32) -> bool {
+    matches!(
+        status,
+        ERROR_SUCCESS | ERROR_MORE_DATA | ERROR_WMI_INSTANCE_NOT_FOUND | ERROR_ACTIVE_CONNECTIONS
+    )
 }
 
 impl Session {
@@ -136,6 +147,9 @@ impl Session {
     }
 
     fn stop(&mut self) -> io::Result<(u32, u32, u32)> {
+        if !self.active {
+            return Err(io::Error::other("ETW stop handle retired"));
+        }
         let mut properties = Properties::new();
         // SAFETY: only the successfully created session handle; writable
         // properties buffer with trailing name storage, no existing session by name.
@@ -147,10 +161,15 @@ impl Session {
                 EVENT_TRACE_CONTROL_STOP,
             )
         };
-        if status != 0 {
+        // ControlTrace may report an error after stopping (MORE_DATA), when
+        // already absent, or while stopping. Never reuse that handle. A
+        // non-success status still fails the sample; statistics are unknown.
+        if retire_after_stop(status) {
+            self.active = false;
+        }
+        if status != ERROR_SUCCESS {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
-        self.active = false;
         Ok((
             properties.native.EventsLost,
             properties.native.RealTimeBuffersLost,
@@ -420,6 +439,33 @@ mod tests {
     const FIXTURE_GUID: GUID = GUID::from_u128(0x513f423e_5daa_4358_ae31_ac8c3d6b7a82);
     const WRONG_GUID: GUID = GUID::from_u128(0x83a70bc8_7bc8_4b41_8a6e_345807b5d424);
 
+    #[test]
+    fn terminal_stop_status_retires_handle_without_accepting_error() {
+        for status in [
+            ERROR_SUCCESS,
+            ERROR_MORE_DATA,
+            ERROR_WMI_INSTANCE_NOT_FOUND,
+            ERROR_ACTIVE_CONNECTIONS,
+        ] {
+            assert!(retire_after_stop(status));
+        }
+        for status in [
+            ERROR_ACCESS_DENIED,
+            windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER,
+            u32::MAX,
+        ] {
+            assert!(!retire_after_stop(status));
+        }
+        let mut retired = Session {
+            handle: CONTROLTRACE_HANDLE::default(),
+            active: false,
+        };
+        assert_eq!(
+            retired.stop().unwrap_err().to_string(),
+            "ETW stop handle retired"
+        );
+    }
+
     fn hosted_guard() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         assert_eq!(
@@ -561,9 +607,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "disposable hosted ETW active-consumer death fixture only"]
-    fn native_owned_trace_cleanup_after_consumer_death() {
+    #[ignore = "disposable hosted ETW active-consumer lifecycle fixture only"]
+    fn native_owned_trace_consumer_lifecycle() {
         hosted_guard();
+        owned_trace_consumer_cleanup(false);
+        owned_trace_consumer_cleanup(true);
+    }
+
+    fn owned_trace_consumer_cleanup(abrupt: bool) {
         assert!(
             query_owned(&FIXTURE_GUID)
                 .expect("read-only preflight")
@@ -624,13 +675,15 @@ mod tests {
             }
             owned.enable(&crate::dxgi_manifest::DXGKRNL, ids, None, scope.keyword())?;
             if child.0.try_wait()?.is_some() {
-                return Err(io::Error::other("consumer exited before death control"));
+                return Err(io::Error::other("consumer exited before lifecycle control"));
             }
-            // Only the process created by this fixture; never a supplied PID.
-            child.0.kill()?;
-            let exited = wait_child(&mut child.0)?;
-            if exited.success() {
-                return Err(io::Error::other("consumer did not terminate abnormally"));
+            if abrupt {
+                // Only the process created by this fixture; never a supplied PID.
+                child.0.kill()?;
+                let exited = wait_child(&mut child.0)?;
+                if exited.success() {
+                    return Err(io::Error::other("consumer did not terminate abnormally"));
+                }
             }
             if query_owned(&FIXTURE_GUID)?.map(|h| h.Value) != Some(created)
                 || query_owned(&WRONG_GUID).is_ok()
@@ -638,9 +691,23 @@ mod tests {
             {
                 return Err(io::Error::other("owned controller identity check failed"));
             }
+            if !abrupt && child.0.try_wait()?.is_some() {
+                return Err(io::Error::other("consumer exited before normal stop"));
+            }
             let started = Instant::now();
-            let _loss = owned.stop()?;
+            let loss = owned.stop()?;
             let elapsed = started.elapsed();
+            if !abrupt {
+                let drain_started = Instant::now();
+                let exited = wait_child(&mut child.0)?;
+                if !exited.success() || loss != (0, 0, 0) {
+                    return Err(io::Error::other("normal consumer drain incomplete"));
+                }
+                println!(
+                    "Owned active consumer returned normally; drain_ms={}; loss={loss:?}",
+                    drain_started.elapsed().as_millis()
+                );
+            }
             if query_owned(&FIXTURE_GUID)?.is_some() {
                 return Err(io::Error::other("owned session still present"));
             }
@@ -648,13 +715,13 @@ mod tests {
         })();
         drop(child);
         reader.join().expect("owned receipt reader");
-        let elapsed = result.expect("active provider cleanup after consumer death");
+        let elapsed = result.expect("active provider consumer lifecycle cleanup");
         assert!(
             elapsed <= Duration::from_secs(5),
             "native stop exceeded observation budget"
         );
         println!(
-            "Owned active DXGI controller stopped after owned consumer death; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
+            "Owned active DXGI controller stopped; abrupt={abrupt}; wrong identity rejected; absence verified; stop_ms={}; measured bound only",
             elapsed.as_millis()
         );
     }

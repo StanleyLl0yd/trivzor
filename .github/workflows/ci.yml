@@ -282,14 +282,14 @@ jobs:
         run: |
           cargo test --locked -p trivzor native_owned_trace_cleanup_after_exit -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Owned ETW lifecycle fixture incomplete' }
-      - name: Native owned active ETW cleanup after consumer death
+      - name: Native owned active ETW consumer lifecycle
         if: runner.environment == 'github-hosted'
         timeout-minutes: 2
         shell: pwsh
         env:
           TRIVZOR_CI_ETW_OWNERSHIP: '1'
         run: |
-          cargo test --locked -p trivzor native_owned_trace_cleanup_after_consumer_death -- --ignored --nocapture
+          cargo test --locked -p trivzor native_owned_trace_consumer_lifecycle -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Owned active ETW cleanup fixture incomplete' }
       - name: Native owned active ETW cleanup after controller death
         if: runner.environment == 'github-hosted'
