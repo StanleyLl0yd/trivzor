@@ -405,7 +405,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Read-only DXGI health query failed' }
           $expected = "DXGI lifecycle manifest: available (2 descriptors; keyword 0x$($mask.ToString('x16')))."
           $expectedFrame = "DXGI frame manifest: available (2 descriptors; keyword 0x$($frameMask.ToString('x16')))."
-          if ($normalHealth.Count -ne 5 -or $normalHealth -cnotcontains 'Win32k registration header metadata: available (2 descriptors; keyword 0x0000000000000400).' -or $normalHealth -notcontains $expected -or $normalHealth -notcontains $expectedFrame -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
+          if ($normalHealth.Count -ne 5 -or $normalHealth -cnotcontains 'Win32k registration header and scalar metadata: available (2 descriptors; keyword 0x0000000000000400).' -or $normalHealth -notcontains $expected -or $normalHealth -notcontains $expectedFrame -or $normalHealth -notcontains 'Privacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.') {
             throw 'DXGI health differs from independent manifest oracle or misstates coverage'
           }
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

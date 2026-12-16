@@ -282,13 +282,14 @@ fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u
     for counter in &CLASSES {
         counter.store(0, Ordering::Relaxed);
     }
+    let scope = crate::dxgi_manifest::registration_scope()?;
     let pids = [target];
     TARGET.store(target, Ordering::Relaxed);
     let interval = crate::etw_probe::interval(
         &WIN32K,
-        [1000, 1001],
+        scope.descriptors.map(|item| item.Id),
         Some(&pids),
-        0x400,
+        scope.keyword(),
         Some(record),
         action,
     );

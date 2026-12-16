@@ -129,7 +129,7 @@ Write-Output "admin_group_enabled=$admin"
 
 $state = '(?:running|stopped|start pending|stop pending|paused|pause pending|continue pending|enabled|disabled|not installed \(Win32 1060\)|not found \(Win32 15007\)|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown state \(\d+\))'
 $privacy = '^DXGI (?:lifecycle|frame) manifest: (?:available \(2 descriptors; keyword 0x[a-f0-9]{16}\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
-$registration = '^Win32k registration header metadata: (?:available \(2 descriptors; keyword 0x0000000000000400\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
+$registration = '^Win32k registration header and scalar metadata: (?:available \(2 descriptors; keyword 0x0000000000000400\)|unavailable \(Win32 -?\d+\)|missing, unsupported or invalid)\.$'
 $controller = '^ETW default controller identity: (?:present|absent|unknown)\. Authorization not tested\.$'
 $kinds = '(?:RCM authentication record \(1149\)|LSM session (?:logon record \(21\)|logoff record \(23\)|disconnect record \(24\)|reconnect record \(25\))|WinRM client session creation record \(6\)|WinRM server shell creation record \(91\)|WMI operation error record \(5858\))'
 $history = "^$($kinds): (?:[0-7]|8\+|unavailable \(Win32 -?\d+\)|unknown \(invalid response\)|unknown \(sample deadline\))$"

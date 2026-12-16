@@ -8,7 +8,8 @@ use windows_sys::Win32::Security::{
     WinLocalSystemSid, WinNetworkServiceSid,
 };
 use windows_sys::Win32::System::Diagnostics::Etw::{
-    EVENT_DESCRIPTOR, PROVIDER_EVENT_INFO, TRACE_EVENT_INFO, TdhEnumerateManifestProviderEvents,
+    EVENT_DESCRIPTOR, EVENT_PROPERTY_INFO, PROVIDER_EVENT_INFO, TDH_INTYPE_UINT16,
+    TDH_INTYPE_UINT32, TRACE_EVENT_INFO, TdhEnumerateManifestProviderEvents,
     TdhGetManifestEventInformation,
 };
 use windows_sys::core::GUID;
@@ -181,10 +182,108 @@ fn registration_pair(
     })
 }
 
-fn registration_scope() -> io::Result<Scope> {
+const REGISTRATION_FIELDS: [(&str, u16, u16); 4] = [
+    ("ReturnValue", TDH_INTYPE_UINT32 as u16, 4),
+    ("UsagePage", TDH_INTYPE_UINT16 as u16, 2),
+    ("Usage", TDH_INTYPE_UINT16 as u16, 2),
+    ("Flags", TDH_INTYPE_UINT32 as u16, 4),
+];
+const REGISTRATION_PROPERTY_COUNT: usize = 21;
+
+fn registration_scalar_fields(bytes: &[u8]) -> io::Result<()> {
+    let start = offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray);
+    let stride = size_of::<EVENT_PROPERTY_INFO>();
+    let end = start + REGISTRATION_PROPERTY_COUNT * stride;
+    let invalid = || io::Error::other("unsupported Win32k registration scalar schema");
+    if read_u32(bytes, offset_of!(TRACE_EVENT_INFO, PropertyCount))
+        != Some(REGISTRATION_PROPERTY_COUNT as u32)
+        || read_u32(bytes, offset_of!(TRACE_EVENT_INFO, TopLevelPropertyCount))
+            != Some(REGISTRATION_PROPERTY_COUNT as u32)
+    {
+        return Err(invalid());
+    }
+    let properties = bytes.get(start..end).ok_or_else(invalid)?;
+    for (index, entry) in properties.chunks_exact(stride).enumerate() {
+        // SAFETY: checked initialized fixed-size range; all fields/unions
+        // contain integers only. No pointer or event payload access.
+        let property: EVENT_PROPERTY_INFO = unsafe { ptr::read_unaligned(entry.as_ptr().cast()) };
+        let offset = property.NameOffset as usize;
+        if offset < end || !offset.is_multiple_of(2) {
+            return Err(invalid());
+        }
+        let name = bytes.get(offset..).ok_or_else(invalid)?;
+        if !name
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .take(97)
+            .any(|unit| *unit == [0, 0])
+        {
+            return Err(invalid());
+        }
+        if let Some((expected, kind, length)) = REGISTRATION_FIELDS.get(index) {
+            if property.Flags != 0 || !task_matches(bytes, offset, expected) {
+                return Err(invalid());
+            }
+            // SAFETY: zero flags select the ordinary fixed scalar layout
+            // and literal count/length union members.
+            let (scalar, count, size) = unsafe {
+                (
+                    property.Anonymous1.nonStructType,
+                    property.Anonymous2.count,
+                    property.Anonymous3.length,
+                )
+            };
+            if scalar.InType != *kind || count != 1 || size != *length {
+                return Err(invalid());
+            }
+        } else if REGISTRATION_FIELDS
+            .iter()
+            .any(|(expected, _, _)| task_matches(bytes, offset, expected))
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn registration_scope() -> io::Result<Scope> {
     let mut provider = WIN32K;
     let list = manifest_list(&mut provider)?;
-    registration_pair(manifest_descriptors(&list)?)
+    let scope = registration_pair(manifest_descriptors(&list)?)?;
+    let item = scope.descriptors[1];
+    let mut requested = item;
+    let info = metadata(|buffer, size| {
+        // SAFETY: exact fixed provider and selected v0 descriptor, checked
+        // static metadata output only; no trace or event instance.
+        unsafe {
+            TdhGetManifestEventInformation(&mut provider, &mut requested, buffer.cast(), size)
+        }
+    })?;
+    let bytes = info.bytes();
+    if bytes.len() < offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray) {
+        return Err(io::Error::other("truncated Win32k registration metadata"));
+    }
+    // SAFETY: checked fixed header includes the full integer-only GUID.
+    let actual_provider: GUID = unsafe {
+        ptr::read_unaligned(
+            bytes
+                .as_ptr()
+                .add(offset_of!(TRACE_EVENT_INFO, ProviderGuid))
+                .cast(),
+        )
+    };
+    let actual = descriptor(bytes, offset_of!(TRACE_EVENT_INFO, EventDescriptor))
+        .ok_or_else(|| io::Error::other("missing Win32k registration descriptor"))?;
+    if !same_guid(&actual_provider, &WIN32K)
+        || !same_event(&actual, &item)
+        || actual.Level != item.Level
+        || actual.Keyword != item.Keyword
+    {
+        return Err(io::Error::other("Win32k registration manifest identity mismatch"));
+    }
+    registration_scalar_fields(bytes)?;
+    Ok(scope)
 }
 
 fn checked_scope(ids: [u16; 2], tasks: [&str; 2]) -> io::Result<Scope> {
@@ -359,8 +458,8 @@ impl Health {
         let registration = manifest_display(
             &self.registration,
             crate::tr!(
-                "Win32k registration header metadata",
-                "Манифест заголовков регистрации Win32k"
+                "Win32k registration header and scalar metadata",
+                "Манифест заголовков и числовых полей регистрации Win32k"
             ),
         );
         let identity = self.identity.label();
@@ -422,13 +521,13 @@ mod tests {
         let display = health.display();
         assert!(display.contains("DXGI lifecycle manifest: missing, unsupported or invalid."));
         assert!(display.contains("DXGI frame manifest: available"));
-        assert!(display.contains("Win32k registration header metadata: missing"));
+        assert!(display.contains("Win32k registration header and scalar metadata: missing"));
         crate::localization::initialize(Some(crate::localization::Language::Russian));
         assert!(health.display().contains("Манифест кадров DXGI: доступен"));
         assert!(
             health
                 .display()
-                .contains("Манифест заголовков регистрации Win32k: отсутствует")
+                .contains("Манифест заголовков и числовых полей регистрации Win32k: отсутствует")
         );
         assert!(health.display().contains("не активен"));
         crate::localization::initialize(Some(crate::localization::Language::English));
@@ -479,6 +578,66 @@ mod tests {
             assert!(registration_pair([Ok(control), Ok(invalid)]).is_err());
         }
         assert!(registration_pair([Ok(control), Err(io::Error::other("invalid"))]).is_err());
+    }
+
+    #[test]
+    fn registration_scalar_schema_rejects_malformed_or_ambiguous_properties() {
+        let start = offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray);
+        let stride = size_of::<EVENT_PROPERTY_INFO>();
+        let end = start + REGISTRATION_PROPERTY_COUNT * stride;
+        let mut bytes = vec![0; end];
+        for offset in [
+            offset_of!(TRACE_EVENT_INFO, PropertyCount),
+            offset_of!(TRACE_EVENT_INFO, TopLevelPropertyCount),
+        ] {
+            bytes[offset..offset + 4]
+                .copy_from_slice(&(REGISTRATION_PROPERTY_COUNT as u32).to_ne_bytes());
+        }
+        for index in 0..REGISTRATION_PROPERTY_COUNT {
+            let at = start + index * stride;
+            let name_offset = bytes.len() as u32;
+            let name_at = at + offset_of!(EVENT_PROPERTY_INFO, NameOffset);
+            bytes[name_at..name_at + 4].copy_from_slice(&name_offset.to_ne_bytes());
+            let name = if let Some((name, kind, length)) = REGISTRATION_FIELDS.get(index) {
+                for (offset, value) in [
+                    (offset_of!(EVENT_PROPERTY_INFO, Anonymous1), *kind),
+                    (offset_of!(EVENT_PROPERTY_INFO, Anonymous2), 1),
+                    (offset_of!(EVENT_PROPERTY_INFO, Anonymous3), *length),
+                ] {
+                    bytes[at + offset..at + offset + 2].copy_from_slice(&value.to_ne_bytes());
+                }
+                (*name).to_owned()
+            } else {
+                format!("Other{index}")
+            };
+            for unit in name.encode_utf16().chain([0]) {
+                bytes.extend_from_slice(&unit.to_ne_bytes());
+            }
+        }
+        assert!(registration_scalar_fields(&bytes).is_ok());
+        assert!(registration_scalar_fields(&bytes[..end - 1]).is_err());
+        assert!(registration_scalar_fields(&bytes[..bytes.len() - 2]).is_err());
+        for offset in [
+            offset_of!(EVENT_PROPERTY_INFO, Flags),
+            offset_of!(EVENT_PROPERTY_INFO, Anonymous1),
+            offset_of!(EVENT_PROPERTY_INFO, Anonymous2),
+            offset_of!(EVENT_PROPERTY_INFO, Anonymous3),
+            offset_of!(EVENT_PROPERTY_INFO, NameOffset),
+        ] {
+            let mut invalid = bytes.clone();
+            invalid[start + offset] ^= 1;
+            assert!(registration_scalar_fields(&invalid).is_err());
+        }
+        let name_at = offset_of!(EVENT_PROPERTY_INFO, NameOffset);
+        let mut duplicate = bytes.clone();
+        let first = read_u32(&bytes, start + name_at).unwrap();
+        let other = start + 4 * stride + name_at;
+        duplicate[other..other + 4].copy_from_slice(&first.to_ne_bytes());
+        assert!(registration_scalar_fields(&duplicate).is_err());
+        let mut wrong_count = bytes;
+        let count = offset_of!(TRACE_EVENT_INFO, TopLevelPropertyCount);
+        wrong_count[count..count + 4].copy_from_slice(&20u32.to_ne_bytes());
+        assert!(registration_scalar_fields(&wrong_count).is_err());
     }
 
     #[test]
