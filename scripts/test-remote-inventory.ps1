@@ -258,10 +258,11 @@ $establishedChanged = 0
 foreach ($family in @('IPv4','IPv6')) {
     $identityKey = "$family TCP non-loopback owner recheck (bounded): "
     $identityRow = @($lines | Where-Object { $_.StartsWith($identityKey, [StringComparison]::Ordinal) })
-    if ($identityRow.Count -ne 1 -or $identityRow[0].Substring($identityKey.Length) -cnotmatch '^selected=([0-8]) live=([0-8]) unresolved=([0-8]) capped=([01])$') {
+    if ($identityRow.Count -ne 1 -or $identityRow[0].Substring($identityKey.Length) -cnotmatch '^selected=([0-8]) live=([0-8]) unresolved=([0-8]) capped=([01]) same_session=([0-8]) other_session=([0-8]) session_unknown=([0-8])$') {
         throw 'Missing or malformed owner recheck aggregate'
     }
-    if ([int]$Matches[1] -ne ([int]$Matches[2] + [int]$Matches[3])) {
+    if ([int]$Matches[1] -ne ([int]$Matches[2] + [int]$Matches[3]) -or
+        [int]$Matches[2] -ne ([int]$Matches[5] + [int]$Matches[6] + [int]$Matches[7])) {
         throw 'Invalid owner recheck aggregate'
     }
     $key = "$family TCP established (sampled peer scope): "

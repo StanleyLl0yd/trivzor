@@ -2,6 +2,7 @@
 
 ## Unreleased — 0.2.0
 
+- Established TCP owner recheck now separates same, other and unknown Windows session membership; not remote-control evidence.
 - Explicit screen-capture method coverage in the bilingual privacy health and portable client report (DXGI inactive; WGC/GDI unsupported).
 - Separate native bilingual monitoring-counter cards and clearer window title.
 - Device usage records displayed in local time with explicit UTC offsets and safe UTC fallback.

@@ -16,6 +16,7 @@ use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, WaitForSingleObject,
@@ -327,10 +328,34 @@ impl Drop for ProcessIdentity {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionRelation {
+    Same,
+    Other,
+    Unknown,
+}
+
+fn session_id(pid: u32) -> Option<u32> {
+    let mut id = u32::MAX;
+    // SAFETY: bounded read-only PID query with a writable scalar; no session content.
+    (unsafe { ProcessIdToSessionId(pid, &mut id) } != 0 && id != u32::MAX).then_some(id)
+}
+
+fn session_relation(caller: Option<u32>, owner: Option<u32>) -> SessionRelation {
+    match (caller, owner) {
+        (Some(caller), Some(owner)) if caller == owner => SessionRelation::Same,
+        (Some(_), Some(_)) => SessionRelation::Other,
+        _ => SessionRelation::Unknown,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct OwnerCheck {
     selected: usize,
     verified: usize,
+    same_session: usize,
+    other_session: usize,
+    session_unknown: usize,
     capped: bool,
 }
 
@@ -361,16 +386,31 @@ fn recheck_owners(
             Ok(())
         })?;
     }
-    let verified = identities
-        .iter()
-        .zip(found)
-        .filter(|(identity, seen)| *seen && identity.live())
-        .count();
-    Ok(OwnerCheck {
+    let caller_session = session_id(std::process::id());
+    let mut check = OwnerCheck {
         selected: pids.len(),
-        verified,
+        verified: 0,
+        same_session: 0,
+        other_session: 0,
+        session_unknown: 0,
         capped,
-    })
+    };
+    for (identity, seen) in identities.iter().zip(found) {
+        if !seen || !identity.live() {
+            continue;
+        }
+        let relation = session_relation(caller_session, session_id(identity.pid));
+        if !identity.live() {
+            continue;
+        }
+        check.verified += 1;
+        match relation {
+            SessionRelation::Same => check.same_session += 1,
+            SessionRelation::Other => check.other_session += 1,
+            SessionRelation::Unknown => check.session_unknown += 1,
+        }
+    }
+    Ok(check)
 }
 
 fn connection_row(row: TcpRow) -> (u32, u32, u16, Scope) {
@@ -591,11 +631,14 @@ impl Inventory {
             if let Some(sample) = sample {
                 let _ = write!(
                     text,
-                    "{family} {label}: selected={} live={} unresolved={} capped={}\r\n",
+                    "{family} {label}: selected={} live={} unresolved={} capped={} same_session={} other_session={} session_unknown={}\r\n",
                     sample.selected,
                     sample.verified,
                     sample.selected - sample.verified,
-                    usize::from(sample.capped)
+                    usize::from(sample.capped),
+                    sample.same_session,
+                    sample.other_session,
+                    sample.session_unknown
                 );
             } else {
                 let _ = write!(
@@ -780,8 +823,8 @@ impl Inventory {
         }
         text.push_str(&self.owner_check_display());
         text.push_str(crate::tr!(
-            "Live owners are associated with the second sample only; not the same socket or a remote session.\r\n",
-            "Живые владельцы связаны только с повторной выборкой; не доказательство того же сокета или удалённого сеанса.\r\n"
+            "Live owners are associated with the second sample only. Session counts compare Windows session membership with Trivzor; not proof of the same socket or a remote session.\r\n",
+            "Живые владельцы связаны только с повторной выборкой. Счётчики сеансов сравнивают принадлежность к сеансу Windows с Trivzor; не доказательство того же сокета или удалённого сеанса.\r\n"
         ));
         if let Ok(counts) = &self.tools {
             for ((name, _), count) in TOOLS.into_iter().zip(counts) {
@@ -896,11 +939,19 @@ mod tests {
             let check = recheck_owners(family, &[pid], false, Scope::Loopback)
                 .expect("owned process identity recheck");
             assert_eq!((check.selected, check.verified), (1, 1));
+            assert_eq!(
+                (check.same_session, check.other_session, check.session_unknown),
+                (1, 0, 0)
+            );
             let unknown = recheck_owners(family, &[0, 4], true, Scope::Loopback)
                 .expect("unsupported identity candidates");
             assert_eq!(
                 (unknown.selected, unknown.verified, unknown.capped),
                 (2, 0, true)
+            );
+            assert_eq!(
+                (unknown.same_session, unknown.other_session, unknown.session_unknown),
+                (0, 0, 0)
             );
             drop(client);
             drop(server);
@@ -913,6 +964,17 @@ mod tests {
                 thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    #[test]
+    fn session_membership_is_independent_of_remote_activity() {
+        use SessionRelation::*;
+        assert_eq!(session_relation(Some(1), Some(1)), Same);
+        assert_eq!(session_relation(Some(0), Some(0)), Same);
+        assert_eq!(session_relation(Some(1), Some(0)), Other);
+        assert_eq!(session_relation(Some(1), None), Unknown);
+        assert_eq!(session_relation(None, Some(1)), Unknown);
+        assert_eq!(session_relation(None, None), Unknown);
     }
 
     #[test]
