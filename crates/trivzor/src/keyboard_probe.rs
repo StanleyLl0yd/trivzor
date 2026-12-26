@@ -22,7 +22,7 @@ static TARGET: AtomicU32 = AtomicU32::new(0);
 static REGISTRATION: AtomicU32 = AtomicU32::new(0);
 static CONTROL: AtomicU32 = AtomicU32::new(0);
 static REJECTED: AtomicU32 = AtomicU32::new(0);
-static CLASSES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static CLASSES: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 
 #[derive(Debug, PartialEq, Eq)]
 enum RegistrationClass {
@@ -30,6 +30,8 @@ enum RegistrationClass {
     ForegroundKeyboard = 1,
     Other = 2,
     Failed = 3,
+    MouseRemoval = 4,
+    KeyboardRemoval = 5,
 }
 
 fn registration_class(result: u32, page: u16, usage: u16, flags: u32) -> RegistrationClass {
@@ -39,6 +41,8 @@ fn registration_class(result: u32, page: u16, usage: u16, flags: u32) -> Registr
     match (page, usage, flags) {
         (1, 2, 0) => RegistrationClass::ForegroundMouse,
         (1, 6, 0) => RegistrationClass::ForegroundKeyboard,
+        (1, 2, RIDEV_REMOVE) => RegistrationClass::MouseRemoval,
+        (1, 6, RIDEV_REMOVE) => RegistrationClass::KeyboardRemoval,
         _ => RegistrationClass::Other,
     }
 }
@@ -152,6 +156,10 @@ fn registration_metadata_does_not_promote_other_or_failed_calls() {
     assert_eq!(registration_class(1, 2, 6, 0), Other);
     assert_eq!(registration_class(1, 1, 7, 0), Other);
     assert_eq!(registration_class(1, 1, 6, u32::MAX), Other);
+    assert_eq!(registration_class(1, 1, 2, RIDEV_REMOVE), MouseRemoval);
+    assert_eq!(registration_class(1, 1, 6, RIDEV_REMOVE), KeyboardRemoval);
+    assert_eq!(registration_class(0, 1, 6, RIDEV_REMOVE), Failed);
+    assert_eq!(registration_class(1, 1, 6, RIDEV_REMOVE | 2), Other);
 }
 
 fn no_foreground() -> io::Result<()> {
@@ -269,7 +277,7 @@ impl Drop for Registration {
     }
 }
 
-fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 6]> {
+fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u32; 8]> {
     if target == 0 || target == 4 {
         return Err(io::Error::other("invalid owned fixture target"));
     }
@@ -304,6 +312,8 @@ fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u
         CLASSES[1].load(Ordering::Relaxed),
         CLASSES[2].load(Ordering::Relaxed),
         CLASSES[3].load(Ordering::Relaxed),
+        CLASSES[4].load(Ordering::Relaxed),
+        CLASSES[5].load(Ordering::Relaxed),
     ];
     let classified = counts[2..]
         .iter()
@@ -343,10 +353,10 @@ fn controlled_foreground_registration() {
         Ok(())
     })
     .expect("idle registration metadata interval");
-    assert_eq!(idle, [0; 6], "unexpected idle registration metadata");
+    assert_eq!(idle, [0; 8], "unexpected idle registration metadata");
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
         // Hold the owned registration through the stop/flush boundary,
-        // then remove it outside the observed interval.
+        // then observe explicit removal in a separate interval.
         println!("Win32k fixture scenario: foreground {label} registration.");
         let mut owned = None;
         let result = sample(std::process::id(), || {
@@ -358,11 +368,26 @@ fn controlled_foreground_registration() {
             thread::sleep(Duration::from_millis(100));
             Ok(())
         });
-        if let Some(mut registration) = owned {
-            registration
-                .remove()
-                .expect("remove exact fixture registration");
-        }
+        let removal = if let Some(mut registration) = owned {
+            if result.is_ok() {
+                Some(sample(std::process::id(), || {
+                    registration.remove()?;
+                    if !registrations()?.is_empty() {
+                        return Err(io::Error::other("fixture removal metadata not empty"));
+                    }
+                    no_foreground()?;
+                    thread::sleep(Duration::from_millis(100));
+                    Ok(())
+                }))
+            } else {
+                registration
+                    .remove()
+                    .expect("remove exact fixture registration");
+                None
+            }
+        } else {
+            None
+        };
         assert!(
             registrations()
                 .expect("postflight registration metadata")
@@ -380,9 +405,9 @@ fn controlled_foreground_registration() {
             "INCONCLUSIVE: successful foreground {label} registration, no matching header."
         );
         let expected = if usage == 2 {
-            [counts[1], 0, 0, 0]
+            [counts[1], 0, 0, 0, 0, 0]
         } else {
-            [0, counts[1], 0, 0]
+            [0, counts[1], 0, 0, 0, 0]
         };
         assert_eq!(
             counts[2..],
@@ -392,6 +417,18 @@ fn controlled_foreground_registration() {
         println!(
             "Win32k own-process registration classes: mouse={}, keyboard={}, other={}, failed={}; not input delivery or interception.",
             counts[2], counts[3], counts[4], counts[5]
+        );
+        let counts = removal
+            .expect("owned registration was created")
+            .expect("controlled removal interval");
+        let expected = if usage == 2 {
+            [0, 1, 0, 0, 0, 0, 1, 0]
+        } else {
+            [0, 1, 0, 0, 0, 0, 0, 1]
+        };
+        assert_eq!(counts, expected, "owned {label} removal class mismatch");
+        println!(
+            "Win32k own-process {label} removal: exact class and empty registration metadata verified; not input delivery."
         );
     }
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
@@ -452,7 +489,7 @@ fn external_registration(usage: u16, label: &str) -> io::Result<()> {
             thread::sleep(Duration::from_millis(100));
             Ok(())
         })?;
-        if idle != [0; 6] || !identity.live() || child.0.try_wait()?.is_some() {
+        if idle != [0; 8] || !identity.live() || child.0.try_wait()?.is_some() {
             return Err(io::Error::other("external idle control incomplete"));
         }
         let counts = sample(pid, || {
@@ -475,9 +512,9 @@ fn external_registration(usage: u16, label: &str) -> io::Result<()> {
             return Err(io::Error::other("fixture identity lost through ETW drain"));
         }
         let expected = if usage == 2 {
-            [0, 1, 1, 0, 0, 0]
+            [0, 1, 1, 0, 0, 0, 0, 0]
         } else {
-            [0, 1, 0, 1, 0, 0]
+            [0, 1, 0, 1, 0, 0, 0, 0]
         };
         if counts != expected {
             return Err(io::Error::other("external registration class mismatch"));
