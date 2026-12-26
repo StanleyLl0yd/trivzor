@@ -371,6 +371,11 @@ fn controlled_external_frame() {
         return;
     }
     result.expect("frame lifecycle-only control");
+    assert_eq!(
+        (control[0], control[3]),
+        (0, 0),
+        "lifecycle-only frame control"
+    );
     let (positive, result) = external_interval(&scope, "frame").expect("external frame interval");
     let outcome = match result {
         Ok(()) => "acquired-and-released",
@@ -382,11 +387,11 @@ fn controlled_external_frame() {
         "External DXGI frame experiment: API={outcome}; lifecycle-only target={}/{}; frame target={}/{}; no pixel access",
         control[0], control[3], positive[0], positive[3]
     );
-    if outcome == "acquired-and-released"
-        && (control[0], control[3]) == (0, 0)
-        && positive[0] > 0
-        && positive[3] > 0
-    {
+    if outcome == "acquired-and-released" {
+        assert!(
+            positive[0] > 0 && positive[3] > 0,
+            "successful frame acquisition lacks matching header evidence"
+        );
         println!(
             "External DXGI frame header association observed; not an event-level outcome oracle"
         );
