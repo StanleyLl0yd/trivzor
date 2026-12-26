@@ -240,6 +240,8 @@ Owned ETW action-failure cleanup candidate: the common hosted interval now catch
 
 #74 independent exact-main CI 49778301920 3/3 PASS (56 native +18 core): normal action error and caught Rust panic rejected after consumer join and independent absence; package and prior controls passed. No hard native-call bound or process-abort recovery claim.
 
+Win32k rejected removal candidate: independently disallowed non-null target; classify observed failure separately, missing header inconclusive. Hosted CI pending.
+
 Win32k removal metadata: #85 CI 51925674828 3/3 PASS, exact own mouse/keyboard removal class and independent empty registration metadata; prior idle/external registration controls passed. No interception coverage.
 
 Foreign lifetime attribution candidate: extend the existing Windows-test-only Win32k foreground registration fixture to a directly spawned child for each of the two already established classes. Parent holds an exact limited-query/synchronize process identity, validates liveness before action, after receipt and after trace stop/drain; require a zero-header idle interval, exactly one expected classified header during the child's independently validated foreground registration, zero other/failed/control and complete interval; require child removal, empty registration metadata and successful exit before reporting success. Target restricted to the directly owned child via PID filter and callback header; same four numeric metadata fields, no user content, input polling, hooks, background registration, new provider or production activation. Fixed one-byte gates/receipt, finite wait, own-child-only cleanup. Native CI pending. This tests controlled foreign process attribution of registration only, not interception or general attribution.
