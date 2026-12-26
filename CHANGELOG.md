@@ -2,6 +2,7 @@
 
 ## Unreleased — 0.2.0
 
+- Explicit screen-capture method coverage in the bilingual privacy health and portable client report (DXGI inactive; WGC/GDI unsupported).
 - Separate native bilingual monitoring-counter cards and clearer window title.
 - Device usage records displayed in local time with explicit UTC offsets and safe UTC fallback.
 - Compact remote-access summaries separate RDP, SMB, device usage and monitoring health, with detailed evidence and explicit coverage limits.

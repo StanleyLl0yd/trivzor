@@ -2345,6 +2345,10 @@ pub(crate) fn assert_live_observation(item: Observation) {
         view.page_text(Page::Coverage)
             .contains("DXGI frame manifest:")
     );
+    assert!(
+        view.page_text(Page::Coverage)
+            .contains("Windows Graphics Capture and GDI unsupported.")
+    );
     view.admin_status = start_check(crate::source_health::admin_display)
         .expect("native administration prerequisite worker")
         .recv_timeout(Duration::from_secs(10))
