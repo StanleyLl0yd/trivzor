@@ -463,8 +463,8 @@ impl Health {
         );
         let identity = self.identity.label();
         crate::trf!(
-            "{lifecycle}\r\n{frame}\r\n{registration}\r\nETW default controller identity: {identity}. Authorization not tested.\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
-            "{lifecycle}\r\n{frame}\r\n{registration}\r\nСтандартный признак прав контроллера ETW: {identity}. Разрешения не проверены.\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
+            "{lifecycle}\r\n{frame}\r\n{registration}\r\nETW default controller identity: {identity}. Authorization not tested.\r\nScreen capture methods: DXGI inactive; Windows Graphics Capture and GDI unsupported.\r\nPrivacy event monitoring: inactive. Screen recording and keyboard interception coverage unknown.",
+            "{lifecycle}\r\n{frame}\r\n{registration}\r\nСтандартный признак прав контроллера ETW: {identity}. Разрешения не проверены.\r\nМетоды захвата экрана: DXGI не активен; Windows Graphics Capture и GDI не поддерживаются.\r\nМониторинг событий приватности не активен. Покрытие записи экрана и перехвата клавиатуры неизвестно."
         )
     }
 
@@ -507,6 +507,7 @@ mod tests {
         assert!(display.contains("DXGI lifecycle manifest: available"));
         assert!(display.contains("DXGI frame manifest: unavailable (Win32 5)."));
         assert!(display.contains("Privacy event monitoring: inactive."));
+        assert!(display.contains("Windows Graphics Capture and GDI unsupported."));
         assert!(
             display.contains("ETW default controller identity: absent. Authorization not tested.")
         );
@@ -528,7 +529,11 @@ mod tests {
                 .display()
                 .contains("Манифест заголовков и числовых полей регистрации Win32k: отсутствует")
         );
-        assert!(health.display().contains("не активен"));
+        assert!(
+            health
+                .display()
+                .contains("Windows Graphics Capture и GDI не поддерживаются.")
+        );
         crate::localization::initialize(Some(crate::localization::Language::English));
         assert!(
             Health {
