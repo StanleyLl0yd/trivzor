@@ -940,7 +940,11 @@ mod tests {
                 .expect("owned process identity recheck");
             assert_eq!((check.selected, check.verified), (1, 1));
             assert_eq!(
-                (check.same_session, check.other_session, check.session_unknown),
+                (
+                    check.same_session,
+                    check.other_session,
+                    check.session_unknown
+                ),
                 (1, 0, 0)
             );
             let unknown = recheck_owners(family, &[0, 4], true, Scope::Loopback)
@@ -950,7 +954,11 @@ mod tests {
                 (2, 0, true)
             );
             assert_eq!(
-                (unknown.same_session, unknown.other_session, unknown.session_unknown),
+                (
+                    unknown.same_session,
+                    unknown.other_session,
+                    unknown.session_unknown
+                ),
                 (0, 0, 0)
             );
             drop(client);
