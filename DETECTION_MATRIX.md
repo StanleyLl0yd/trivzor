@@ -264,3 +264,5 @@ DXGI combined-scope #87 CI 51937848793 3/3 PASS: separate lifecycle and frame co
 
 
 M2 activation remains blocked on hard-bounded native stop and safe production ownership/authorization; no new ETW activation. CI 51941129042: guided client device aggregate comparison synthetic controls and extracted normal probe regression passed; attribution requires local selected-app row and independent Windows device-use evidence.
+
+Current-session Terminal Services remote-control indication: guided client comparison of stable idle/authorized shadowing/after samples; no connection generated, actual shadowing and Windows 10/11 acceptance open.

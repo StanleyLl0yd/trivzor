@@ -2,6 +2,7 @@
 param(
     [switch]$SelfTest,
     [ValidateSet('camera','microphone')][string]$DeviceControl,
+    [switch]$RemoteControl,
     [string]$PackageDirectory = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -72,6 +73,30 @@ function Get-DeviceControlOutcome {
     return 'inconclusive'
 }
 
+function Get-RemoteControlSample {
+    param([string[]]$Rows)
+    if (-not (Test-AggregateShape 'sessions' $Rows 2)) { return }
+    foreach ($row in $Rows) {
+        if ($row -cmatch '^Current session Windows remote control: (reported|not_reported|unknown)$') {
+            return $Matches[1]
+        }
+    }
+}
+
+function Get-RemoteControlOutcome {
+    param([object[]]$Samples)
+    # A zero metric does not establish absence or availability.
+    if ($Samples.Count -eq 6 -and
+        $Samples[0] -ceq 'not_reported' -and $Samples[1] -ceq 'not_reported' -and
+        $Samples[2] -ceq 'reported' -and $Samples[3] -ceq 'reported' -and
+        $Samples[4] -ceq 'not_reported' -and $Samples[5] -ceq 'not_reported') {
+        return 'consistent'
+    }
+    return 'inconclusive'
+}
+
+if ($DeviceControl -and $RemoteControl) { throw 'Choose one controlled check at a time.' }
+
 if ($SelfTest) {
     # Synthetic allowlisted rows only; no package access or diagnostic launches.
     $camera = 'camera: state=sampled open_records=0 ended_records=1 invalid=0'
@@ -100,12 +125,12 @@ if ($SelfTest) {
         throw 'Aggregate self-test: unavailable inventory accepted'
     }
     $sessionCounts = 'examined=1 active_rdp=0 active_console=1 disconnected_rdp=0 other=0 unknown=0 limit=64'
-    $remoteControl = 'Current session Windows remote control: not_reported'
-    if (-not (Test-AggregateShape 'sessions' @($sessionCounts, $remoteControl) 2)) {
+    $remoteControlRow = 'Current session Windows remote control: not_reported'
+    if (-not (Test-AggregateShape 'sessions' @($sessionCounts, $remoteControlRow) 2)) {
         throw 'Aggregate self-test: distinct session rows rejected'
     }
     if (Test-AggregateShape 'sessions' @($sessionCounts) 2) { throw 'Aggregate self-test: missing remote-control row accepted' }
-    if (Test-AggregateShape 'sessions' @($remoteControl, $remoteControl.Replace('not_reported', 'reported')) 2) {
+    if (Test-AggregateShape 'sessions' @($remoteControlRow, $remoteControlRow.Replace('not_reported', 'reported')) 2) {
         throw 'Aggregate self-test: duplicate remote-control row accepted'
     }
     if (Test-AggregateShape 'sessions' @() 2) { throw 'Aggregate self-test: empty report accepted' }
@@ -128,6 +153,20 @@ if ($SelfTest) {
         $null -ne (Get-DeviceAggregate 'camera' @($camera.Replace('state=sampled', 'state=partial'), $microphone)) -or
         $null -ne (Get-DeviceAggregate 'camera' @($camera, $camera))) {
         throw 'Device control self-test: incomplete or ambiguous evidence accepted'
+    }
+    $notReported = Get-RemoteControlSample @($sessionCounts, $remoteControlRow)
+    $reported = Get-RemoteControlSample @($sessionCounts, $remoteControlRow.Replace('not_reported', 'reported'))
+    $unknown = Get-RemoteControlSample @($sessionCounts, $remoteControlRow.Replace('not_reported', 'unknown'))
+    if ((Get-RemoteControlOutcome @($notReported,$notReported,$reported,$reported,$notReported,$notReported)) -cne 'consistent' -or
+        (Get-RemoteControlOutcome @($notReported,$notReported,$notReported,$notReported,$notReported,$notReported)) -cne 'inconclusive' -or
+        (Get-RemoteControlOutcome @($reported,$reported,$reported,$reported,$reported,$reported)) -cne 'inconclusive' -or
+        (Get-RemoteControlOutcome @($notReported,$notReported,$reported,$unknown,$notReported,$notReported)) -cne 'inconclusive' -or
+        (Get-RemoteControlOutcome @($notReported,$reported,$reported,$reported,$notReported,$notReported)) -cne 'inconclusive' -or
+        (Get-RemoteControlOutcome @($notReported,$notReported,$reported,$reported,$reported,$reported)) -cne 'inconclusive' -or
+        (Get-RemoteControlOutcome @($notReported,$notReported,$null,$reported,$notReported,$notReported)) -cne 'inconclusive' -or
+        $null -ne (Get-RemoteControlSample @($sessionCounts)) -or
+        $null -ne (Get-RemoteControlSample @($remoteControlRow, $remoteControlRow))) {
+        throw 'Remote control self-test: transition or incomplete evidence classification failed'
     }
     Write-Output 'Client aggregate report self-test passed.'
     return
@@ -270,31 +309,54 @@ function Invoke-ClientProbe {
         $process.Dispose()
     }
 }
-if ($DeviceControl) {
-    $DeviceControl = $DeviceControl.ToLowerInvariant()
-    $probe = $probes | Where-Object { $_.Name -ceq 'consent-health' }
+if ($DeviceControl -or $RemoteControl) {
+    if ($RemoteControl) {
+        $probe = $probes | Where-Object { $_.Name -ceq 'sessions' }
+        $control = 'remote_control'
+        Write-Output 'Only use an already authorized Terminal Services shadowing workflow on an owned client; no connection or settings change is generated.'
+        $phases = @(
+            @{ Name = 'idle'; Prompt = 'Confirm independently that the selected local session is not shadowed, then press Enter' },
+            @{ Name = 'during'; Prompt = 'Only when authorized shadowing is independently confirmed active, keep it active and press Enter (otherwise cancel)' },
+            @{ Name = 'after'; Prompt = 'When authorized shadowing has independently ended, press Enter' }
+        )
+    } else {
+        $DeviceControl = $DeviceControl.ToLowerInvariant()
+        $probe = $probes | Where-Object { $_.Name -ceq 'consent-health' }
+        $control = $DeviceControl
+        $phases = @(
+            @{ Name = 'idle'; Prompt = 'Close the selected permitted test app; wait 20 seconds before pressing Enter' },
+            @{ Name = 'during'; Prompt = "Manually start permitted local $DeviceControl use without recording; keep it active and press Enter" },
+            @{ Name = 'after'; Prompt = 'Stop device use, close the app and wait 20 seconds before pressing Enter' }
+        )
+    }
     $samples = @()
-    foreach ($phase in @(
-        @{ Name = 'idle'; Prompt = 'Close the selected permitted test app; wait 20 seconds before pressing Enter' },
-        @{ Name = 'during'; Prompt = "Manually start permitted local $DeviceControl use without recording; keep it active and press Enter" },
-        @{ Name = 'after'; Prompt = 'Stop device use, close the app and wait 20 seconds before pressing Enter' }
-    )) {
+    foreach ($phase in $phases) {
         $null = Read-Host $phase.Prompt
         for ($i = 0; $i -lt 2; $i++) {
             if ($i -eq 1) { Start-Sleep -Seconds 2 }
             $report = Invoke-ClientProbe $probe
             $sample = $null
-            if ($report.ShapeValid -and $report.ExitCode -in @(0,1)) {
-                $sample = Get-DeviceAggregate $DeviceControl $report.Rows
+            if ($report.ShapeValid) {
+                if ($RemoteControl -and $report.ExitCode -eq 0) {
+                    $sample = Get-RemoteControlSample $report.Rows
+                } elseif (-not $RemoteControl -and $report.ExitCode -in @(0,1)) {
+                    $sample = Get-DeviceAggregate $DeviceControl $report.Rows
+                }
             }
             $samples += ,$sample
-            $status = if ($null -eq $sample) { 'inconclusive' } else { 'sampled' }
-            Write-Output "device=$DeviceControl phase=$($phase.Name) sample=$($i + 1) result=$status"
+            $status = if ($null -eq $sample) { 'inconclusive' } elseif ($RemoteControl) { $sample } else { 'sampled' }
+            Write-Output "control=$control phase=$($phase.Name) sample=$($i + 1) result=$status"
         }
     }
-    $outcome = Get-DeviceControlOutcome $samples
-    Write-Output "device=$DeviceControl aggregate_transition=$outcome"
-    Write-Output 'Local selected-app row and independent device-use checks still required; no usage or coverage claim.'
+    if ($RemoteControl) {
+        $outcome = Get-RemoteControlOutcome $samples
+        Write-Output "control=$control indication_transition=$outcome"
+        Write-Output 'Independent shadowing confirmation still required; zero is not proof of absence and other methods remain unknown.'
+    } else {
+        $outcome = Get-DeviceControlOutcome $samples
+        Write-Output "device=$DeviceControl aggregate_transition=$outcome"
+        Write-Output 'Local selected-app row and independent device-use checks still required; no usage or coverage claim.'
+    }
     return
 }
 
