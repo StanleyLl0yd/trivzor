@@ -3,6 +3,7 @@
 ## Unreleased — 0.2.0
 
 - Established TCP owner recheck now separates same, other and unknown Windows session membership; not remote-control evidence.
+- Hosted same-host private IPv4 control distinguishes non-loopback endpoint presence from remote control.
 - Explicit screen-capture method coverage in the bilingual privacy health and portable client report (DXGI inactive; WGC/GDI unsupported).
 - Separate native bilingual monitoring-counter cards and clearer window title.
 - Device usage records displayed in local time with explicit UTC offsets and safe UTC fallback.

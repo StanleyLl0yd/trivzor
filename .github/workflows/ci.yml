@@ -134,6 +134,28 @@ jobs:
       - name: Read-only remote inventory oracle
         shell: pwsh
         run: ./scripts/test-remote-inventory.ps1 -CliPath .\target\debug\trivzor.exe
+      - name: Hosted same-host non-loopback owner control
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+            $_.AddressState -eq 'Preferred' -and -not $_.SkipAsSource -and
+              $_.IPAddress -match '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)'
+          } | Select-Object -First 1)
+          if ($addresses.Count -eq 0) {
+            Write-Output 'Same-host private IPv4 control INCONCLUSIVE: no preferred private address.'
+            return
+          }
+          $env:TRIVZOR_CI_LOCAL_IPV4 = $addresses[0].IPAddress
+          try {
+            cargo test --locked -p trivzor native_owned_non_loopback_endpoints -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw 'Owned non-loopback control failed' }
+          } finally {
+            Remove-Item Env:TRIVZOR_CI_LOCAL_IPV4 -ErrorAction SilentlyContinue
+          }
       - name: Live subscription smoke
         shell: pwsh
         run: |

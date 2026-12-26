@@ -975,6 +975,72 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "hosted same-host private IPv4 fixture only"]
+    fn native_owned_non_loopback_endpoints() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("github-hosted")
+        );
+        let address: Ipv4Addr = std::env::var("TRIVZOR_CI_LOCAL_IPV4")
+            .expect("independently selected local IPv4")
+            .parse()
+            .expect("numeric IPv4");
+        assert!(address.is_private());
+        let listener = TcpListener::bind((address, 0)).expect("owned private local listener");
+        let endpoint = listener.local_addr().expect("bound local endpoint");
+        assert!(
+            endpoint.ip() == std::net::IpAddr::V4(address),
+            "bound address mismatch"
+        );
+        let pid = std::process::id();
+        let family = u32::from(AF_INET);
+        let sample = |ports: &[u16]| {
+            established(family, |owner, port| owner == pid && ports.contains(&port))
+                .expect("native owned endpoint table")
+        };
+        assert_eq!(sample(&[endpoint.port()]).total(), 0);
+        // Connect only to our successfully bound, exact local address.
+        let client = TcpStream::connect_timeout(&endpoint, Duration::from_secs(2))
+            .expect("owned same-host connection");
+        let (server, peer) = listener.accept().expect("owned accepted endpoint");
+        assert!(
+            peer == client.local_addr().expect("owned client address"),
+            "owned peer mismatch"
+        );
+        assert!(
+            server.local_addr().expect("owned server address") == endpoint,
+            "owned server mismatch"
+        );
+        let ports = [endpoint.port(), peer.port()];
+        let counts = sample(&ports);
+        assert_eq!(counts.total(), 2);
+        assert_eq!(counts.non_loopback, 2);
+        assert_eq!(counts.unknown_owner, 0);
+        assert!(counts.owners.as_slice() == [pid], "owned process mismatch");
+        assert!(!counts.owner_limit);
+        let check = recheck_owners(family, &counts.owners, false, Scope::Other)
+            .expect("owned process/session recheck");
+        assert_eq!(
+            (check.selected, check.verified, check.same_session),
+            (1, 1, 1)
+        );
+        assert_eq!((check.other_session, check.session_unknown), (0, 0));
+        drop(client);
+        drop(server);
+        drop(listener);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while sample(&ports).total() != 0 {
+            assert!(Instant::now() < deadline, "owned endpoints did not close");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let closed = recheck_owners(family, &[pid], false, Scope::Other)
+            .expect("owned post-close recheck");
+        assert_eq!((closed.selected, closed.verified), (1, 0));
+        println!("Same-host private IPv4: idle=0 connected=2 closed=0; one same-session live owner; no remote-control or traffic-content claim.");
+    }
+
+    #[test]
     fn session_membership_is_independent_of_remote_activity() {
         use SessionRelation::*;
         assert_eq!(session_relation(Some(1), Some(1)), Same);
