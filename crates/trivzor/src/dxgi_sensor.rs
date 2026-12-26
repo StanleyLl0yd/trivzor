@@ -125,8 +125,7 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         reject();
         return;
     };
-    let Some(index) = state
-        .descriptors[..state.descriptor_count]
+    let Some(index) = state.descriptors[..state.descriptor_count]
         .iter()
         .position(|item| item.Id == header.EventDescriptor.Id)
     else {
@@ -171,7 +170,10 @@ pub(crate) fn sample_for_targets<const N: usize>(
     action: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<([[u32; 6]; N], io::Result<()>)> {
     let (counts, result) = sample_groups(scope, targets, action)?;
-    Ok((counts.map(|row| std::array::from_fn(|index| row[index])), result))
+    Ok((
+        counts.map(|row| std::array::from_fn(|index| row[index])),
+        result,
+    ))
 }
 
 pub(crate) fn sample_groups<const N: usize, const E: usize>(
