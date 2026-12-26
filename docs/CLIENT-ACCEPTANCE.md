@@ -31,6 +31,8 @@ Run the current repository's `scripts/client-check.ps1 -PackageDirectory <extrac
 
 ## Remote-access inventory
 
+For automated numeric netstat comparison, run the current repository's `scripts/client-check.ps1 -PackageDirectory <extracted-directory> -InventoryCompare` (keep the companion `inventory-netstat.ps1` beside the script). It verifies package hashes, samples local numeric netstat immediately before and after the same read-only CLI inventory, and reports separate IPv4/IPv6 fixed-listener and established-peer aggregate outcomes. Changed, mismatched and unavailable are never counted as matches. Unknown/localized TCP state labels or no rows are inconclusive; use the manual comparisons below when unsupported. No networking action or raw address/PID output. The published v0.1.0 ZIP remains unchanged.
+
 - Compare sampled IPv4 and IPv6 listener counts with numeric Windows netstat (`netstat -ano -p tcp` and `netstat -ano -p tcpv6`) and Get-NetTCPConnection -State Listen (local comparison only). Hosted CI observed a CIM/netstat discrepancy on three IPv4 wildcard rows; if sources disagree on a client, record it separately rather than silently treating either source as complete. Check conventional ports 22, 445, 3389, 5985 and 5986; group loopback, wildcard and other addresses without sharing addresses or PIDs. Compare only when independently sampled counts are stable before/after Trivzor refresh.
 - Compare fixed SCM name states with Get-Service for the same names. Missing service name is not proof of product absence. Compare known running process basename hints locally; do not start remote tools, enable services or alter configuration for testing.
 - Report unavailable/changed/inconclusive separately. A wildcard or nonloopback listener is not proof of network reachability; a process-name match is not proof of publisher identity or a remote session.
@@ -47,7 +49,8 @@ Camera controlled start/end record: observed | not observed | inconclusive
 Microphone aggregate transition (optional): consistent | inconclusive
 Microphone idle control: unchanged | changed | unavailable
 Microphone controlled start/end record: observed | not observed | inconclusive
-Stable IPv4/IPv6 fixed listener comparisons (netstat): matched count / compared count
+IPv4/IPv6 fixed listener comparisons (netstat): matched / changed / mismatched / unavailable
+IPv4/IPv6 established peer comparisons (netstat): matched / changed / mismatched / unavailable
 Stable IPv4/IPv6 fixed listener comparisons (CIM): matched count / compared count / source disagreements
 Stable fixed service comparisons: matched count / compared count
 Known-tool name hint comparisons: matched count / compared count

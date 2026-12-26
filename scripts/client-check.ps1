@@ -3,6 +3,7 @@ param(
     [switch]$SelfTest,
     [ValidateSet('camera','microphone')][string]$DeviceControl,
     [switch]$RemoteControl,
+    [switch]$InventoryCompare,
     [string]$PackageDirectory = $PSScriptRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -95,7 +96,27 @@ function Get-RemoteControlOutcome {
     return 'inconclusive'
 }
 
-if ($DeviceControl -and $RemoteControl) { throw 'Choose one controlled check at a time.' }
+function Compare-InventoryAggregate {
+    param([string]$Key, $Before, $After, [string[]]$Rows)
+    if ($null -eq $Before -or $null -eq $After -or
+        -not $Before.Contains($Key) -or -not $After.Contains($Key) -or $null -eq $Rows -or $Rows.Count -eq 0) { return 'unavailable' }
+    $nativeRows = @($Rows | Where-Object { $_.StartsWith($Key, [StringComparison]::Ordinal) })
+    if ($nativeRows.Count -ne 1) { return 'unavailable' }
+    $value = $nativeRows[0].Substring($Key.Length)
+    $pattern = if ($Key.Contains('established (sampled peer scope)')) {
+        '^loopback=\d+ non_loopback=\d+ unknown_peer=\d+ unknown_owner=\d+$'
+    } else {
+        '^loopback=\d+ wildcard=\d+ other=\d+ unknown_owner=\d+$'
+    }
+    if ($value -cnotmatch $pattern) { return 'unavailable' }
+    if ($Before[$Key] -cne $After[$Key]) { return 'changed' }
+    if ($value -ceq $After[$Key]) { return 'matched' }
+    return 'mismatched'
+}
+
+if (@($DeviceControl, $RemoteControl, $InventoryCompare).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one controlled check at a time.'
+}
 
 if ($SelfTest) {
     # Synthetic allowlisted rows only; no package access or diagnostic launches.
@@ -167,6 +188,20 @@ if ($SelfTest) {
         $null -ne (Get-RemoteControlSample @($sessionCounts)) -or
         $null -ne (Get-RemoteControlSample @($remoteControlRow, $remoteControlRow))) {
         throw 'Remote control self-test: transition or incomplete evidence classification failed'
+    }
+    $key = 'IPv4 TCP 445 (SMB): '
+    $zero = 'loopback=0 wildcard=0 other=0 unknown_owner=0'
+    $one = 'loopback=0 wildcard=1 other=0 unknown_owner=0'
+    $before = @{ $key = $zero }
+    $after = @{ $key = $one }
+    if ((Compare-InventoryAggregate $key $before $before @("$key$zero")) -cne 'matched' -or
+        (Compare-InventoryAggregate $key $before $before @("$key$one")) -cne 'mismatched' -or
+        (Compare-InventoryAggregate $key $before $after @("$key$one")) -cne 'changed' -or
+        (Compare-InventoryAggregate $key $null $before @("$key$zero")) -cne 'unavailable' -or
+        (Compare-InventoryAggregate $key $before $before @()) -cne 'unavailable' -or
+        (Compare-InventoryAggregate $key $before $before @("$key$zero", "$key$one")) -cne 'unavailable' -or
+        (Compare-InventoryAggregate $key $before $before @("$key malformed")) -cne 'unavailable') {
+        throw 'Inventory comparison self-test: stable, changed or unavailable classification failed'
     }
     Write-Output 'Client aggregate report self-test passed.'
     return
@@ -309,6 +344,40 @@ function Invoke-ClientProbe {
         $process.Dispose()
     }
 }
+if ($InventoryCompare) {
+    try { . (Join-Path $PSScriptRoot 'inventory-netstat.ps1') }
+    catch { throw 'Inventory comparison helper unavailable.' }
+    $before = @{}
+    $after = @{}
+    foreach ($family in @('IPv4','IPv6')) {
+        try { $before[$family] = Get-NetstatOracle -OnlyFamily $family -StrictState }
+        catch { $before[$family] = $null }
+    }
+    $probe = $probes | Where-Object { $_.Name -ceq 'remote-inventory' }
+    $report = Invoke-ClientProbe $probe
+    foreach ($family in @('IPv4','IPv6')) {
+        try { $after[$family] = Get-NetstatOracle -OnlyFamily $family -StrictState }
+        catch { $after[$family] = $null }
+    }
+    $rows = if ($report.ExitCode -in @(0,1)) { @($report.Rows) } else { @() }
+    foreach ($family in @('IPv4','IPv6')) {
+        foreach ($scope in @('listeners','established')) {
+            $keys = if ($scope -ceq 'listeners') {
+                @("$family TCP 22 (SSH): ", "$family TCP 445 (SMB): ", "$family TCP 3389 (RDP): ",
+                    "$family TCP 5985 (WinRM HTTP): ", "$family TCP 5986 (WinRM HTTPS): ")
+            } else { @("$family TCP established (sampled peer scope): ") }
+            $counts = @{ matched = 0; changed = 0; mismatched = 0; unavailable = 0 }
+            foreach ($key in $keys) {
+                $outcome = Compare-InventoryAggregate $key $before[$family] $after[$family] $rows
+                $counts[$outcome]++
+            }
+            Write-Output "inventory_oracle=netstat family=$family scope=$scope matched=$($counts.matched) changed=$($counts.changed) mismatched=$($counts.mismatched) unavailable=$($counts.unavailable)"
+        }
+    }
+    Write-Output 'No generated connections; differing, changing or unavailable samples are not matches. Not remote-control or network-reachability evidence.'
+    return
+}
+
 if ($DeviceControl -or $RemoteControl) {
     if ($RemoteControl) {
         $probe = $probes | Where-Object { $_.Name -ceq 'sessions' }

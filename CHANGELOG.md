@@ -2,6 +2,8 @@
 
 ## Unreleased — 0.2.0
 
+- Automated read-only client netstat comparisons for IPv4/IPv6 listeners and established endpoints, with explicit inconclusive outcomes.
+
 - Guided read-only client check for the current-session Terminal Services remote-control indication.
 
 - Guided read-only client checks for camera/microphone usage-record transitions, including the unchanged published package.

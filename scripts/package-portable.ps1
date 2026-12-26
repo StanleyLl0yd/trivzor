@@ -66,6 +66,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'docs/PORTABLE-TEST.md') -Destination (Join-Path $stage.FullName 'START-HERE.md')
     Copy-Item -LiteralPath (Join-Path $root 'docs/CLIENT-ACCEPTANCE.md') -Destination (Join-Path $stage.FullName 'CLIENT-ACCEPTANCE.md')
     Copy-Item -LiteralPath (Join-Path $root 'scripts/client-check.ps1') -Destination (Join-Path $stage.FullName 'CLIENT-CHECK.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'scripts/inventory-netstat.ps1') -Destination (Join-Path $stage.FullName 'inventory-netstat.ps1')
 
     $expected = @('roxmltree@0.20.0', 'windows-link@0.2.1', 'windows-sys@0.61.2')
     $packages = @($metadata.packages | Where-Object { $null -ne $_.source })
@@ -226,6 +227,22 @@ try {
     if ($selfTest.Count -ne 1 -or $selfTest[0] -cne 'Client aggregate report self-test passed.') {
         throw 'Extracted client aggregate report self-test failed'
     }
+    $inventoryReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1') -InventoryCompare)
+    $inventoryMatches = 0
+    foreach ($family in @('IPv4','IPv6')) {
+        foreach ($scope in @('listeners','established')) {
+            $pattern = "^inventory_oracle=netstat family=$family scope=$scope matched=(\d+) changed=(\d+) mismatched=(\d+) unavailable=(\d+)$"
+            $rows = @($inventoryReport | Where-Object { $_ -cmatch $pattern })
+            if ($rows.Count -ne 1 -or $rows[0] -cnotmatch $pattern) { throw 'Missing inventory client comparison' }
+            $expected = if ($scope -ceq 'listeners') { 5 } else { 1 }
+            if (([int]$Matches[1] + [int]$Matches[2] + [int]$Matches[3] + [int]$Matches[4]) -ne $expected) {
+                throw 'Invalid inventory client comparison counts'
+            }
+            if ($scope -ceq 'listeners') { $inventoryMatches += [int]$Matches[1] }
+        }
+    }
+    if ($inventoryMatches -eq 0) { throw 'No stable client listener comparisons on hosted runner' }
+    Write-Output 'Extracted client inventory comparison: fixed aggregate rows and stable listener match verified.'
     $clientReport = @(& (Join-Path $unpack 'CLIENT-CHECK.ps1'))
     foreach ($name in @('health','admin-health','privacy-health','sessions','smb-sessions','sessions-history','admin-history','snapshot','security-watch','sessions-watch','admin-watch')) {
         if (@($clientReport | Where-Object { $_ -ceq "probe=$name result=completed exit=0" }).Count -ne 1) {
