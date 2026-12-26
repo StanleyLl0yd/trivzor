@@ -2,6 +2,7 @@
 
 ## Unreleased — 0.2.0
 
+- Hosted DXGI qualification distinguishes lifecycle and frame activity in a single observation interval; production monitoring remains inactive.
 - Established TCP owner recheck now separates same, other and unknown Windows session membership; not remote-control evidence.
 - Hosted same-host private IPv4 control distinguishes non-loopback endpoint presence from remote control.
 - Explicit screen-capture method coverage in the bilingual privacy health and portable client report (DXGI inactive; WGC/GDI unsupported).
@@ -10,6 +11,7 @@
 - Compact remote-access summaries separate RDP, SMB, device usage and monitoring health, with detailed evidence and explicit coverage limits.
 - Read-only Win32k registration scalar-schema compatibility check in privacy health (candidate; no interception or input monitoring).
 - Hosted foreground registration controls distinguish removal from creation (verified hosted-only; no input monitoring).
+- Hosted invalid removal control distinguishes API rejection from missing telemetry; no interception claim.
 
 ## 0.1.0 — Technical Preview
 

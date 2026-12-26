@@ -101,12 +101,12 @@ pub(crate) fn same_event(left: &EVENT_DESCRIPTOR, right: &EVENT_DESCRIPTOR) -> b
         && left.Channel == right.Channel
 }
 
-pub(crate) struct Scope {
-    pub(crate) descriptors: [EVENT_DESCRIPTOR; 2],
+pub(crate) struct Scope<const N: usize = 2> {
+    pub(crate) descriptors: [EVENT_DESCRIPTOR; N],
     keyword: u64,
 }
 
-impl Scope {
+impl<const N: usize> Scope<N> {
     pub(crate) fn keyword(&self) -> u64 {
         self.keyword
     }
@@ -124,6 +124,21 @@ pub(crate) fn frame_scope() -> io::Result<Scope> {
             "OutputDuplicationReleaseFrame",
         ],
     )
+}
+
+#[cfg(test)]
+pub(crate) fn combined_scope() -> io::Result<Scope<4>> {
+    let lifecycle = scope()?;
+    let frame = frame_scope()?;
+    Ok(Scope {
+        descriptors: [
+            lifecycle.descriptors[0],
+            lifecycle.descriptors[1],
+            frame.descriptors[0],
+            frame.descriptors[1],
+        ],
+        keyword: lifecycle.keyword() | frame.keyword(),
+    })
 }
 
 fn manifest_list(provider: &mut GUID) -> io::Result<Metadata> {

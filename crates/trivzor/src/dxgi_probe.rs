@@ -272,6 +272,7 @@ fn controlled_dxgi_lifecycle() {
     controlled_external_process(&scope);
     controlled_external_frame();
     controlled_tcp_frame();
+    controlled_combined_scope();
 }
 
 struct FixtureChild(Child);
@@ -524,7 +525,7 @@ impl TcpFixture {
             .receive
             .recv_timeout(Duration::from_secs(5))
             .map_err(io::Error::other)??;
-        if !matches!(value, 0xa0..=0xa3) {
+        if !matches!(value, 0xa0..=0xa4) {
             return Err(io::Error::other("invalid fixture receipt"));
         }
         self.verify()?;
@@ -752,6 +753,61 @@ fn controlled_tcp_frame() {
     }
 }
 
+fn combined_interval(
+    scope: &crate::dxgi_manifest::Scope<4>,
+    mode: &str,
+    exe: &Path,
+) -> io::Result<([u32; 12], u8)> {
+    let mut fixture = TcpFixture::spawn(mode, exe)?;
+    let mut outcome = 0;
+    let ([counts], result) =
+        crate::dxgi_sensor::sample_groups(scope, [fixture.child.0.id()], || {
+            fixture.connect()?;
+            outcome = fixture.action()?;
+            fixture.verify()
+        })?;
+    result?;
+    fixture.verify()?;
+    fixture.finish()?;
+    Ok((counts, outcome))
+}
+
+fn controlled_combined_scope() {
+    let Ok(scope) = crate::dxgi_manifest::combined_scope() else {
+        println!("Combined DXGI scope INCONCLUSIVE: unsupported schema");
+        return;
+    };
+    let exe = std::env::current_exe().expect("owned test executable");
+    let (idle, outcome) =
+        combined_interval(&scope, "tcp-only", &exe).expect("combined idle control");
+    assert_eq!(outcome, 0xa0);
+    assert_eq!([idle[0], idle[3], idle[6], idle[9]], [0; 4]);
+    let (lifecycle, outcome) =
+        combined_interval(&scope, "tcp-duplicate", &exe).expect("combined lifecycle control");
+    if outcome == 0xa3 {
+        println!("Combined DXGI scope INCONCLUSIVE: duplication unavailable");
+        return;
+    }
+    assert_eq!(outcome, 0xa4);
+    assert_eq!(
+        [lifecycle[0], lifecycle[3], lifecycle[6], lifecycle[9]],
+        [1, 1, 0, 0]
+    );
+    let (frame, outcome) =
+        combined_interval(&scope, "tcp-frame", &exe).expect("combined frame control");
+    if matches!(outcome, 0xa2 | 0xa3) {
+        println!("Combined DXGI scope INCONCLUSIVE: frame timeout or unavailable");
+        return;
+    }
+    assert_eq!(outcome, 0xa1);
+    assert_eq!([frame[0], frame[6], frame[9]], [1; 3]);
+    assert!(frame[3] <= 1, "unexpected destruction multiplicity");
+    println!(
+        "Combined DXGI scope: idle 0/0/0/0; lifecycle 1/1/0/0; frame 1/{}/1/1. Missing destruction is unresolved; owned process live through drain; no same-object claim.",
+        frame[3]
+    );
+}
+
 fn tcp_fixture_child(mode: &str) {
     let port: u16 = std::env::var("TRIVZOR_CI_DXGI_PORT")
         .expect("owned fixture port")
@@ -766,6 +822,11 @@ fn tcp_fixture_child(mode: &str) {
     assert_eq!(gate, [2]);
     let outcome = match mode {
         "tcp-only" => 0xa0,
+        "tcp-duplicate" => match create_and_release() {
+            Ok(()) => 0xa4,
+            Err(error) if unavailable(&error) => 0xa3,
+            Err(error) => panic!("unexpected fixture duplication error: {error}"),
+        },
         "tcp-frame" => match frame_and_release() {
             Ok(()) => 0xa1,
             Err(error) if error.raw_os_error().map(|value| value as u32) == Some(0x887a0027) => {
@@ -796,7 +857,7 @@ fn external_fixture_child() {
     let mut gate = [0];
     io::stdin().read_exact(&mut gate).expect("parent control");
     assert_eq!(gate, [1]);
-    if matches!(mode.as_str(), "tcp-only" | "tcp-frame") {
+    if matches!(mode.as_str(), "tcp-only" | "tcp-frame" | "tcp-duplicate") {
         tcp_fixture_child(&mode);
         return;
     }

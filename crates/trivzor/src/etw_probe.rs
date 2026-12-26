@@ -40,11 +40,11 @@ impl Properties {
 
 #[cfg(any(test, feature = "ci-privacy-probe"))]
 #[repr(C)]
-struct EventIds {
+struct EventIds<const N: usize> {
     filter_in: u8,
     reserved: u8,
     count: u16,
-    ids: [u16; 2],
+    ids: [u16; N],
 }
 
 struct Session {
@@ -85,17 +85,25 @@ impl Session {
     }
 
     #[cfg(any(test, feature = "ci-privacy-probe"))]
-    fn enable(
+    fn enable<const N: usize>(
         &self,
         provider: &GUID,
-        event_ids: [u16; 2],
+        event_ids: [u16; N],
         process_ids: Option<&[u32]>,
         keyword: u64,
     ) -> io::Result<()> {
+        if !matches!(N, 2 | 4)
+            || event_ids
+                .iter()
+                .enumerate()
+                .any(|(index, id)| *id == 0 || event_ids[..index].contains(id))
+        {
+            return Err(io::Error::other("invalid fixture event ID filter"));
+        }
         let ids = EventIds {
             filter_in: 1,
             reserved: 0,
-            count: 2,
+            count: N as u16,
             ids: event_ids,
         };
         let pids = process_ids.unwrap_or(&[]);
@@ -111,7 +119,7 @@ impl Session {
         let mut filters = [
             EVENT_FILTER_DESCRIPTOR {
                 Ptr: ptr::from_ref(&ids) as u64,
-                Size: size_of::<EventIds>() as u32,
+                Size: size_of::<EventIds<N>>() as u32,
                 Type: EVENT_FILTER_TYPE_EVENT_ID,
             },
             EVENT_FILTER_DESCRIPTOR {
@@ -247,9 +255,9 @@ fn finish_consumer(
 }
 
 #[cfg(any(test, feature = "ci-privacy-probe"))]
-pub(crate) fn interval(
+pub(crate) fn interval<const N: usize>(
     provider: &GUID,
-    event_ids: [u16; 2],
+    event_ids: [u16; N],
     process_ids: Option<&[u32]>,
     keyword: u64,
     callback: PEVENT_RECORD_CALLBACK,
