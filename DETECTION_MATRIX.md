@@ -263,4 +263,4 @@ M2 native registration schema candidate: existing read-only Win32k registration 
 DXGI combined-scope #87 CI 51937848793 3/3 PASS: separate lifecycle and frame counts by the same live owned fixture in one interval, with idle and duplication-only negatives. CI 51937586995 observed frame 1/0/1/1; destruction was not observed within the live interval. Keep destruction unresolved independently; repeat confirmed 1/0/1/1. No same-object, recording or production coverage inference.
 
 
-M2 activation remains blocked on hard-bounded native stop and safe production ownership/authorization; no new ETW activation. Guided client device checks compare aggregate ConsentStore transitions only; attribution requires local selected-app row and independent Windows device-use evidence.
+M2 activation remains blocked on hard-bounded native stop and safe production ownership/authorization; no new ETW activation. CI 51941129042: guided client device aggregate comparison synthetic controls and extracted normal probe regression passed; attribution requires local selected-app row and independent Windows device-use evidence.
