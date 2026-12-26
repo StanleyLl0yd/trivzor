@@ -10,6 +10,7 @@
 - Compact remote-access summaries separate RDP, SMB, device usage and monitoring health, with detailed evidence and explicit coverage limits.
 - Read-only Win32k registration scalar-schema compatibility check in privacy health (candidate; no interception or input monitoring).
 - Hosted foreground registration controls distinguish removal from creation (verified hosted-only; no input monitoring).
+- Hosted invalid removal control distinguishes API rejection from missing telemetry; no interception claim.
 
 ## 0.1.0 — Technical Preview
 

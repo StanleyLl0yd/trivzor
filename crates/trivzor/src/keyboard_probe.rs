@@ -13,7 +13,9 @@ use windows_sys::Win32::System::Diagnostics::Etw::{
 use windows_sys::Win32::UI::Input::{
     GetRegisteredRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE,
+};
 use windows_sys::core::GUID;
 
 const WIN32K: GUID = GUID::from_u128(0x8c416c79_d49b_4f01_a467_e56d3aa8234c);
@@ -326,6 +328,29 @@ fn sample(target: u32, action: impl FnOnce() -> io::Result<()>) -> io::Result<[u
     Ok(counts)
 }
 
+fn rejected_removal(usage: u16) -> io::Result<()> {
+    no_foreground()?;
+    if !matches!(usage, 2 | 6) || !registrations()?.is_empty() {
+        return Err(io::Error::other("unexpected removal control state"));
+    }
+    let device = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: usage,
+        dwFlags: RIDEV_REMOVE,
+        hwndTarget: HWND_MESSAGE,
+    };
+    // SAFETY: fixed invalid removal request on the empty fixture only.
+    // RIDEV_REMOVE requires a null target; HWND_MESSAGE is a sentinel,
+    // not another application's window. No registration or input acquisition.
+    let result = unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) };
+    if result != 0 || !registrations()?.is_empty() {
+        return Err(io::Error::other("invalid removal was not rejected cleanly"));
+    }
+    no_foreground()?;
+    thread::sleep(Duration::from_millis(100));
+    Ok(())
+}
+
 fn hosted_guard() {
     assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
     assert_eq!(
@@ -354,6 +379,21 @@ fn controlled_foreground_registration() {
     })
     .expect("idle registration metadata interval");
     assert_eq!(idle, [0; 8], "unexpected idle registration metadata");
+    for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
+        let counts = sample(std::process::id(), || rejected_removal(usage))
+            .expect("invalid removal control interval");
+        assert_eq!(counts, [0, counts[1], 0, 0, 0, counts[1], 0, 0]);
+        if counts[1] == 0 {
+            println!(
+                "Win32k own-process {label} invalid removal rejected by API; no matching header, telemetry inconclusive."
+            );
+        } else {
+            assert_eq!(counts[1], 1, "unexpected failed registration multiplicity");
+            println!(
+                "Win32k own-process {label} invalid removal: API rejected, matching failed metadata verified."
+            );
+        }
+    }
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
         // Hold the owned registration through the stop/flush boundary,
         // then observe explicit removal in a separate interval.
