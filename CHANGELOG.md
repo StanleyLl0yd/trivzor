@@ -2,6 +2,8 @@
 
 ## Unreleased — 0.2.0
 
+- Guided read-only client check for the current-session Terminal Services remote-control indication.
+
 - Guided read-only client checks for camera/microphone usage-record transitions, including the unchanged published package.
 
 - Hosted DXGI qualification distinguishes lifecycle and frame activity in a single observation interval; production monitoring remains inactive.

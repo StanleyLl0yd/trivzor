@@ -289,3 +289,5 @@ Hosted same-host private IPv4 #89 CI 51937644517 3/3 PASS: owned interface endpo
 
 
 CI 51941129042 (3/3 PASS): optional guided camera/microphone aggregate transition helper for the exact extracted package (including unchanged v0.1.0); six read-only samples per device, stable paired phases and conservative outcome. Synthetic new/updated positive and negative/incomplete controls passed; extracted normal probe regression passed. Actual positive/negative client device use remains open.
+
+CI 51941715178 (3/3 PASS): current-session shadowing acceptance optional six-sample read-only helper for the published package; synthetic not_reported/reported/not_reported and unchanged/unknown/unstable/incomplete controls passed; extracted client report regression passed. Actual authorized shadowing transition and independent client confirmation pending.

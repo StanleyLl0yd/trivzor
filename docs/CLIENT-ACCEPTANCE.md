@@ -23,6 +23,12 @@ A positive requires the corresponding Windows usage-record transition observed d
 
 For v0.1.0, execute physical and visual acceptance after publication using the exact published ZIP and checksum. Record its release version and BUILD.txt identity. Hosted artifacts can support engineering validation but do not substitute for acceptance of the published build. Report limitations and failures; do not change the published artifact.
 
+## Current-session Terminal Services remote-control indication
+
+Use only an existing, separately authorized shadowing workflow on an owned/test client, without enabling services, changing settings or granting access for the check. If it is unavailable, report inconclusive. The helper does not establish a connection, send input or end another session.
+
+Run the current repository's `scripts/client-check.ps1 -PackageDirectory <extracted-directory> -RemoteControl` against the exact published package (or future extracted candidate). Independently confirm the same selected local session is not shadowed, is shadowed, then is no longer shadowed. Keep each state stable for both prompted samples and compare the local Trivzor indication. The helper checks two read-only `sessions` samples per phase. A consistent indication transition needs not_reported / reported / not_reported; missing, unknown, unstable or nonmatching states are inconclusive. Zero is not proof of absence or metric availability; the indication is method-specific and never proves input, recording or other remote-control methods.
+
 ## Remote-access inventory
 
 - Compare sampled IPv4 and IPv6 listener counts with numeric Windows netstat (`netstat -ano -p tcp` and `netstat -ano -p tcpv6`) and Get-NetTCPConnection -State Listen (local comparison only). Hosted CI observed a CIM/netstat discrepancy on three IPv4 wildcard rows; if sources disagree on a client, record it separately rather than silently treating either source as complete. Check conventional ports 22, 445, 3389, 5985 and 5986; group loopback, wildcard and other addresses without sharing addresses or PIDs. Compare only when independently sampled counts are stable before/after Trivzor refresh.
@@ -45,6 +51,8 @@ Stable IPv4/IPv6 fixed listener comparisons (netstat): matched count / compared 
 Stable IPv4/IPv6 fixed listener comparisons (CIM): matched count / compared count / source disagreements
 Stable fixed service comparisons: matched count / compared count
 Known-tool name hint comparisons: matched count / compared count
+Terminal Services shadowing independently confirmed (idle/during/after): yes | no | inconclusive
+Terminal Services remote-control indication transition: consistent | inconclusive
 Coverage limitations visible: yes | no
 ```
 
