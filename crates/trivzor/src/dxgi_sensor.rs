@@ -21,24 +21,28 @@ const MAX_HEADER_OWNERS: usize = 64;
 #[derive(Clone, Copy, Default)]
 struct Owner {
     pid: u32,
-    counts: [u32; 2],
+    counts: [u32; 4],
 }
 
 struct Aggregate {
-    descriptors: [EVENT_DESCRIPTOR; 2],
+    descriptors: [EVENT_DESCRIPTOR; 4],
+    descriptor_count: usize,
     owners: [Owner; MAX_HEADER_OWNERS],
-    system: [u32; 2],
-    unknown: [u32; 2],
+    system: [u32; 4],
+    unknown: [u32; 4],
     complete: bool,
 }
 
 impl Aggregate {
-    fn new(descriptors: [EVENT_DESCRIPTOR; 2]) -> Self {
+    fn new(descriptors: &[EVENT_DESCRIPTOR]) -> Self {
+        let mut stored = [EVENT_DESCRIPTOR::default(); 4];
+        stored[..descriptors.len()].copy_from_slice(descriptors);
         Self {
-            descriptors,
+            descriptors: stored,
+            descriptor_count: descriptors.len(),
             owners: [Owner::default(); MAX_HEADER_OWNERS],
-            system: [0; 2],
-            unknown: [0; 2],
+            system: [0; 4],
+            unknown: [0; 4],
             complete: true,
         }
     }
@@ -71,18 +75,15 @@ impl Aggregate {
         true
     }
 
-    fn counts_for(&self, target_pid: u32) -> io::Result<[u32; 6]> {
+    fn counts_for(&self, target_pid: u32) -> io::Result<[u32; 12]> {
         if !self.complete {
             return Err(io::Error::other("DXGI owner aggregation incomplete"));
         }
-        let mut counts = [
-            0,
-            self.system[0],
-            self.unknown[0],
-            0,
-            self.system[1],
-            self.unknown[1],
-        ];
+        let mut counts = [0; 12];
+        for index in 0..self.descriptor_count {
+            counts[index * 3 + 1] = self.system[index];
+            counts[index * 3 + 2] = self.unknown[index];
+        }
         for owner in self.owners.iter().filter(|owner| owner.pid != 0) {
             let class = if owner.pid == target_pid { 0 } else { 2 };
             for (index, count) in owner.counts.iter().enumerate() {
@@ -124,8 +125,7 @@ unsafe extern "system" fn record(event: *mut EVENT_RECORD) {
         reject();
         return;
     };
-    let Some(index) = state
-        .descriptors
+    let Some(index) = state.descriptors[..state.descriptor_count]
         .iter()
         .position(|item| item.Id == header.EventDescriptor.Id)
     else {
@@ -169,7 +169,19 @@ pub(crate) fn sample_for_targets<const N: usize>(
     targets: [u32; N],
     action: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<([[u32; 6]; N], io::Result<()>)> {
-    if !valid_targets(&targets) {
+    let (counts, result) = sample_groups(scope, targets, action)?;
+    Ok((
+        counts.map(|row| std::array::from_fn(|index| row[index])),
+        result,
+    ))
+}
+
+pub(crate) fn sample_groups<const N: usize, const E: usize>(
+    scope: &Scope<E>,
+    targets: [u32; N],
+    action: impl FnOnce() -> io::Result<()>,
+) -> io::Result<([[u32; 12]; N], io::Result<()>)> {
+    if !matches!(E, 2 | 4) || !valid_targets(&targets) {
         return Err(io::Error::other("invalid DXGI fixture targets"));
     }
     let _guard = SAMPLE_LOCK
@@ -180,7 +192,7 @@ pub(crate) fn sample_for_targets<const N: usize>(
         let mut active = ACTIVE
             .lock()
             .map_err(|_| io::Error::other("DXGI state unavailable"))?;
-        *active = Some(Aggregate::new(scope.descriptors));
+        *active = Some(Aggregate::new(&scope.descriptors));
     }
     let ids = scope.descriptors.map(|item| item.Id);
     let interval =
@@ -191,13 +203,14 @@ pub(crate) fn sample_for_targets<const N: usize>(
         .take()
         .ok_or_else(|| io::Error::other("missing DXGI state"))?;
     let (loss, result) = interval?;
-    let mut counts = [[0; 6]; N];
+    let mut counts = [[0; 12]; N];
     for (count, pid) in counts.iter_mut().zip(targets) {
         *count = state.counts_for(pid)?;
     }
     let rejected = REJECTED.load(Ordering::Relaxed);
+    let report = counts.each_ref().map(|row| &row[..E * 3]);
     println!(
-        "DXGI headers (IDs {ids:?}, each target/System/other): {counts:?}; loss={loss:?}; rejected={rejected}"
+        "DXGI headers (IDs {ids:?}, each target/System/other): {report:?}; loss={loss:?}; rejected={rejected}"
     );
     if loss != (0, 0, 0) || rejected != 0 {
         return Err(io::Error::other("DXGI ETW interval incomplete"));
@@ -301,7 +314,7 @@ mod tests {
 
     #[test]
     fn header_owners_are_independent_of_target() {
-        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        let mut state = Aggregate::new(&[EVENT_DESCRIPTOR::default(); 2]);
         for (index, pid) in [
             (0, 101),
             (0, 101),
@@ -314,14 +327,32 @@ mod tests {
         ] {
             assert!(state.add(index, pid));
         }
-        assert_eq!(state.counts_for(101).unwrap(), [2, 1, 2, 1, 1, 1]);
-        assert_eq!(state.counts_for(202).unwrap(), [1, 1, 3, 1, 1, 1]);
-        assert_eq!(state.counts_for(303).unwrap(), [0, 1, 4, 0, 1, 2]);
+        assert_eq!(state.counts_for(101).unwrap()[..6], [2, 1, 2, 1, 1, 1]);
+        assert_eq!(state.counts_for(202).unwrap()[..6], [1, 1, 3, 1, 1, 1]);
+        assert_eq!(state.counts_for(303).unwrap()[..6], [0, 1, 4, 0, 1, 2]);
+    }
+
+    #[test]
+    fn four_descriptors_keep_lifecycle_and_frame_owners_separate() {
+        let mut state = Aggregate::new(&[EVENT_DESCRIPTOR::default(); 4]);
+        for index in 0..4 {
+            assert!(state.add(index, 101));
+        }
+        assert!(state.add(0, 202));
+        assert!(state.add(1, 202));
+        assert_eq!(
+            state.counts_for(101).unwrap(),
+            [1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 0]
+        );
+        assert_eq!(
+            state.counts_for(202).unwrap(),
+            [1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1]
+        );
     }
 
     #[test]
     fn header_owner_limit_and_counter_overflow_are_incomplete() {
-        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        let mut state = Aggregate::new(&[EVENT_DESCRIPTOR::default(); 2]);
         for pid in 100..100 + MAX_HEADER_OWNERS as u32 {
             assert!(state.add(0, pid));
         }
@@ -332,13 +363,13 @@ mod tests {
         assert!(state.counts_for(100).is_err());
         assert!(!state.add(0, 100));
 
-        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        let mut state = Aggregate::new(&[EVENT_DESCRIPTOR::default(); 2]);
         assert!(state.add(0, 101));
         state.owners[0].counts[0] = u32::MAX;
         assert!(!state.add(0, 101));
         assert!(state.counts_for(101).is_err());
 
-        let mut state = Aggregate::new([EVENT_DESCRIPTOR::default(); 2]);
+        let mut state = Aggregate::new(&[EVENT_DESCRIPTOR::default(); 2]);
         assert!(state.add(0, 101));
         assert!(state.add(0, 202));
         state.owners[0].counts[0] = u32::MAX;
