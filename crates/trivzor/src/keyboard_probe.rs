@@ -384,10 +384,14 @@ fn controlled_foreground_registration() {
             .expect("invalid removal control interval");
         assert_eq!(counts, [0, counts[1], 0, 0, 0, counts[1], 0, 0]);
         if counts[1] == 0 {
-            println!("Win32k own-process {label} invalid removal rejected by API; no matching header, telemetry inconclusive.");
+            println!(
+                "Win32k own-process {label} invalid removal rejected by API; no matching header, telemetry inconclusive."
+            );
         } else {
             assert_eq!(counts[1], 1, "unexpected failed registration multiplicity");
-            println!("Win32k own-process {label} invalid removal: API rejected, matching failed metadata verified.");
+            println!(
+                "Win32k own-process {label} invalid removal: API rejected, matching failed metadata verified."
+            );
         }
     }
     for (usage, label) in [(2, "mouse"), (6, "keyboard")] {
