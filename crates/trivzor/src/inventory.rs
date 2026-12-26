@@ -1034,10 +1034,12 @@ mod tests {
             assert!(Instant::now() < deadline, "owned endpoints did not close");
             thread::sleep(Duration::from_millis(20));
         }
-        let closed = recheck_owners(family, &[pid], false, Scope::Other)
-            .expect("owned post-close recheck");
+        let closed =
+            recheck_owners(family, &[pid], false, Scope::Other).expect("owned post-close recheck");
         assert_eq!((closed.selected, closed.verified), (1, 0));
-        println!("Same-host private IPv4: idle=0 connected=2 closed=0; one same-session live owner; no remote-control or traffic-content claim.");
+        println!(
+            "Same-host private IPv4: idle=0 connected=2 closed=0; one same-session live owner; no remote-control or traffic-content claim."
+        );
     }
 
     #[test]
