@@ -2,6 +2,8 @@
 
 ## Unreleased — 0.2.0
 
+- Guided read-only client checks for camera/microphone usage-record transitions, including the unchanged published package.
+
 - Hosted DXGI qualification distinguishes lifecycle and frame activity in a single observation interval; production monitoring remains inactive.
 - Established TCP owner recheck now separates same, other and unknown Windows session membership; not remote-control evidence.
 - Hosted same-host private IPv4 control distinguishes non-loopback endpoint presence from remote control.

@@ -1,5 +1,9 @@
 # Read-only portable client acceptance. No automatic elevation or remote actions.
-param([switch]$SelfTest)
+param(
+    [switch]$SelfTest,
+    [ValidateSet('camera','microphone')][string]$DeviceControl,
+    [string]$PackageDirectory = $PSScriptRoot
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -35,6 +39,37 @@ function Test-AggregateShape {
     if ($ProbeName -ceq 'snapshot' -and
         (-not $keys.Contains('examined') -or -not $keys.Contains('ignored'))) { return $false }
     return ($fixedRows -eq $RequiredRows)
+}
+
+function Get-DeviceAggregate {
+    param([string]$Device, [string[]]$Rows)
+    if (-not (Test-AggregateShape 'consent-health' $Rows 2)) { return }
+    $pattern = "^$($Device): state=sampled open_records=(\d{1,9}) ended_records=(\d{1,9}) invalid=0$"
+    foreach ($row in $Rows) {
+        if ($row -cmatch $pattern) {
+            return [pscustomobject]@{ Open = [int]$Matches[1]; Ended = [int]$Matches[2] }
+        }
+    }
+}
+
+function Get-DeviceControlOutcome {
+    param([object[]]$Samples)
+    if ($Samples.Count -ne 6 -or $null -in $Samples) { return 'inconclusive' }
+    # Two stable aggregate samples per phase. A matching transition may be
+    # caused by another app; the selected app's row still needs local review.
+    for ($i = 0; $i -lt 6; $i += 2) {
+        if ($Samples[$i].Open -ne $Samples[$i + 1].Open -or
+            $Samples[$i].Ended -ne $Samples[$i + 1].Ended) { return 'inconclusive' }
+    }
+    $before = $Samples[0]
+    $during = $Samples[2]
+    $after = $Samples[4]
+    if ($during.Open -eq ($before.Open + 1) -and $after.Open -eq $before.Open -and
+        (($during.Ended -eq $before.Ended -and $after.Ended -eq ($before.Ended + 1)) -or
+        ($during.Ended -eq ($before.Ended - 1) -and $after.Ended -eq $before.Ended))) {
+        return 'consistent'
+    }
+    return 'inconclusive'
 }
 
 if ($SelfTest) {
@@ -74,14 +109,36 @@ if ($SelfTest) {
         throw 'Aggregate self-test: duplicate remote-control row accepted'
     }
     if (Test-AggregateShape 'sessions' @() 2) { throw 'Aggregate self-test: empty report accepted' }
+    # Reuse the production aggregate parser for controlled transition tests.
+    $before = Get-DeviceAggregate 'camera' @($camera, $microphone)
+    $during = Get-DeviceAggregate 'camera' @($camera.Replace('open_records=0 ended_records=1', 'open_records=1 ended_records=0'), $microphone)
+    $newDuring = Get-DeviceAggregate 'camera' @($camera.Replace('open_records=0', 'open_records=1'), $microphone)
+    $newAfter = Get-DeviceAggregate 'camera' @($camera.Replace('ended_records=1', 'ended_records=2'), $microphone)
+    if ((Get-DeviceControlOutcome @($before,$before,$during,$during,$before,$before)) -cne 'consistent' -or
+        (Get-DeviceControlOutcome @($before,$before,$newDuring,$newDuring,$newAfter,$newAfter)) -cne 'consistent') {
+        throw 'Device control self-test: valid transitions rejected'
+    }
+    if ((Get-DeviceControlOutcome @($before,$before,$before,$before,$before,$before)) -cne 'inconclusive' -or
+        (Get-DeviceControlOutcome @($before,$during,$during,$during,$before,$before)) -cne 'inconclusive' -or
+        (Get-DeviceControlOutcome @($before,$before,$during,$during,$during,$during)) -cne 'inconclusive' -or
+        (Get-DeviceControlOutcome @($before,$before,$null,$during,$before,$before)) -cne 'inconclusive' -or
+        (Get-DeviceControlOutcome @($before,$before)) -cne 'inconclusive' -or
+        $null -ne (Get-DeviceAggregate 'microphone' @($camera, $microphone)) -or
+        $null -ne (Get-DeviceAggregate 'camera' @($camera.Replace('invalid=0', 'invalid=1'), $microphone)) -or
+        $null -ne (Get-DeviceAggregate 'camera' @($camera.Replace('state=sampled', 'state=partial'), $microphone)) -or
+        $null -ne (Get-DeviceAggregate 'camera' @($camera, $camera))) {
+        throw 'Device control self-test: incomplete or ambiguous evidence accepted'
+    }
     Write-Output 'Client aggregate report self-test passed.'
     return
 }
 
-$build = Join-Path $PSScriptRoot 'BUILD.txt'
-$gui = Join-Path $PSScriptRoot 'trivzor.exe'
-$cli = Join-Path $PSScriptRoot 'trivzor-cli.exe'
 try {
+    $package = Get-Item -LiteralPath $PackageDirectory
+    if (-not $package.PSIsContainer -or $package.PSProvider.Name -cne 'FileSystem') { throw 'Invalid package directory' }
+    $build = Join-Path $package.FullName 'BUILD.txt'
+    $gui = Join-Path $package.FullName 'trivzor.exe'
+    $cli = Join-Path $package.FullName 'trivzor-cli.exe'
     if ((Get-Item -LiteralPath $build).Length -gt 16384) { throw 'Invalid build metadata size' }
     $lines = @(Get-Content -LiteralPath $build)
     $metadata = @{}
@@ -149,13 +206,14 @@ $probes = @(
     @{ Name = 'sessions-watch'; Args = 'sessions-watch 3'; Patterns = @($live) },
     @{ Name = 'admin-watch'; Args = 'admin-watch 3'; Patterns = @($live) }
 )
-foreach ($probe in $probes) {
+function Invoke-ClientProbe {
+    param([hashtable]$Probe)
     $process = [Diagnostics.Process]::new()
     $started = $false
     try {
         $process.StartInfo.FileName = $cli
         $process.StartInfo.Arguments = '--lang=en ' + $probe.Args
-        $process.StartInfo.WorkingDirectory = $PSScriptRoot
+        $process.StartInfo.WorkingDirectory = $package.FullName
         $process.StartInfo.UseShellExecute = $false
         $process.StartInfo.CreateNoWindow = $true
         $process.StartInfo.RedirectStandardOutput = $true
@@ -166,8 +224,7 @@ foreach ($probe in $probes) {
         $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(20000) -or
             -not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr), 2000)) {
-            Write-Output "probe=$($probe.Name) result=timeout"
-            continue
+            return [pscustomobject]@{ Result = 'timeout'; ExitCode = $null; Rows = @(); ShapeValid = $false }
         }
         # Only exact allowlisted aggregate rows; never forward raw stderr,
         # record IDs, raw XML, paths, account names or unexpected stdout.
@@ -197,11 +254,11 @@ foreach ($probe in $probes) {
             'admin-watch' { 3 }
             default { 1 }
         }
-        $result = if ($process.ExitCode -eq 0 -and (Test-AggregateShape $probe.Name $rows $minimumRows)) { 'completed' } else { 'incomplete' }
-        Write-Output "probe=$($probe.Name) result=$result exit=$($process.ExitCode)"
-        foreach ($row in $rows) { Write-Output "  $row" }
+        $shapeValid = Test-AggregateShape $probe.Name $rows $minimumRows
+        $result = if ($process.ExitCode -eq 0 -and $shapeValid) { 'completed' } else { 'incomplete' }
+        return [pscustomobject]@{ Result = $result; ExitCode = $process.ExitCode; Rows = $rows; ShapeValid = $shapeValid }
     } catch {
-        Write-Output "probe=$($probe.Name) result=unavailable"
+        return [pscustomobject]@{ Result = 'unavailable'; ExitCode = $null; Rows = @(); ShapeValid = $false }
     } finally {
         if ($started -and -not $process.HasExited) {
             try {
@@ -211,6 +268,43 @@ foreach ($probe in $probes) {
             } catch { throw 'Client check could not clean up its own diagnostic process.' }
         }
         $process.Dispose()
+    }
+}
+if ($DeviceControl) {
+    $DeviceControl = $DeviceControl.ToLowerInvariant()
+    $probe = $probes | Where-Object { $_.Name -ceq 'consent-health' }
+    $samples = @()
+    foreach ($phase in @(
+        @{ Name = 'idle'; Prompt = 'Close the selected permitted test app; wait 20 seconds before pressing Enter' },
+        @{ Name = 'during'; Prompt = "Manually start permitted local $DeviceControl use without recording; keep it active and press Enter" },
+        @{ Name = 'after'; Prompt = 'Stop device use, close the app and wait 20 seconds before pressing Enter' }
+    )) {
+        $null = Read-Host $phase.Prompt
+        for ($i = 0; $i -lt 2; $i++) {
+            if ($i -eq 1) { Start-Sleep -Seconds 2 }
+            $report = Invoke-ClientProbe $probe
+            $sample = $null
+            if ($report.ShapeValid -and $report.ExitCode -in @(0,1)) {
+                $sample = Get-DeviceAggregate $DeviceControl $report.Rows
+            }
+            $samples += ,$sample
+            $status = if ($null -eq $sample) { 'inconclusive' } else { 'sampled' }
+            Write-Output "device=$DeviceControl phase=$($phase.Name) sample=$($i + 1) result=$status"
+        }
+    }
+    $outcome = Get-DeviceControlOutcome $samples
+    Write-Output "device=$DeviceControl aggregate_transition=$outcome"
+    Write-Output 'Local selected-app row and independent device-use checks still required; no usage or coverage claim.'
+    return
+}
+
+foreach ($probe in $probes) {
+    $report = Invoke-ClientProbe $probe
+    if ($null -eq $report.ExitCode) {
+        Write-Output "probe=$($probe.Name) result=$($report.Result)"
+    } else {
+        Write-Output "probe=$($probe.Name) result=$($report.Result) exit=$($report.ExitCode)"
+        foreach ($row in $report.Rows) { Write-Output "  $row" }
     }
 }
 Write-Output 'No generated remote actions; zero observations or completed probes do not establish coverage.'

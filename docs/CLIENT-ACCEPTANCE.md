@@ -15,6 +15,8 @@ Use the exact extracted candidate on a Windows 10/11 machine that you own or are
 3. Stop the test activity, exit the application, and allow at least two refresh periods. Verify whether the displayed start/stop record updates and an ending time appears. If access is blocked, the device/app is absent, the row is not shown within the display limit, or the Windows record does not update, report unavailable/inconclusive, not absence of monitoring or proof of inactivity.
 4. Repeat for the other device. Do not treat an unchanged stop=0 record as proof of current usage. Do not inspect other users' hives or modify ConsentStore.
 
+Optional aggregate companion: run the current repository's `scripts/client-check.ps1 -PackageDirectory <extracted-directory> -DeviceControl camera` (repeat with `microphone`). It can sample an unchanged v0.1.0 package; verify the archive checksum first. The helper validates both executable hashes, then prompts for the three manual phases above and launches only read-only `consent-health` twice per phase. It does not open a device, start a test app or change settings. Keep the device active until both during samples complete. A consistent aggregate result requires two stable samples in each phase, exactly one additional open record during use and a matching new or updated ended record afterwards. Missing, partial, invalid, unstable or nonmatching counts are inconclusive; unrelated app changes can still produce matching aggregates. Complete the selected-app row and independent Windows device-use checks above. Share only the fixed phase/outcome status and build identity, not app labels or usage timestamps. The helper is included in future portable packages, not retroactively in the published ZIP.
+
 A positive requires the corresponding Windows usage-record transition observed during the controlled action; idle non-change is a negative control for that selected app only. This is method-specific metadata evidence, not proof of recording or full coverage.
 
 ## Release identity
@@ -33,8 +35,10 @@ For v0.1.0, execute physical and visual acceptance after publication using the e
 Windows build:
 Package version / checkout / GUI and CLI hashes:
 Ordinary-user launch/navigation/language/close-relaunch: pass | fail | inconclusive
+Camera aggregate transition (optional): consistent | inconclusive
 Camera idle control: unchanged | changed | unavailable
 Camera controlled start/end record: observed | not observed | inconclusive
+Microphone aggregate transition (optional): consistent | inconclusive
 Microphone idle control: unchanged | changed | unavailable
 Microphone controlled start/end record: observed | not observed | inconclusive
 Stable IPv4/IPv6 fixed listener comparisons (netstat): matched count / compared count
